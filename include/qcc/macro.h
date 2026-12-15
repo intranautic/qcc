@@ -14,7 +14,8 @@ struct macro {
   } kind;
   char* name;           /* owned NUL terminated macro name */
   char** params;        /* owned NUL terminated parameter names, function-like only */
-  size_t param_count;   /* number of parameters, function-like only */
+  size_t param_count;   /* number of named parameters, function-like only */
+  int is_variadic;      /* function-like macro ends in ... */
   Token** replacement;  /* owned array of owned replacement tokens */
   size_t count;         /* number of replacement tokens */
 };
@@ -55,7 +56,7 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count);
  * of memory.
  */
 Macro* macro_create_function(const char* name, char* const* params,
-  size_t param_count, Token** replacement, size_t count);
+  size_t param_count, int is_variadic, Token** replacement, size_t count);
 void macro_destroy(Macro* macro);
 
 #endif // MACRO_H_

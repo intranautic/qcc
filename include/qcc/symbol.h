@@ -50,6 +50,8 @@ struct symbol {
   bool defined;       /* has an initializer or a function body */
   bool tentative;     /* tentative definition (6.9.2p2) */
   bool is_parameter;  /* declared in a parameter list */
+  bool is_enum_const; /* enumerator constant installed by the parser */
+  long long enum_value;
 };
 
 struct scope {

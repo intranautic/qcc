@@ -74,7 +74,7 @@ static const char* literal_problem(const Token* tok) {
     }
     switch (s[j]) {
       case '\'': case '"': case '?': case '\\':
-      case 'a': case 'b': case 'f': case 'n': case 'r': case 't': case 'v':
+      case 'a': case 'b': case 'e': case 'f': case 'n': case 'r': case 't': case 'v':
         i = j + 1;
         continue;
       default:

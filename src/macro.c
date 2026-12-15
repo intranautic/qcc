@@ -43,6 +43,7 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count) 
   macro->kind = MACRO_OBJECT;
   macro->params = NULL;
   macro->param_count = 0;
+  macro->is_variadic = 0;
   macro->replacement = NULL;
   macro->count = 0;
 
@@ -78,7 +79,7 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count) 
 }
 
 Macro* macro_create_function(const char* name, char* const* params,
-  size_t param_count, Token** replacement, size_t count) {
+  size_t param_count, int is_variadic, Token** replacement, size_t count) {
   if (!name)
     return NULL;
 
@@ -90,6 +91,7 @@ Macro* macro_create_function(const char* name, char* const* params,
   macro->name = NULL;
   macro->params = NULL;
   macro->param_count = 0;
+  macro->is_variadic = is_variadic ? 1 : 0;
   macro->replacement = NULL;
   macro->count = 0;
 

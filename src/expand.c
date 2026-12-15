@@ -200,7 +200,13 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
 /* index of the parameter spelled by `tok`, false when there is none */
 static bool macro_param_index(const Macro* macro, const Token* tok,
   size_t* out_index) {
-  if (!macro->params || tok->kind != TOKEN_PP_IDENTIFIER)
+  if (tok->kind != TOKEN_PP_IDENTIFIER)
+    return false;
+  if (macro->is_variadic && !strcmp(tok->spelling, "__VA_ARGS__")) {
+    *out_index = macro->param_count;
+    return true;
+  }
+  if (!macro->params)
     return false;
   for (size_t p = 0; p < macro->param_count; ++p)
     if (!strcmp(macro->params[p], tok->spelling)) {
@@ -569,17 +575,74 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
     && raw_args[0].count == 0)
     raw_arg_count = 0;
 
-  if (raw_arg_count != macro->param_count) {
-    status = pp_located_error(source, name,
-      raw_arg_count < macro->param_count ? "missing macro argument"
-                                         : "surplus macro argument");
-    goto done;
+  {
+    size_t named_count = macro->param_count;
+    size_t param_slots = named_count + (macro->is_variadic ? 1 : 0);
+    if (macro->is_variadic) {
+      if (raw_arg_count < named_count) {
+        status = pp_located_error(source, name, "missing macro argument");
+        goto done;
+      }
+      PpTokenList *effective = calloc(param_slots, sizeof(PpTokenList));
+      if (!effective) {
+        status = -1;
+        goto done;
+      }
+      for (size_t q = 0; q < named_count; ++q) {
+        effective[q] = raw_args[q];
+        raw_args[q].items = NULL;
+        raw_args[q].count = raw_args[q].capacity = 0;
+      }
+      for (size_t q = named_count; q < raw_arg_count; ++q) {
+        if (q > named_count) {
+          Token *comma = token_create_pp(TOKEN_PP_PUNCTUATOR, ",", 1);
+          if (!comma) {
+            free(effective);
+            status = -1;
+            goto done;
+          }
+          comma->leading_space = true;
+          comma->line = name->line;
+          comma->column = name->column;
+          comma->origin = name->origin;
+          if (pp_token_list_push(&effective[named_count], comma) != 0) {
+            token_destroy(comma);
+            free(effective);
+            status = -1;
+            goto done;
+          }
+        }
+        for (size_t j = 0; j < raw_args[q].count; ++j) {
+          Token *copy = macro_token_clone(raw_args[q].items[j]);
+          if (!copy ||
+              pp_token_list_push(&effective[named_count], copy) != 0) {
+            if (copy) token_destroy(copy);
+            free(effective);
+            status = -1;
+            goto done;
+          }
+        }
+      }
+      args_destroy(raw_args, raw_arg_count);
+      raw_args = effective;
+      raw_arg_count = param_slots;
+    }
+    if (raw_arg_count != param_slots) {
+      status = pp_located_error(source, name,
+        raw_arg_count < param_slots ? "missing macro argument"
+                                    : "surplus macro argument");
+      goto done;
+    }
+    if (!macro->is_variadic && raw_arg_count == 1 &&
+        macro->param_count == 0 && raw_args[0].count == 0)
+      raw_arg_count = 0;
   }
+  size_t param_slots = macro->param_count + (macro->is_variadic ? 1 : 0);
 
   /* prescan: expand every argument used outside # and ## */
-  if (macro->param_count) {
-    plain = calloc(macro->param_count, sizeof(bool));
-    expanded = calloc(macro->param_count, sizeof(PpTokenList));
+  if (param_slots) {
+    plain = calloc(param_slots, sizeof(bool));
+    expanded = calloc(param_slots, sizeof(PpTokenList));
     if (!plain || !expanded) {
       status = -1;
       goto done;
@@ -595,7 +658,7 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
       if (!left_paste && !right_paste && !left_hash)
         plain[p] = true;
     }
-    for (size_t p = 0; p < macro->param_count; ++p) {
+    for (size_t p = 0; p < param_slots; ++p) {
       if (!plain[p])
         continue;
       size_t ignored = 0;
@@ -631,7 +694,7 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
 done:
   pp_token_list_destroy(&subst);
   if (expanded) {
-    for (size_t p = 0; p < macro->param_count; ++p)
+    for (size_t p = 0; p < macro->param_count + (macro->is_variadic ? 1 : 0); ++p)
       pp_token_list_destroy(&expanded[p]);
     free(expanded);
   }

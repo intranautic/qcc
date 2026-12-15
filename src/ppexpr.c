@@ -508,16 +508,19 @@ static int parse_logical_and(PpEval* e, bool eval, PpValue* out) {
   if (status != 0)
     return status;
   bool value = out->u != 0;
+  int seen = 0;
   while (e->pos < e->count && punct(e->toks[e->pos], "&&")) {
     e->pos += 1;
     PpValue right;
+    seen = 1;
     /* the right side is parsed but not evaluated once the answer is no */
     status = parse_bit_or(e, eval && value, &right);
     if (status != 0)
       return status;
     value = value && right.u != 0;
   }
-  *out = make_value(value, false);
+  if (seen)
+    *out = make_value(value, false);
   return 0;
 }
 
@@ -526,15 +529,18 @@ static int parse_logical_or(PpEval* e, bool eval, PpValue* out) {
   if (status != 0)
     return status;
   bool value = out->u != 0;
+  int seen = 0;
   while (e->pos < e->count && punct(e->toks[e->pos], "||")) {
     e->pos += 1;
     PpValue right;
+    seen = 1;
     status = parse_logical_and(e, eval && !value, &right);
     if (status != 0)
       return status;
     value = value || right.u != 0;
   }
-  *out = make_value(value, false);
+  if (seen)
+    *out = make_value(value, false);
   return 0;
 }
 

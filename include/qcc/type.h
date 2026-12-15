@@ -15,7 +15,7 @@
 
 /* Helper macros for type checking */
 #define TYPE_IS_ARITHMETIC(t) ((t)->kind & TYPE_CAT_ARITHMETIC)
-#define TYPE_IS_INTEGER(t)    ((t)->kind & TYPE_CAT_INTEGER)
+#define TYPE_IS_INTEGER(t)    (((t)->kind & (TYPE_CAT_INTEGER | TYPE_ENUM | TYPE_BOOL)) != 0)
 #define TYPE_IS_FLOATING(t)   ((t)->kind & TYPE_CAT_FLOATING)
 #define TYPE_IS_AGGREGATE(t)  ((t)->kind & TYPE_CAT_AGGREGATE)
 #define TYPE_IS_DERIVED(t)    ((t)->kind & TYPE_CAT_DERIVED)

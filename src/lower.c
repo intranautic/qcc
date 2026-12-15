@@ -681,6 +681,171 @@ static void local_static_name(Lower *l, const Symbol *sym, char *buf,
 }
 
 static IrValue lower_lvalue_addr(Lower *l, Node *node, Type **type_out,
+  int *binding_out);
+
+static Field *lower_find_field(Type *comp, const Token *member,
+  int *offset_out) {
+  if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member ||
+      !member->spelling)
+    return NULL;
+  for (Field *f = comp->ty_comp.fields; f; f = f->next) {
+    if (f->name && f->name->spelling &&
+        strcmp(f->name->spelling, member->spelling) == 0) {
+      if (offset_out)
+        *offset_out += f->offset;
+      return f;
+    }
+    if (!f->name && f->type &&
+        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      int nested = 0;
+      Field *found = lower_find_field(f->type, member, &nested);
+      if (found) {
+        if (offset_out)
+          *offset_out += f->offset + nested;
+        return found;
+      }
+    }
+  }
+  return NULL;
+}
+
+static int lower_convert_ir(Lower *l, IrValue v, IrType want, Node *at,
+  IrValue *out) {
+  if (v.type == want) {
+    *out = v;
+    return 0;
+  }
+  if (want == IR_W && (v.type == IR_L || v.type == IR_PTR)) {
+    IrValue d = ir_temp(l->fn, IR_W);
+    if (ir_trunc(l->cur, d, v) != 0) {
+      fail_at(l, at, "cannot lower value conversion");
+      return -1;
+    }
+    *out = d;
+    return 0;
+  }
+  if ((want == IR_L || want == IR_PTR) && v.type == IR_W) {
+    IrValue d = ir_temp(l->fn, want);
+    if (ir_ext(l->cur, d, v, 0) != 0) {
+      fail_at(l, at, "cannot lower value conversion");
+      return -1;
+    }
+    *out = d;
+    return 0;
+  }
+  if ((want == IR_L || want == IR_PTR) &&
+      (v.type == IR_L || v.type == IR_PTR)) {
+    IrValue d = ir_temp(l->fn, want);
+    if (ir_append(l->cur, IR_COPY, d, v, ir_none()) != 0) {
+      fail_at(l, at, "cannot lower value conversion");
+      return -1;
+    }
+    *out = d;
+    return 0;
+  }
+  fail_at(l, at, "unsupported value conversion in IR lowering");
+  return -1;
+}
+
+static IrValue lower_access_addr(Lower *l, Node *node) {
+  int arrow = node->access.op && node->access.op->spelling &&
+    strcmp(node->access.op->spelling, "->") == 0;
+  Type *comp = NULL;
+  IrValue base;
+  Field *field;
+  if (arrow) {
+    Type *ot = node->access.object ? node->access.object->type : NULL;
+    base = lower_expr(l, node->access.object);
+    if (l->failed)
+      return ir_none();
+    if (!ot || !(ot->kind & TYPE_POINTER) || !ot->ty_ptr) {
+      fail_at(l, node, "member access '->' requires pointer to struct");
+      return ir_none();
+    }
+    comp = ot->ty_ptr;
+  } else {
+    Type *ot = NULL;
+    base = lower_lvalue_addr(l, node->access.object, &ot, NULL);
+    if (l->failed)
+      return ir_none();
+    comp = ot;
+  }
+  {
+    int field_offset = 0;
+    field = lower_find_field(comp, node->access.member, &field_offset);
+    if (!field) {
+      fail_at(l, node, "member not found in IR lowering");
+      return ir_none();
+    }
+    if (field_offset != 0) {
+      IrType bt = base.type;
+      IrValue off, dest;
+      if (bt != IR_PTR && bt != IR_L) {
+        fail_at(l, node, "unsupported member base pointer type");
+        return ir_none();
+      }
+      off = ir_imm(bt, field_offset);
+    dest = ir_temp(l->fn, bt);
+    if (ir_append(l->cur, IR_ADD, dest, base, off) != 0) {
+      fail_at(l, node, "cannot lower member address");
+      return ir_none();
+    }
+      base = dest;
+    }
+  }
+  return base;
+}
+
+static IrValue lower_subscript_addr(Lower *l, Node *node) {
+  Type *lty = node->e.lhs ? node->e.lhs->type : NULL;
+  Type *elem = NULL;
+  IrValue base, idx, cidx, off, addr;
+  IrType pt;
+  int esize;
+  if (lty && (lty->kind & TYPE_ARRAY)) {
+    Type *arrt = NULL;
+    base = lower_lvalue_addr(l, node->e.lhs, &arrt, NULL);
+    if (l->failed)
+      return ir_none();
+    if (!arrt || !(arrt->kind & TYPE_ARRAY) || !arrt->ty_array.atype) {
+      fail_at(l, node, "invalid array operand in IR lowering");
+      return ir_none();
+    }
+    elem = arrt->ty_array.atype;
+  } else if (lty && (lty->kind & TYPE_POINTER) && lty->ty_ptr) {
+    base = lower_expr(l, node->e.lhs);
+    if (l->failed)
+      return ir_none();
+    elem = lty->ty_ptr;
+  } else {
+    fail_at(l, node, "unsupported subscript operand in IR lowering");
+    return ir_none();
+  }
+  idx = lower_expr(l, node->e.rhs);
+  if (l->failed)
+    return ir_none();
+  pt = base.type;
+  if (pt != IR_PTR && pt != IR_L && pt != IR_W) {
+    fail_at(l, node, "unsupported subscript base type in IR lowering");
+    return ir_none();
+  }
+  if (lower_convert_ir(l, idx, pt, node, &cidx) != 0)
+    return ir_none();
+  esize = (elem && elem->size > 0) ? elem->size : 1;
+  off = ir_temp(l->fn, pt);
+  if (ir_append(l->cur, IR_MUL, off, cidx, ir_imm(pt, esize)) != 0) {
+    fail_at(l, node, "cannot lower subscript scaling");
+    return ir_none();
+  }
+  addr = ir_temp(l->fn, pt);
+  if (ir_append(l->cur, IR_ADD, addr, base, off) != 0) {
+    fail_at(l, node, "cannot lower subscript address");
+    return ir_none();
+  }
+  return addr;
+}
+
+static IrValue lower_lvalue_addr(Lower *l, Node *node, Type **type_out,
   int *binding_out) {
   if (node && node->kind == NODE_UNARY && node->sem_op &&
       !strcmp(node->sem_op, "deref")) {
@@ -696,6 +861,26 @@ static IrValue lower_lvalue_addr(Lower *l, Node *node, Type **type_out,
     if (binding_out)
       *binding_out = 0;
     return p;
+  }
+  if (node && node->kind == NODE_SUBSCRIPT) {
+    IrValue addr = lower_subscript_addr(l, node);
+    if (l->failed)
+      return ir_none();
+    if (type_out)
+      *type_out = node->type;
+    if (binding_out)
+      *binding_out = 0;
+    return addr;
+  }
+  if (node && node->kind == NODE_ACCESS) {
+    IrValue addr = lower_access_addr(l, node);
+    if (l->failed)
+      return ir_none();
+    if (type_out)
+      *type_out = node->type;
+    if (binding_out)
+      *binding_out = 0;
+    return addr;
   }
   if (!node || node->kind != NODE_IDENT || !node->symbol ||
       node->symbol->kind != SYMBOL_OBJECT) {
@@ -1129,6 +1314,9 @@ static IrValue lower_expr(Lower *l, Node *node) {
       fail_at(l, node, "unresolved identifier in IR lowering");
       return ir_none();
     }
+    if (node->symbol->is_enum_const) {
+      return ir_imm(IR_W, (int32_t)node->symbol->enum_value);
+    }
     if (node->symbol->kind != SYMBOL_OBJECT) {
       fail_at(l, node, "unsupported object reference in IR lowering");
       return ir_none();
@@ -1163,6 +1351,28 @@ static IrValue lower_expr(Lower *l, Node *node) {
   }
   case NODE_BINARY:
     return lower_binary(l, node);
+  case NODE_ACCESS:
+  case NODE_SUBSCRIPT: {
+    Type *t = node->type;
+    IrValue addr, val;
+    IrType it;
+    addr = lower_lvalue_addr(l, node, NULL, NULL);
+    if (l->failed)
+      return ir_none();
+    if (t && (t->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION)))
+      return addr;
+    it = ir_type_of(t);
+    if (it != IR_W && it != IR_L && it != IR_PTR) {
+      fail_at(l, node, "unsupported member/element type in IR lowering");
+      return ir_none();
+    }
+    val = ir_temp(l->fn, it);
+    if (ir_load(l->cur, val, addr) != 0) {
+      fail_at(l, node, "cannot lower member/element load");
+      return ir_none();
+    }
+    return val;
+  }
   case NODE_UNARY:
   case NODE_POSTFIX:
     return lower_unary(l, node);

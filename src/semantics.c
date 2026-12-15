@@ -187,6 +187,8 @@ static const Type* decl_base_type(const Type* type) {
 static int base_type_supported(const Type* type) {
   const Type* base = decl_base_type(type);
 
+  if (TYPE_IS_FLOATING(base))
+    return 1;
   if (TYPE_IS_INTEGER(base))
     return 1;
   if (TYPE_IS_AGGREGATE(base) || base->kind == TYPE_ENUM)
@@ -206,19 +208,21 @@ static int base_type_supported(const Type* type) {
  */
 static int adopt_decl_type(Unit* unit, Type* type) {
   int status;
+  size_t i;
 
   if (!type)
     return 0;
+  for (i = 0; i < unit->owned_count; i++)
+    if (unit->owned_types[i] == type)
+      return 0;
   if (type->kind & TYPE_FUNCTION) {
-    int i;
-
     status = unit_own_type(unit, type);
     if (status != 0)
       return status;
     status = adopt_decl_type(unit, type->ty_func.rtype);
     if (status != 0)
       return status;
-    for (i = 0; i < type->param_count; i++) {
+    for (i = 0; i < (size_t)type->param_count; i++) {
       status = adopt_decl_type(unit, type->param_types[i]);
       if (status != 0)
         return status;
@@ -231,14 +235,27 @@ static int adopt_decl_type(Unit* unit, Type* type) {
       return status;
     return adopt_decl_type(unit, type->ty_ptr);
   }
-  if (type->kind == TYPE_ARRAY) {
+  if (type->kind & TYPE_ARRAY) {
     status = unit_own_type(unit, type);
     if (status != 0)
       return status;
     return adopt_decl_type(unit, type->ty_array.atype);
   }
-  if (TYPE_IS_AGGREGATE(type) || type->kind == TYPE_ENUM)
+  if (type->kind & (TYPE_STRUCT | TYPE_UNION)) {
+    Field* f;
+    status = unit_own_type(unit, type);
+    if (status != 0)
+      return status;
+    for (f = type->ty_comp.fields; f; f = f->next) {
+      status = adopt_decl_type(unit, f->type);
+      if (status != 0)
+        return status;
+    }
+    return 0;
+  }
+  if (type->kind & TYPE_ENUM) {
     return unit_own_type(unit, type);
+  }
   return 0;
 }
 
@@ -252,10 +269,16 @@ static int adopt_decl_type(Unit* unit, Type* type) {
 static int types_compatible(const Symbol* existing, Type* type) {
   if (type_iseq(existing->type, type))
     return 1;
-  if ((existing->type->kind & TYPE_FUNCTION) && (type->kind & TYPE_FUNCTION) &&
-      !existing->type->ty_func.has_prototype && type->ty_func.has_prototype &&
-      type_iseq(existing->type->ty_func.rtype, type->ty_func.rtype))
-    return 2;
+  if ((existing->type->kind & TYPE_FUNCTION) &&
+      (type->kind & TYPE_FUNCTION) &&
+      type_iseq(existing->type->ty_func.rtype, type->ty_func.rtype)) {
+    if (!existing->type->ty_func.has_prototype &&
+        type->ty_func.has_prototype)
+      return 2;
+    if (existing->type->ty_func.has_prototype &&
+        !type->ty_func.has_prototype)
+      return 1;
+  }
   return 0;
 }
 
@@ -277,8 +300,9 @@ static int type_assignable(Type* dst, Type* src, const Node* src_node) {
     return 0;
   if (type_iseq(dst, src))
     return 1;
-  /* both integer types: converted by the usual arithmetic conversions */
-  if (TYPE_IS_INTEGER(dst) && TYPE_IS_INTEGER(src))
+  /* both arithmetic types: converted by the usual arithmetic conversions */
+  if ((TYPE_IS_INTEGER(dst) || TYPE_IS_FLOATING(dst)) &&
+      (TYPE_IS_INTEGER(src) || TYPE_IS_FLOATING(src)))
     return 1;
   /* 6.5.16.1p1: 'void *' converts to and from any object pointer; a null
    * pointer constant converts to any pointer.  Pointer-to-pointer keeps
@@ -293,6 +317,16 @@ static int type_assignable(Type* dst, Type* src, const Node* src_node) {
 static int is_modifiable(Checker* checker, Node* node) {
   Symbol* symbol;
 
+  if (node && node->kind == NODE_INITIALIZER && node->type) {
+    node->sem_flags |= SEM_LVALUE;
+    (void)checker;
+    return 1;
+  }
+  if (node && (node->kind == NODE_ACCESS || node->kind == NODE_SUBSCRIPT)) {
+    node->sem_flags |= SEM_LVALUE;
+    (void)checker;
+    return 1;
+  }
   if (node && node->kind == NODE_UNARY && node->sem_op &&
       strcmp(node->sem_op, "deref") == 0 && node->e.lhs &&
       node->e.lhs->type && (node->e.lhs->type->kind & TYPE_POINTER)) {
@@ -303,7 +337,7 @@ static int is_modifiable(Checker* checker, Node* node) {
     return 0;
 
   symbol = node->symbol;
-  if (symbol->kind != SYMBOL_OBJECT)
+  if (symbol->kind != SYMBOL_OBJECT || symbol->is_enum_const)
     return 0;
 
   node->sem_flags |= SEM_LVALUE;
@@ -594,9 +628,36 @@ static Type* check_constant(Checker* checker, Node* node) {
    the narrower types, so they all promote to int and the unsigned-int
    fallback of the standard rule never applies */
 static Type* promote_integer(Type* type) {
-  int rank = type_rank(type);
+  int rank;
 
+  if (!type)
+    return type;
+  if (type->kind & (TYPE_ENUM | TYPE_BOOL))
+    return pred_int;
+  rank = type_rank(type);
   return (rank > 0 && rank < type_rank(pred_int)) ? pred_int : type;
+}
+
+static Type* decay_array_type(Checker* checker, Type* type) {
+  Type* ptr;
+  if (!type)
+    return type;
+  if (type->kind & TYPE_ARRAY) {
+    if (!type->ty_array.atype)
+      return type;
+    ptr = type_ptrto(type->ty_array.atype);
+  } else if (type->kind & TYPE_FUNCTION) {
+    ptr = type_ptrto(type);
+  } else {
+    return type;
+  }
+  if (!ptr)
+    return NULL;
+  if (unit_own_type(checker->unit, ptr) != 0) {
+    type_free(ptr);
+    return NULL;
+  }
+  return ptr;
 }
 
 static Type* check_binary(Checker* checker, Node* node) {
@@ -619,11 +680,23 @@ static Type* check_binary(Checker* checker, Node* node) {
     return NULL;
   }
 
+  lhs = decay_array_type(checker, lhs);
+  rhs = decay_array_type(checker, rhs);
+  if (!lhs || !rhs) {
+    fail_node(checker, node, "out of memory");
+    return NULL;
+  }
+  if (strcmp(op, ",") == 0) {
+    node->sem_op = "comma";
+    node->type = rhs;
+    return rhs;
+  }
   /* 6.5.9p2: pointers compare for equality only when both operands have
    * compatible types (identical pointees or the void-compatible rule, the
    * same shape as type_assignable) or one side is a null pointer constant;
    * other pointer operands stay out of scope. */
-  if (!TYPE_IS_INTEGER(lhs) || !TYPE_IS_INTEGER(rhs)) {
+  if (!((TYPE_IS_INTEGER(lhs) || TYPE_IS_FLOATING(lhs)) &&
+        (TYPE_IS_INTEGER(rhs) || TYPE_IS_FLOATING(rhs)))) {
     int pointer_eq = 0;
     int lptr = (lhs->kind & TYPE_POINTER) != 0;
     int rptr = (rhs->kind & TYPE_POINTER) != 0;
@@ -653,6 +726,10 @@ static Type* check_binary(Checker* checker, Node* node) {
                    (lptr && is_null_ptr_const(node->e.rhs)) ||
                    (rptr && is_null_ptr_const(node->e.lhs));
     }
+    if (is_logical(op) &&
+        (TYPE_IS_INTEGER(lhs) || lptr) &&
+        (TYPE_IS_INTEGER(rhs) || rptr))
+      pointer_eq = 1;
     if (!pointer_eq) {
       fail_token(checker, node->e.op,
         "unsupported operand for '%s': this slice checks int expressions only "
@@ -730,7 +807,8 @@ static Type* check_unary(Checker* checker, Node* node) {
     return NULL;
 
   if (!operand ||
-      (!TYPE_IS_INTEGER(operand) && !(operand->kind & TYPE_POINTER))) {
+      (!TYPE_IS_INTEGER(operand) && !TYPE_IS_FLOATING(operand) &&
+       !(operand->kind & TYPE_POINTER))) {
     fail_token(checker, node->e.op,
       "unsupported operand for unary '%s': this slice checks int expressions "
       "only (unsupported is not invalid C)", op);
@@ -748,7 +826,8 @@ static Type* check_unary(Checker* checker, Node* node) {
     return operand;
   }
 
-  if (!TYPE_IS_INTEGER(operand) && strcmp(op, "!") != 0) {
+  if (!TYPE_IS_INTEGER(operand) && !TYPE_IS_FLOATING(operand) &&
+      strcmp(op, "!") != 0) {
     fail_token(checker, node->e.op,
       "unsupported operand for unary '%s': this slice checks int expressions "
       "only (unsupported is not invalid C)", op);
@@ -756,8 +835,12 @@ static Type* check_unary(Checker* checker, Node* node) {
   }
 
   node->sem_op = unary_opname(op);
-  node->type = (strcmp(op, "!") == 0) ? pred_int :
-    type_conv(operand, pred_int);
+  if (strcmp(op, "!") == 0)
+    node->type = pred_int;
+  else if (TYPE_IS_FLOATING(operand))
+    node->type = operand;
+  else
+    node->type = type_conv(operand, pred_int);
   return node->type;
 }
 
@@ -854,12 +937,27 @@ static Type* check_assign(Checker* checker, Node* node) {
   rtype = check_expr(checker, node->e.rhs);
   if (checker->failed)
     return NULL;
+  rtype = decay_array_type(checker, rtype);
+  if (!rtype) {
+    fail_node(checker, node, "out of memory");
+    return NULL;
+  }
+
+  int same_aggregate = ltype && rtype &&
+    (ltype->kind & (TYPE_STRUCT | TYPE_UNION)) &&
+    ltype->kind == rtype->kind && type_iseq(ltype, rtype);
+
+  int ptr_add_assign = ltype && rtype &&
+    (strcmp(op, "+=") == 0 || strcmp(op, "-=") == 0) &&
+    (ltype->kind & TYPE_POINTER) && TYPE_IS_INTEGER(rtype);
 
   /* plain assignment also moves a pointer value between identical pointer
    * types and converts a null pointer constant or 'void *' (6.5.16.1p1);
-   * compound operators stay in the integer slice */
+   * compound operators stay in the integer slice except pointer +=/-= */
   if (!ltype || !rtype ||
-      (!(TYPE_IS_INTEGER(ltype) && TYPE_IS_INTEGER(rtype)) &&
+      (!same_aggregate && !ptr_add_assign &&
+       !((TYPE_IS_INTEGER(ltype) || TYPE_IS_FLOATING(ltype)) &&
+         (TYPE_IS_INTEGER(rtype) || TYPE_IS_FLOATING(rtype))) &&
        !(strcmp(op, "=") == 0 && (ltype->kind & TYPE_POINTER) &&
          ((rtype->kind & TYPE_POINTER) || is_null_ptr_const(node->e.rhs))))) {
     fail_token(checker, node->e.op,
@@ -868,7 +966,8 @@ static Type* check_assign(Checker* checker, Node* node) {
     return NULL;
   }
 
-  if (!type_assignable(ltype, rtype, node->e.rhs)) {
+  if (!same_aggregate && !ptr_add_assign &&
+      !type_assignable(ltype, rtype, node->e.rhs)) {
     fail_token(checker, node_token(node->e.rhs),
       "incompatible type '%s' in an assignment to '%s'",
       type_name(rtype), type_name(ltype));
@@ -902,17 +1001,44 @@ static Type* check_ternary(Checker* checker, Node* node) {
   else_type = check_expr(checker, node->c.elnode);
   if (checker->failed)
     return NULL;
+  then_type = decay_array_type(checker, then_type);
+  else_type = decay_array_type(checker, else_type);
+  if (!then_type || !else_type) {
+    fail_node(checker, node, "out of memory");
+    return NULL;
+  }
 
-  if (!then_type || !else_type ||
-      !TYPE_IS_INTEGER(then_type) || !TYPE_IS_INTEGER(else_type)) {
+  if (!then_type || !else_type) {
     fail_token(checker, node_token(node),
       "unsupported operand type in a conditional expression: this slice "
       "checks int expressions only (unsupported is not invalid C)");
     return NULL;
   }
-
-  node->type = type_conv(then_type, else_type);
-  return node->type;
+  if ((TYPE_IS_INTEGER(then_type) || TYPE_IS_FLOATING(then_type)) &&
+      (TYPE_IS_INTEGER(else_type) || TYPE_IS_FLOATING(else_type))) {
+    node->type = type_conv(then_type, else_type);
+    return node->type;
+  }
+  if ((then_type->kind & TYPE_POINTER) &&
+      ((else_type->kind & TYPE_POINTER) ||
+       is_null_ptr_const(node->c.elnode))) {
+    node->type = then_type;
+    return node->type;
+  }
+  if ((else_type->kind & TYPE_POINTER) &&
+      is_null_ptr_const(node->c.ifnode)) {
+    node->type = else_type;
+    return node->type;
+  }
+  if ((then_type->kind & (TYPE_STRUCT | TYPE_UNION)) &&
+      then_type->kind == else_type->kind && type_iseq(then_type, else_type)) {
+    node->type = then_type;
+    return node->type;
+  }
+  fail_token(checker, node_token(node),
+    "unsupported operand type in a conditional expression: this slice "
+    "checks int expressions only (unsupported is not invalid C)");
+  return NULL;
 }
 
 static Type* check_string(Checker* checker, Node* node) {
@@ -939,6 +1065,9 @@ static Type* check_call(Checker* checker, Node* node) {
 
   if (checker->failed)
     return NULL;
+  if (callee && (callee->kind & TYPE_POINTER) && callee->ty_ptr &&
+      (callee->ty_ptr->kind & TYPE_FUNCTION))
+    callee = callee->ty_ptr;
   if (!callee || !(callee->kind & TYPE_FUNCTION)) {
     fail_node(checker, node, "called object is not a function");
     return NULL;
@@ -947,18 +1076,31 @@ static Type* check_call(Checker* checker, Node* node) {
     Type* at = check_expr(checker, arg);
     if (checker->failed)
       return NULL;
+    at = decay_array_type(checker, at);
+    if (!at) {
+      fail_node(checker, node, "out of memory");
+      return NULL;
+    }
     if (callee->ty_func.has_prototype) {
       if (count >= callee->param_count) {
-        fail_node(checker, node, "too many arguments in function call");
-        return NULL;
-      }
-      if (!at || !type_assignable(callee->param_types[count], at, arg)) {
+        if (!callee->ty_func.is_variadic) {
+          fail_node(checker, node, "too many arguments in function call");
+          return NULL;
+        }
+        if (!TYPE_IS_INTEGER(at) && !(at->kind & TYPE_POINTER) &&
+            !TYPE_IS_FLOATING(at)) {
+          fail_token(checker, node_token(arg),
+            "unsupported variadic argument type '%s'", type_name(at));
+          return NULL;
+        }
+      } else if (!type_assignable(callee->param_types[count], at, arg)) {
         fail_token(checker, node_token(arg),
           "incompatible argument type '%s' for parameter '%s'",
           at ? type_name(at) : "void", type_name(callee->param_types[count]));
         return NULL;
       }
-    } else if (!at || !TYPE_IS_INTEGER(at)) {
+    } else if (!at || (!TYPE_IS_INTEGER(at) &&
+                       !(at->kind & TYPE_POINTER))) {
       fail_token(checker, node_token(arg),
         "unsupported argument type '%s' in call without a prototype",
         type_name(at));
@@ -966,7 +1108,9 @@ static Type* check_call(Checker* checker, Node* node) {
     }
     count++;
   }
-  if (callee->ty_func.has_prototype && count != callee->param_count) {
+  if (callee->ty_func.has_prototype &&
+      (callee->ty_func.is_variadic ? count < callee->param_count
+                                   : count != callee->param_count)) {
     fail_node(checker, node, "too few arguments in function call");
     return NULL;
   }
@@ -974,6 +1118,86 @@ static Type* check_call(Checker* checker, Node* node) {
   node->symbol = node->f.name->symbol;
   node->sem_op = "call";
   return node->type;
+}
+
+static Field* find_aggregate_field(Type* comp, const Token* member) {
+  Field* f;
+  if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member)
+    return NULL;
+  for (f = comp->ty_comp.fields; f; f = f->next) {
+    if (f->name && member->spelling && f->name->spelling &&
+        strcmp(f->name->spelling, member->spelling) == 0)
+      return f;
+    if (!f->name && f->type &&
+        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      Field* sub = find_aggregate_field(f->type, member);
+      if (sub)
+        return sub;
+    }
+  }
+  return NULL;
+}
+
+static Type* check_initializer(Checker* checker, Node* node, Type* target) {
+  Node* elt;
+
+  if (!node || node->kind != NODE_INITIALIZER)
+    return target;
+  for (elt = node->init.elements; elt; elt = elt->next) {
+    Type* elem_type = target;
+    Node* des;
+    for (des = elt->init.designators; des; des = des->next) {
+      if (des->kind == NODE_ACCESS) {
+        Type* agg = elem_type;
+        while (agg && (agg->kind & TYPE_ARRAY) && agg->ty_array.atype)
+          agg = agg->ty_array.atype;
+        if (agg && (agg->kind & (TYPE_STRUCT | TYPE_UNION))) {
+          Field* found = find_aggregate_field(agg, des->access.member);
+          if (!found) {
+            fail_token(checker, des->access.member,
+              "no member named '%s' in initializer",
+              token_text(des->access.member));
+            return NULL;
+          }
+          elem_type = found->type;
+        } else {
+          fail_node(checker, des,
+            "member designator in non-aggregate initializer");
+          return NULL;
+        }
+      } else if (des->kind == NODE_SUBSCRIPT) {
+        Type* idx = check_expr(checker, des->e.lhs);
+        if (checker->failed)
+          return NULL;
+        if (!idx || !TYPE_IS_INTEGER(idx)) {
+          fail_node(checker, des, "array designator is not an integer");
+          return NULL;
+        }
+        if (elem_type && (elem_type->kind & TYPE_ARRAY))
+          elem_type = elem_type->ty_array.atype;
+        else if (elem_type && (elem_type->kind & TYPE_POINTER))
+          elem_type = elem_type->ty_ptr;
+        else {
+          fail_node(checker, des,
+            "array designator in non-array initializer");
+          return NULL;
+        }
+      }
+    }
+    if (!elt->init.value)
+      continue;
+    if (elt->init.value->kind == NODE_INITIALIZER &&
+        elt->init.value->type == NULL) {
+      if (!check_initializer(checker, elt->init.value, elem_type))
+        return NULL;
+    } else {
+      Type* vt = check_expr(checker, elt->init.value);
+      if (checker->failed)
+        return NULL;
+      (void)vt;
+    }
+  }
+  return target;
 }
 
 static Type* check_expr(Checker* checker, Node* node) {
@@ -987,6 +1211,23 @@ static Type* check_expr(Checker* checker, Node* node) {
         ? scope_lookup(checker->table->current, (Token *)name)
         : NULL;
 
+      if (!symbol && name && name->spelling &&
+          strncmp(name->spelling, "__builtin_va_", 13) == 0) {
+        Type* ft = type_func(pred_void, NULL, 0, 0);
+        if (!ft) {
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
+        if (adopt_decl_type(checker->unit, ft) != 0) {
+          type_free(ft);
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
+        node->type = ft;
+        node->sem_op = "builtin";
+        node->sem_flags |= SEM_DESIGNATOR;
+        return ft;
+      }
       if (!symbol) {
         fail_token(checker, name, "undeclared identifier '%s'", token_text(name));
         return NULL;
@@ -995,9 +1236,13 @@ static Type* check_expr(Checker* checker, Node* node) {
       node->symbol = symbol;
       node->binding_id = symbol->id;
       node->type = symbol->type;
-      if (symbol->kind == SYMBOL_FUNCTION)
+      if (symbol->is_enum_const) {
+        node->type = pred_int;
+        node->sem_op = "enum_const";
+      } else if (symbol->kind == SYMBOL_FUNCTION) {
         node->sem_flags |= SEM_DESIGNATOR;
-      return symbol->type;
+      }
+      return node->type;
     }
     case NODE_CONST:
       return check_constant(checker, node);
@@ -1015,16 +1260,108 @@ static Type* check_expr(Checker* checker, Node* node) {
       return check_ternary(checker, node);
     case NODE_CALL:
       return check_call(checker, node);
-    case NODE_SUBSCRIPT:
-      fail_node(checker, node,
-        "unsupported array subscript: this slice checks int declarations and "
-        "expressions only (unsupported is not invalid C)");
-      return NULL;
-    case NODE_ACCESS:
-      fail_node(checker, node,
-        "unsupported member access: this slice checks int declarations and "
-        "expressions only (unsupported is not invalid C)");
-      return NULL;
+    case NODE_SUBSCRIPT: {
+      Type* arr = check_expr(checker, node->e.lhs);
+      Type* idx;
+      Type* elem = NULL;
+      if (checker->failed)
+        return NULL;
+      idx = check_expr(checker, node->e.rhs);
+      if (checker->failed)
+        return NULL;
+      if (!arr || !idx) {
+        fail_node(checker, node, "invalid array subscript operands");
+        return NULL;
+      }
+      if (!TYPE_IS_INTEGER(idx)) {
+        fail_node(checker, node->e.rhs, "array subscript is not an integer");
+        return NULL;
+      }
+      if (arr->kind & TYPE_ARRAY)
+        elem = arr->ty_array.atype;
+      else if (arr->kind & TYPE_POINTER)
+        elem = arr->ty_ptr;
+      else {
+        fail_node(checker, node,
+          "subscripted value is neither array nor pointer");
+        return NULL;
+      }
+      if (!elem) {
+        fail_node(checker, node, "invalid array element type");
+        return NULL;
+      }
+      node->sem_op = "subscript";
+      node->type = elem;
+      node->sem_flags |= SEM_LVALUE;
+      return elem;
+    }
+    case NODE_INITIALIZER: {
+      Type* target = node->type;
+      if (!target) {
+        fail_node(checker, node, "invalid initializer expression");
+        return NULL;
+      }
+      if (adopt_decl_type(checker->unit, target) != 0) {
+        fail_node(checker, node,
+          "out of memory while adopting initializer type");
+        return NULL;
+      }
+      if (!base_type_supported(target)) {
+        fail_node(checker, node,
+          "unsupported initializer type '%s'", type_name(target));
+        return NULL;
+      }
+      if (!check_initializer(checker, node, target))
+        return NULL;
+      node->sem_op = "compound_literal";
+      node->sem_flags |= SEM_LVALUE;
+      return target;
+    }
+    case NODE_ACCESS: {
+      Type* obj = check_expr(checker, node->access.object);
+      Type* comp;
+      Field* field;
+      int arrow;
+      if (checker->failed)
+        return NULL;
+      if (!obj) {
+        fail_node(checker, node, "invalid member access object");
+        return NULL;
+      }
+      arrow = node->access.op && node->access.op->spelling &&
+        strcmp(node->access.op->spelling, "->") == 0;
+      if (arrow) {
+        if (!(obj->kind & TYPE_POINTER) || !obj->ty_ptr) {
+          fail_node(checker, node->access.object,
+            "member access '->' requires a pointer to struct or union");
+          return NULL;
+        }
+        comp = obj->ty_ptr;
+      } else {
+        comp = obj;
+      }
+      if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION))) {
+        fail_node(checker, node,
+          "member access requires a struct or union type");
+        return NULL;
+      }
+      field = find_aggregate_field(comp, node->access.member);
+      if (!field) {
+        fail_token(checker, node->access.member,
+          "no member named '%s' in '%s'", token_text(node->access.member),
+          type_name(comp));
+        return NULL;
+      }
+      node->sem_op = arrow ? "arrow" : "member";
+      node->type = field->type;
+      if (arrow || (node->access.object &&
+          (node->access.object->kind == NODE_IDENT ||
+           node->access.object->kind == NODE_ACCESS ||
+           node->access.object->kind == NODE_SUBSCRIPT ||
+           (node->access.object->sem_flags & SEM_LVALUE))))
+        node->sem_flags |= SEM_LVALUE;
+      return field->type;
+    }
     case NODE_SIZEOF:
       return check_sizeof(checker, node);
     case NODE_TYPECAST: {
@@ -1038,7 +1375,7 @@ static Type* check_expr(Checker* checker, Node* node) {
         fail_node(checker, node, "out of memory");
         return NULL;
       }
-      if (!base_type_supported(target)) {
+      if (!base_type_supported(target) && !(target->kind & TYPE_VOID)) {
         fail_node(checker, node,
           "unsupported cast type '%s' in this slice", type_name(target));
         return NULL;
@@ -1047,10 +1384,11 @@ static Type* check_expr(Checker* checker, Node* node) {
       if (checker->failed)
         return NULL;
       if (!source ||
-          !((TYPE_IS_INTEGER(target) && TYPE_IS_INTEGER(source)) ||
+          (!(target->kind & TYPE_VOID) &&
+           !((TYPE_IS_INTEGER(target) && TYPE_IS_INTEGER(source)) ||
             ((target->kind & TYPE_POINTER) && (source->kind & TYPE_POINTER)) ||
             ((target->kind & TYPE_POINTER) && TYPE_IS_INTEGER(source)) ||
-            (TYPE_IS_INTEGER(target) && (source->kind & TYPE_POINTER)))) {
+            (TYPE_IS_INTEGER(target) && (source->kind & TYPE_POINTER))))) {
         fail_node(checker, node,
           "unsupported cast from '%s' to '%s'",
           source ? type_name(source) : "void", type_name(target));
@@ -1314,7 +1652,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       fail_node(checker, node, "out of memory while adopting declaration type");
       return;
     }
-    if (!base_type_supported(spec_type)) {
+    if (!base_type_supported(spec_type) && !(spec_type->kind & (TYPE_VOID | TYPE_FUNCTION))) {
       fail_node(checker, node,
         "unsupported declaration specifier '%s': this slice checks int declarations only (unsupported is not invalid C)",
         type_name(decl_base_type(spec_type)));
@@ -1335,7 +1673,8 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
         fail_node(checker, node, "out of memory");
         return;
       }
-      if (!base_type_supported(type->ty_func.rtype)) {
+      if (!base_type_supported(type->ty_func.rtype) &&
+        !(type->ty_func.rtype->kind & TYPE_VOID)) {
         fail_node(checker, node,
           "unsupported declaration specifier '%s': this slice checks int "
           "declarations only (unsupported is not invalid C)",
@@ -1451,14 +1790,21 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   }
 
   if (node->decl.init) {
-    Type* init = check_expr(checker, node->decl.init);
-
-    if (checker->failed)
-      return;
-    if (init && !type_assignable(type, init, node->decl.init)) {
-      fail_token(checker, node_token(node->decl.init),
-        "incompatible initializer type '%s' for '%s'",
-        type_name(init), token_text(name));
+    Type* init;
+    if (node->decl.init->kind == NODE_INITIALIZER &&
+        node->decl.init->type == NULL) {
+      if (!check_initializer(checker, node->decl.init, type))
+        return;
+    } else {
+      init = check_expr(checker, node->decl.init);
+      if (checker->failed)
+        return;
+      if (init && !type_assignable(type, init, node->decl.init) &&
+          !(type && (type->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION)))) {
+        fail_token(checker, node_token(node->decl.init),
+          "incompatible initializer type '%s' for '%s'",
+          type_name(init), token_text(name));
+      }
     }
   }
 }
@@ -1489,14 +1835,28 @@ static int eval_const_expr(Checker* checker, const Node* node,
   switch (node->kind) {
     case NODE_CONST: {
       const Token* token = node->v.value;
+      int64_t cv;
 
       /* the checker has already validated the literal (6.4.4.1) */
       if (token && token->spelling) {
+        if (token->spelling[0] == '\'' ||
+            (token->spelling[0] == 'L' && token->spelling[1] == '\'')) {
+          if (char_literal_eval(token->spelling, &cv) != 0)
+            return eval_const_not(checker, node);
+          *out = (long long)cv;
+          return 1;
+        }
         *out = (long long)strtoull(token->spelling, NULL, 0);
         return 1;
       }
       return eval_const_not(checker, node);
     }
+    case NODE_IDENT:
+      if (node->symbol && node->symbol->is_enum_const) {
+        *out = (long long)node->symbol->enum_value;
+        return 1;
+      }
+      return eval_const_not(checker, node);
     case NODE_UNARY:
       if (!node->e.lhs)
         return eval_const_not(checker, node);
@@ -1638,12 +1998,22 @@ static void check_statement(Checker* checker, Node* node) {
         type = check_expr(checker, value);
         if (checker->failed)
           return;
+        type = decay_array_type(checker, type);
+        if (!type) {
+          fail_node(checker, node, "out of memory");
+          return;
+        }
         if (checker->return_type && type_isvoid(checker->return_type)) {
           fail_token(checker, node_token(value),
             "return with a value in a function returning 'void'");
           return;
         }
-        if (!type || !type_assignable(checker->return_type, type, value)) {
+        if (!type ||
+            !((checker->return_type &&
+               (checker->return_type->kind & (TYPE_STRUCT | TYPE_UNION)) &&
+               checker->return_type->kind == type->kind &&
+               type_iseq(checker->return_type, type)) ||
+              type_assignable(checker->return_type, type, value))) {
           fail_token(checker, node_token(value),
             "incompatible return type '%s' for a function returning '%s'",
             type_name(type), type_name(checker->return_type));
@@ -1892,6 +2262,18 @@ static void adopt_expr_sizeof_types(Checker* checker, Node* node) {
     adopt_expr_sizeof_types(checker, node->c.elnode);
     return;
   }
+  if (node->kind == NODE_INITIALIZER) {
+    Node* elt;
+    for (elt = node->init.elements; elt; elt = elt->next) {
+      Node* des;
+      for (des = elt->init.designators; des; des = des->next) {
+        if (des->kind == NODE_SUBSCRIPT)
+          adopt_expr_sizeof_types(checker, des->e.lhs);
+      }
+      adopt_expr_sizeof_types(checker, elt->init.value);
+    }
+    return;
+  }
   switch (node->kind) {
     case NODE_BINARY:
     case NODE_UNARY:
@@ -2047,7 +2429,50 @@ int semantics_check(Unit* unit) {
   checker.functions = NULL;
 
   /* a previous run of the same unit must not leak its bindings */
+  Token** enum_idents = NULL;
+  long long* enum_values = NULL;
+  size_t enum_count = 0;
+  for (size_t i = 0; i < checker.table->symbol_count; i++) {
+    Symbol* sym = checker.table->symbols[i];
+    if (sym && sym->is_enum_const)
+      enum_count++;
+  }
+  if (enum_count) {
+    size_t j = 0;
+    enum_idents = calloc(enum_count, sizeof(*enum_idents));
+    enum_values = calloc(enum_count, sizeof(*enum_values));
+    if (!enum_idents || !enum_values) {
+      free(enum_idents);
+      free(enum_values);
+      return 1;
+    }
+    for (size_t i = 0; i < checker.table->symbol_count; i++) {
+      Symbol* sym = checker.table->symbols[i];
+      if (sym && sym->is_enum_const) {
+        enum_idents[j] = sym->ident;
+        enum_values[j] = sym->enum_value;
+        j++;
+      }
+    }
+  }
   symtab_reset(checker.table);
+  for (size_t i = 0; i < enum_count; i++) {
+    Symbol* en = symbol_create(STORE_AUTO, pred_int, enum_idents[i]);
+    if (!en) {
+      free(enum_idents);
+      free(enum_values);
+      return 1;
+    }
+    en->is_enum_const = true;
+    en->enum_value = enum_values[i];
+    if (symtab_install(checker.table, en) < 0) {
+      free(enum_idents);
+      free(enum_values);
+      return 1;
+    }
+  }
+  free(enum_idents);
+  free(enum_values);
 
   items = (unit->tree->kind == NODE_TRANSLATION_UNIT)
     ? unit->tree->decl.body
