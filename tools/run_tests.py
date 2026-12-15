@@ -82,6 +82,13 @@ class Frontend(unittest.TestCase):
             b"\tjnz %t0, @yes, @no\n@yes\n\tret %t0\n@no\n\tjmp @yes\n}\n"
             b"function l $address() {\n@entry\n\t%t0 =l copy 0\n\tret %t0\n}\n"))
 
+    def test_optimize(self):
+        subprocess.run(["make", "build/test_optimize"], cwd=REPO, check=True)
+        probe = subprocess.run(["build/test_optimize"], cwd=REPO,
+                               capture_output=True, timeout=TIMEOUT)
+        self.assertEqual(probe.stderr, b"")
+        self.assertEqual(probe.returncode, 0)
+
     def check(self, src, *, out=(), error=None, mode="ast", files=None,
               error_in=None, args=()):
         """Run `src` through the frontend and check both streams.

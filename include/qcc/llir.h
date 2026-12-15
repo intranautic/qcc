@@ -93,6 +93,7 @@ IrValue ir_global(const char *name, IrType type);
 IrValue ir_none(void);
 size_t ir_temp_id(const IrTemp *t);
 IrFunction *ir_temp_owner(const IrTemp *t);
+IrType ir_temp_type(const IrTemp *t);
 size_t ir_temp_count(const IrFunction *f);
 const char *ir_data_string(IrModule *m, const char *bytes, size_t length);
 int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init);
@@ -108,6 +109,15 @@ int ir_store(IrBlock *b, IrValue val, IrValue addr);
 int ir_call(IrBlock *b, IrValue dest, const char *callee,
             size_t nargs, const IrValue *args);
 int ir_phi(IrBlock *b, IrValue dest, size_t nargs, const IrPhiArg *args);
+IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
+                     const IrPhiArg *args);
+int ir_phi_add_arg(IrBlock *b, IrInst *phi, IrBlock *pred, IrValue value);
+int ir_phi_remove_arg(IrBlock *b, IrInst *phi, IrBlock *pred);
+int ir_erase_inst(IrBlock *b, IrInst *i);
+int ir_block_remove(IrFunction *f, IrBlock *b);
+int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with);
+int ir_replace_inst(IrBlock *b, IrInst *i, IrValue value);
+int ir_fold_jnz(IrBlock *b, int condition);
 int ir_ret(IrBlock *b, IrValue value);
 int ir_jmp(IrBlock *b, IrBlock *target);
 int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no);

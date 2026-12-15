@@ -75,6 +75,7 @@ IrValue ir_temp(IrFunction *f, IrType type) {
 
 size_t ir_temp_id(const IrTemp *t) { return t ? t->id : 0; }
 IrFunction *ir_temp_owner(const IrTemp *t) { return t ? t->owner : NULL; }
+IrType ir_temp_type(const IrTemp *t) { return t ? t->type : IR_INVALID; }
 size_t ir_temp_count(const IrFunction *f) {
   size_t n = 0;
   for (const IrTemp *t = f ? f->temps : NULL; t; t = t->next) n++;
@@ -326,6 +327,189 @@ int ir_phi(IrBlock *b, IrValue dest, size_t nargs, const IrPhiArg *args) {
   return 0;
 }
 
+static void free_inst(IrInst *i) {
+  if (!i)
+    return;
+  free(i->callee);
+  free(i->args);
+  free(i->phi);
+  free(i);
+}
+
+IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
+                     const IrPhiArg *args) {
+  IrPhiArg *copy = NULL;
+  IrInst *i;
+  if (!b || !dest.temp || !usable(b, dest) || !scalar(dest.type))
+    return NULL;
+  if (nargs && !args)
+    return NULL;
+  for (size_t k = 0; k < nargs; k++)
+    if (!args[k].block || args[k].block->function != b->function ||
+        !usable(b, args[k].value) ||
+        args[k].value.type != dest.type)
+      return NULL;
+  if (nargs) {
+    copy = malloc(nargs * sizeof(*copy));
+    if (!copy)
+      return NULL;
+    memcpy(copy, args, nargs * sizeof(*copy));
+  }
+  i = calloc(1, sizeof(*i));
+  if (!i) { free(copy); return NULL; }
+  i->op = IR_PHI;
+  i->dest = dest;
+  i->a = ir_none();
+  i->b = ir_none();
+  i->phi = copy;
+  i->nphi = nargs;
+  i->next = b->first;
+  b->first = i;
+  if (!b->last)
+    b->last = i;
+  return i;
+}
+
+int ir_phi_add_arg(IrBlock *b, IrInst *phi, IrBlock *pred, IrValue value) {
+  IrPhiArg *grown;
+  if (!b || !phi || phi->op != IR_PHI || !pred ||
+      pred->function != b->function || !usable(b, value) ||
+      value.type != phi->dest.type)
+    return -1;
+  for (size_t k = 0; k < phi->nphi; k++)
+    if (phi->phi[k].block == pred)
+      return -1;
+  grown = realloc(phi->phi, (phi->nphi + 1) * sizeof(*grown));
+  if (!grown)
+    return -1;
+  phi->phi = grown;
+  phi->phi[phi->nphi].block = pred;
+  phi->phi[phi->nphi].value = value;
+  phi->nphi++;
+  return 0;
+}
+
+int ir_phi_remove_arg(IrBlock *b, IrInst *phi, IrBlock *pred) {
+  if (!b || !phi || phi->op != IR_PHI || !pred)
+    return -1;
+  for (size_t k = 0; k < phi->nphi; k++) {
+    if (phi->phi[k].block == pred) {
+      if (k + 1 < phi->nphi)
+        memmove(&phi->phi[k], &phi->phi[k + 1],
+          (phi->nphi - k - 1) * sizeof(*phi->phi));
+      phi->nphi--;
+      return 0;
+    }
+  }
+  return -1;
+}
+
+int ir_erase_inst(IrBlock *b, IrInst *i) {
+  IrInst *cur, *prev = NULL;
+  if (!b || !i)
+    return -1;
+  for (cur = b->first; cur; prev = cur, cur = cur->next)
+    if (cur == i)
+      break;
+  if (!cur)
+    return -1;
+  if (prev) prev->next = i->next;
+  else b->first = i->next;
+  if (b->last == i) b->last = prev;
+  free_inst(i);
+  return 0;
+}
+
+int ir_block_remove(IrFunction *f, IrBlock *b) {
+  IrBlock *cur, *prev = NULL;
+  if (!f || !b || b->function != f)
+    return -1;
+  for (cur = f->first; cur; prev = cur, cur = cur->next)
+    if (cur == b)
+      break;
+  if (!cur)
+    return -1;
+  if (prev) prev->next = b->next;
+  else f->first = b->next;
+  if (f->last == b) f->last = prev;
+  while (b->first) {
+    IrInst *i = b->first;
+    b->first = i->next;
+    free_inst(i);
+  }
+  free(b->name);
+  free(b);
+  return 0;
+}
+
+int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with) {
+  if (!f || !from || ir_temp_owner(from) != f)
+    return -1;
+  if (with.temp == from)
+    return 0;
+  if (with.temp) {
+    if (ir_temp_owner(with.temp) != f || with.type != with.temp->type)
+      return -1;
+  } else if (with.global) {
+    if (with.type != IR_PTR && with.type != IR_L)
+      return -1;
+  } else if (with.type != IR_W && with.type != IR_L && with.type != IR_PTR) {
+    return -1;
+  }
+  IrType ftype = IR_INVALID;
+  for (IrTemp *t = f->temps; t; t = t->next)
+    if (t == from) { ftype = t->type; break; }
+  if (ftype == IR_INVALID)
+    return -1;
+  IrType wtype = with.type;
+  if (wtype != ftype)
+    return -1;
+  for (IrBlock *b = f->first; b; b = b->next) {
+    for (IrInst *i = b->first; i; i = i->next) {
+      if (i->op == IR_PHI) {
+        for (size_t k = 0; k < i->nphi; k++)
+          if (i->phi[k].value.temp == from)
+            i->phi[k].value = with;
+        continue;
+      }
+      if (i->op == IR_CALL) {
+        for (size_t k = 0; k < i->nargs; k++)
+          if (i->args[k].temp == from)
+            i->args[k] = with;
+        continue;
+      }
+      if (i->a.temp == from)
+        i->a = with;
+      if (i->b.temp == from)
+        i->b = with;
+    }
+    if ((b->term == IR_RET || b->term == IR_JNZ) &&
+        b->value.temp == from)
+      b->value = with;
+  }
+  return 0;
+}
+
+int ir_replace_inst(IrBlock *b, IrInst *i, IrValue value) {
+  if (!b || !i || !i->dest.temp || value.type != i->dest.type)
+    return -1;
+  if (value.temp == i->dest.temp)
+    return -1;
+  if (ir_replace_uses(b->function, i->dest.temp, value) != 0)
+    return -1;
+  return ir_erase_inst(b, i);
+}
+
+int ir_fold_jnz(IrBlock *b, int condition) {
+  if (!b || b->term != IR_JNZ)
+    return -1;
+  b->term = IR_JMP;
+  b->target = condition ? b->target : b->otherwise;
+  b->otherwise = NULL;
+  b->value = ir_none();
+  return 0;
+}
+
 int ir_ret(IrBlock *b, IrValue v) {
   if (!b || b->term || v.type != b->function->result ||
       (v.type == IR_VOID ? v.temp != NULL : !usable(b, v))) return -1;
@@ -450,10 +634,7 @@ void ir_module_destroy(IrModule *m) {
       while (b->first) {
         IrInst *i = b->first;
         b->first = i->next;
-        free(i->callee);
-        free(i->args);
-        free(i->phi);
-        free(i);
+        free_inst(i);
       }
       free(b->name);
       free(b);
