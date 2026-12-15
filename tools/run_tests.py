@@ -739,6 +739,27 @@ class Frontend(unittest.TestCase):
         # arbitrary orders are malformed constants.
         self.check("int x = 1lul;",
                    error="1:9: error: malformed integer constant '1lul'")
+        # A doubled `l` must stay in one case: 6.4.4.1p5 allows `ll` or
+        # `LL`, never a mix, while single letters stay case-insensitive.
+        self.check("int x = 1lL;",
+                   error="1:9: error: malformed integer constant '1lL'")
+        self.check("int x = 1Ll;",
+                   error="1:9: error: malformed integer constant '1Ll'")
+        self.check("int x = 1uLl;",
+                   error="1:9: error: malformed integer constant '1uLl'")
+        self.check("int x = 1UlL;",
+                   error="1:9: error: malformed integer constant '1UlL'")
+        self.check("int x = 1lLu;",
+                   error="1:9: error: malformed integer constant '1lLu'")
+        self.check("int x = 1LL; int y = 1ll;",
+                   out=("NODE_CONST 1LL constant long long 1LL",
+                        "NODE_CONST 1ll constant long long 1ll"))
+        self.check("int x = 1uLL; int y = 1llu;",
+                   out=("NODE_CONST 1uLL constant unsigned long long 1uLL",
+                        "NODE_CONST 1llu constant unsigned long long 1llu"))
+        self.check("int x = 1ULL; int y = 1LLU;",
+                   out=("NODE_CONST 1ULL constant unsigned long long 1ULL",
+                        "NODE_CONST 1LLU constant unsigned long long 1LLU"))
 
     def test_decl(self):
         # Task 10: pointer declarator chains, storage classes (6.2.2) and
@@ -905,6 +926,41 @@ class Frontend(unittest.TestCase):
                         "NODE_BINARY == eq int"))
         self.check("int main(void){int *p; long *q; p = q; return 0;}",
                    error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
+        # 6.5.9p2: pointer equality needs identical pointees or the
+        # void-compatible rule, the same shape assignment accepts.
+        self.check("int main(void){int *p; long *q; return p == q;}",
+                   error="1:42: error: unsupported operand for '==': this slice checks int expressions only (unsupported is not invalid C)")
+        self.check("int main(void){int *p; int **q; return p == q;}",
+                   error="1:42: error: unsupported operand for '==': this slice checks int expressions only (unsupported is not invalid C)")
+        self.check("int main(void){int *p; int *q; return p == q;}",
+                   out=("NODE_BINARY == eq int",))
+        # A block-scope `extern` binds the outer entity (6.2.2p4), so a
+        # later declaration of the same name in that block redeclares it
+        # (6.7p3) and rejects, with or without an initializer or an
+        # intervening nested block.
+        self.check("int x; int main(void){ extern int x; int x; return 0; }",
+                   error="1:42: error: redeclaration of 'x' in the same scope")
+        self.check("static int x; int main(void){ extern int x; static int x; }",
+                   error="1:56: error: redeclaration of 'x' in the same scope")
+        self.check("int x; int main(){ extern int x; int x = 2; return x; }",
+                   error="1:38: error: redeclaration of 'x' in the same scope")
+        self.check("int x; int main(){ { extern int x; int x; } }",
+                   error="1:40: error: redeclaration of 'x' in the same scope")
+        self.check("int x; int main(){ extern int x; int *x; }",
+                   error="1:39: error: redeclaration of 'x' in the same scope")
+        self.check("int x; int main(){ extern int x; extern int x; int x; }",
+                   error="1:52: error: redeclaration of 'x' in the same scope")
+        # 6.9.1p3: a function definition stands alone; it cannot follow
+        # another declarator of the same declaration, while prototype
+        # lists keep parsing.
+        self.check("int f(), g(void) { return 0; }",
+                   error="1:18: error: function definition after ',' in a declaration")
+        self.check("int x, g(void){return 0;}",
+                   error="1:15: error: function definition after ',' in a declaration")
+        self.check("int f(), g();",
+                   out=("NODE_PROTOTYPE f #1", "NODE_PROTOTYPE g #2"))
+        self.check("int f(void), g(void);",
+                   out=("NODE_PROTOTYPE f #1", "NODE_PROTOTYPE g #2"))
 
     def test_sizeof(self):
         # Task 11: `sizeof` is a reserved keyword (6.4.1), so it can no
@@ -959,6 +1015,13 @@ class Frontend(unittest.TestCase):
         self.check("int main(void){unsigned char c = 0; int r = c << 1ULL; return r;}",
                    out=("NODE_BINARY << shl int",
                         "NODE_IDENT c load unsigned char c #2"))
+        # A rejected declaration still leaves the parser-built `sizeof`
+        # operand of a later item adopted: the sweep releases every
+        # derived type on the rejection path.
+        self.check("int x = 1lul; int y = sizeof(int *);",
+                   error="1:9: error: malformed integer constant '1lul'")
+        self.check("int main(void){int x = 1lul; int y = sizeof(int *); return 0;}",
+                   error="1:24: error: malformed integer constant '1lul'")
 
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
@@ -999,6 +1062,34 @@ class Frontend(unittest.TestCase):
         # outside the constant range (6.5.7p3) and rejects.
         self.check("int main(void) { switch (1) { case 1 << 100: return 2; } return 0; }",
                    error="1:38: error: case label is not an integer constant expression")
+        # 6.5.7p3/p4: the count is below the promoted left-operand width
+        # and a signed left operand stays non-negative with a
+        # representable result; unsigned or in-range shifts keep folding.
+        self.check("int main(void) { switch (1) { case 1 << 31: return 2; } return 0; }",
+                   error="1:38: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 1 << 32: return 2; } return 0; }",
+                   error="1:38: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 1 << 40: return 2; } return 0; }",
+                   error="1:38: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 1 << 63: return 2; } return 0; }",
+                   error="1:38: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 1LL << 63: return 2; } return 0; }",
+                   error="1:40: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 0 << 31: return 2; } return 0; }",
+                   out=("NODE_CASE", "NODE_BINARY << shl int",
+                        "NODE_CONST 0 constant int 0",
+                        "NODE_CONST 31 constant int 31",
+                        "NODE_RETURN return int", "NODE_CONST 2 constant int 2"))
+        self.check("int main(void) { switch (1) { case 1LL << 62: return 2; } return 0; }",
+                   out=("NODE_CASE", "NODE_BINARY << shl long long",
+                        "NODE_CONST 1LL constant long long 1LL",
+                        "NODE_CONST 62 constant int 62",
+                        "NODE_RETURN return int", "NODE_CONST 2 constant int 2"))
+        self.check("int main(void) { switch (1) { case 1u << 31: return 2; } return 0; }",
+                   out=("NODE_CASE", "NODE_BINARY << shl unsigned int",
+                        "NODE_CONST 1u constant unsigned int 1u",
+                        "NODE_CONST 31 constant int 31",
+                        "NODE_RETURN return int", "NODE_CONST 2 constant int 2"))
         self.check("int main(void) { switch (1) { case 1: ; case 1: ; } return 0; }",
                    error="1:41: error: duplicate case value")
         self.check("int main(void) { switch (3) { case 1+2: return 5; case 7-2: return 6; default: return 9; } }",
