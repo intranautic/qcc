@@ -11,6 +11,7 @@ both captured streams.
 
 import glob
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,14 +48,17 @@ def ensure_probe():
 
 
 class Frontend(unittest.TestCase):
-    def check(self, src, *, out=(), error=None, mode="ast"):
+    def check(self, src, *, out=(), error=None, mode="ast", files=None,
+              error_in=None):
         """Run `src` through the frontend and check both streams.
 
         `mode="ast"` drives `qcc`; `mode="pp"` drives the test-only
         preprocessing probe and asserts complete output lines.
         `out` is an ordered sequence of substrings (ast) or of complete
         expected lines (pp).  `error` is a `line:column: error: message`
-        prefix expected on stderr after `case.c:`.
+        prefix expected on stderr after `case.c:` (or after `error_in`).
+        `files` maps auxiliary file names to contents written next to
+        `case.c` in the same temporary directory.
         """
         if mode == "pp":
             ensure_probe()
@@ -71,6 +75,9 @@ class Frontend(unittest.TestCase):
             path = os.path.join(tmp, CASE)
             with open(path, "w", newline="") as handle:
                 handle.write(src if src.endswith("\n") else src + "\n")
+            for name, text in (files or {}).items():
+                with open(os.path.join(tmp, name), "w", newline="") as handle:
+                    handle.write(text if text.endswith("\n") else text + "\n")
             try:
                 proc = subprocess.run(
                     [binary, CASE], cwd=tmp, capture_output=True,
@@ -86,7 +93,7 @@ class Frontend(unittest.TestCase):
                 proc.returncode, 0,
                 "expected a positive failure status, got %d\nstdout:\n%s\nstderr:\n%s"
                 % (proc.returncode, stdout, stderr))
-            self.assertIn("%s:%s" % (CASE, error), stderr)
+            self.assertIn("%s:%s" % (error_in or CASE, error), stderr)
             if mode == "pp":
                 self.assertEqual(
                     stdout, "",
@@ -136,7 +143,7 @@ class Frontend(unittest.TestCase):
         self.check("#define A B\n#define B A\nA", mode="pp", out=("3:1 ident A",))
         self.check("#define F(x) x\nF(1)", mode="pp", out=("2:1 number 1",))
         self.check("#include \"x.h\"", mode="pp",
-                   error="1:2: error: unsupported directive")
+                   error="1:2: error: cannot open include file")
 
     def test_fn(self):
         # Function-like macro expansion (C99 6.10.3): arguments are
@@ -373,6 +380,77 @@ class Frontend(unittest.TestCase):
                    error="1:7: error: parameter name omitted")
         self.check("int f(int x,);",
                    error="1:13: error: expected parameter declaration")
+
+    def test_inc(self):
+        # Quoted includes splice the preprocessed header in place of the
+        # directive line; the spliced tokens report the header's positions.
+        self.check('#include "a.h"\n#include "b.h"',
+                   mode="pp", files={"a.h": "int a;", "b.h": "int b;"},
+                   out=("1:1 ident int", "1:5 ident a", "1:6 punct ;",
+                        "1:1 ident int", "1:5 ident b", "1:6 punct ;"))
+        # An include guard suppresses the second inclusion.
+        guard = "#ifndef G\n#define G\nint g;\n#endif"
+        self.check('#include "g.h"\n#include "g.h"',
+                   mode="pp", files={"g.h": guard},
+                   out=("3:1 ident int", "3:5 ident g", "3:6 punct ;"))
+        # Without a guard, deliberate re-inclusion repeats the content.
+        self.check('#include "u.h"\n#include "u.h"',
+                   mode="pp", files={"u.h": "int u;"},
+                   out=("1:1 ident int", "1:5 ident u", "1:6 punct ;",
+                        "1:1 ident int", "1:5 ident u", "1:6 punct ;"))
+        # A missing header is diagnosed at the directive.
+        self.check('#include "no.h"', mode="pp",
+                   error="1:2: error: cannot open include file")
+        # Angled includes are outside this slice.
+        self.check("#include <stdio.h>", mode="pp",
+                   error="1:2: error: unsupported system include")
+        # A self-including header runs into the nesting cap; the diagnostic
+        # sits at the deepest frame's directive, inside the header.
+        self.check('#include "loop.h"', mode="pp",
+                   files={"loop.h": '#include "loop.h"'},
+                   error="1:2: error: include nesting too deep",
+                   error_in="loop.h")
+        # A diagnostic inside a header reports the header's own path.
+        self.check('#include "a.h"', mode="pp",
+                   files={"a.h": "#error boom"},
+                   error="1:2: error: boom", error_in="a.h")
+        # __LINE__ and __FILE__ track the use site across the splice.
+        self.check('__LINE__\n#include "a.h"\n__LINE__\n__FILE__',
+                   mode="pp", files={"a.h": "__FILE__"},
+                   out=("1:1 number 1", '1:1 string "a.h"',
+                        "3:1 number 3", '4:1 string "case.c"'))
+        # Macro state flows through headers in both directions.
+        self.check('#define M 7\n#include "a.h"\nM',
+                   mode="pp", files={"a.h": "M\n#define N 8\nN"},
+                   out=("1:1 number 7", "3:1 number 8", "3:1 number 7"))
+        # The fixed-value predefined names (6.10.8p1).
+        self.check("__STDC__\n__STDC_VERSION__\n__STDC_HOSTED__", mode="pp",
+                   out=("1:1 number 1", "2:1 number 199901L", "3:1 number 1"))
+        self.check("int f(void){return __STDC__;}", out=("NODE_FUNCTION",))
+        # A function defined in a header parses through the spliced stream.
+        self.check('#include "f.h"\nint main(void){return 0;}',
+                   mode="ast", files={"f.h": "int f(void){return 1;}"},
+                   out=("NODE_FUNCTION f", "NODE_FUNCTION main"))
+        # __DATE__ and __TIME__ assert shape, not value.
+        ensure_probe()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, CASE)
+            with open(path, "w", newline="") as handle:
+                handle.write("__DATE__\n__TIME__\n")
+            proc = subprocess.run(
+                [PP_DUMP, CASE], cwd=tmp, capture_output=True,
+                text=True, timeout=TIMEOUT,
+            )
+        self.assertEqual(
+            proc.returncode, 0,
+            "expected status zero\nstdout:\n%s\nstderr:\n%s"
+            % (proc.stdout, proc.stderr))
+        lines = proc.stdout.splitlines()
+        self.assertEqual(len(lines), 2, proc.stdout)
+        self.assertRegex(
+            lines[0], r'^1:1 string "[A-Z][a-z][a-z] .. [0-9]{4}"$')
+        self.assertRegex(
+            lines[1], r'^2:1 string "[0-9]{2}:[0-9]{2}:[0-9]{2}"$')
 
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.

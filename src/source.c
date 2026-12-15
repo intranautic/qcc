@@ -56,6 +56,30 @@ void source_dump(Source* source) {
   return;
 }
 
+/*
+ * Resolve a quoted #include operand (6.10.2p2): the header is searched in
+ * the directory of the including file.  Without a directory component in
+ * `includer_path` the operand names a file of the current directory, the
+ * same place `includer_path` itself came from.
+ */
+char* source_resolve_quoted(const char* includer_path, const char* filename) {
+  if (!filename)
+    return NULL;
+
+  const char* slash = NULL;
+  if (includer_path)
+    slash = strrchr(includer_path, '/');
+  size_t dir = slash ? (size_t)(slash - includer_path) + 1 : 0;
+
+  char* path = malloc(dir + strlen(filename) + 1);
+  if (!path)
+    return NULL;
+  if (dir > 0)
+    memcpy(path, includer_path, dir);
+  strcpy(path + dir, filename);
+  return path;
+}
+
 /* --- C99 5.1.1.2 phases 1 and 2 --- */
 
 /* third character of a trigraph -> its replacement, 0 when not a trigraph */

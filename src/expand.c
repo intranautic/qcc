@@ -7,8 +7,10 @@
  */
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "qcc/preprocess.h"
 
@@ -64,6 +66,9 @@ bool pp_is_paste_token(const Token* token) {
 }
 
 int pp_located_error(Source* source, const Token* at, const char* message) {
+  /* a token of a spliced header reports against its own file */
+  if (at && at->origin)
+    source = at->origin;
   return source_error(source, at->line, at->column, "%s", message);
 }
 
@@ -99,6 +104,80 @@ static void rewrite_use_site(Token** items, size_t first, size_t after,
   }
   if (after > first)
     items[first]->leading_space = at->leading_space;
+}
+
+/*
+ * Dynamic expansions for the predefined names of 6.10.8, consulted only
+ * after the macro table misses: directive.c already refuses to let them
+ * be defined or undefined, so a plain identifier reaching this point and
+ * spelling one of these names always expands here.  The value reports at
+ * the use site through rewrite_use_site, like an object-like macro.
+ * Returns 1 when an expansion token was appended, 0 when `at` spells no
+ * predefined name, -1 when out of memory.
+ */
+static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
+  const char* name = at->spelling;
+  char text[32];
+  Token* tok = NULL;
+
+  if (!strcmp(name, "__LINE__")) {
+    snprintf(text, sizeof text, "%d", at->line);
+    tok = token_create_pp(TOKEN_PP_NUMBER, text, strlen(text));
+  } else if (!strcmp(name, "__STDC__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
+  } else if (!strcmp(name, "__STDC_VERSION__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "199901L", 8);
+  } else if (!strcmp(name, "__STDC_HOSTED__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
+  } else if (!strcmp(name, "__FILE__")) {
+    /* a token of a spliced header names its own file (6.10.8) */
+    const Source* home = at->origin ? at->origin : lexer->pp_source;
+    const char* path = home ? home->path : "";
+    size_t n = strlen(path);
+    char* quoted = malloc(2 * n + 3);
+    if (!quoted)
+      return -1;
+    quoted[0] = '"';
+    size_t w = 1;
+    for (size_t r = 0; r < n; ++r) {
+      if (path[r] == '"' || path[r] == '\\')
+        quoted[w++] = '\\';
+      quoted[w++] = path[r];
+    }
+    quoted[w++] = '"';
+    quoted[w] = '\0';
+    tok = token_create_pp(TOKEN_PP_STRING, quoted, w);
+    free(quoted);
+  } else if (!strcmp(name, "__DATE__")) {
+    time_t now = time(NULL);
+    const struct tm* cal = localtime(&now);
+    if (!cal)
+      return -1;
+    /* "Mmm dd yyyy" with the day space-padded, as asctime produces it */
+    text[0] = '"';
+    strftime(text + 1, sizeof text - 3, "%b %e %Y", cal);
+    strcat(text, "\"");
+    tok = token_create_pp(TOKEN_PP_STRING, text, strlen(text));
+  } else if (!strcmp(name, "__TIME__")) {
+    time_t now = time(NULL);
+    const struct tm* cal = localtime(&now);
+    if (!cal)
+      return -1;
+    text[0] = '"';
+    strftime(text + 1, sizeof text - 3, "%H:%M:%S", cal);
+    strcat(text, "\"");
+    tok = token_create_pp(TOKEN_PP_STRING, text, strlen(text));
+  } else {
+    return 0;
+  }
+
+  if (!tok)
+    return -1;
+  if (pp_token_list_push(out, tok) != 0) {
+    token_destroy(tok);
+    return -1;
+  }
+  return 1;
 }
 
 /* index of the parameter spelled by `tok`, false when there is none */
@@ -512,6 +591,20 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
     if (tok->kind == TOKEN_PP_IDENTIFIER && !pp_hide_set_contains(set, tok->spelling))
       macro = macro_table_find(lexer->pp_macros, tok->spelling);
     if (!macro) {
+      /* predefined names expand only when the table missed and no hide
+         set from a rescanned replacement shields them */
+      if (tok->kind == TOKEN_PP_IDENTIFIER
+        && !pp_hide_set_contains(set, tok->spelling)) {
+        size_t first = out->count;
+        int dyn = predefined_push(lexer, out, tok);
+        if (dyn < 0)
+          return -1;
+        if (dyn > 0) {
+          rewrite_use_site(out->items, first, out->count, tok);
+          ++i;
+          continue;
+        }
+      }
       if (push_copy(out, tok) != 0)
         return -1;
       ++i;

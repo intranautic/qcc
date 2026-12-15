@@ -43,6 +43,13 @@ int source_translate(Source* source);
 void source_position(Source* source, size_t offset, int* line, int* column);
 
 /*
+ * Resolve a quoted #include operand (6.10.2p2): `filename` relative to the
+ * directory of `includer_path`.  Returns an owned malloc'd path the caller
+ * must free, or NULL when out of memory.
+ */
+char* source_resolve_quoted(const char* includer_path, const char* filename);
+
+/*
  * Located diagnostic: `path:line:column: error: message` on stderr.
  * Always returns 1 so callers can `return source_error(...)`.
  */

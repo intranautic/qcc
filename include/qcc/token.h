@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #include "qcc/keyword.h"
+#include "qcc/source.h"
 
 
 /*
@@ -145,6 +146,7 @@ struct token {
   int end_column;      /* physical column of phys_end */
   bool leading_space;  /* white space or a comment preceded this token */
   bool line_start;     /* first preprocessing token of its logical line */
+  Source* origin;      /* borrowed source this token was scanned from */
 
   /* --- C token classification, only set by lexer_classify --- */
   int cclass;          /* TokenClass of this preprocessing token */

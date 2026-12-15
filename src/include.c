@@ -1,0 +1,286 @@
+/*
+ * Quoted #include processing (C99 6.10.2): a header named by
+ * #include "name" is resolved against the directory of the including
+ * file, scanned and preprocessed recursively on the same lexer, and its
+ * preprocessed token stream is spliced in place of the directive line.
+ * The splice is resolved by include_splice, which the classifier runs on
+ * the installed stream, so the unit compiler and the pp_dump probe share
+ * one path.
+ */
+
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "qcc/preprocess.h"
+
+/* The conditional-group state and the #line adjustment live in
+   directive.c; this task's file list is closed, so the hooks are
+   declared here, like the driver in preprocess.c declares its own. */
+extern bool conditional_active(void);
+extern int conditional_balance(Source* source, size_t base);
+extern size_t conditional_depth(void);
+extern int linecontrol_delta(void);
+extern void linecontrol_set(int delta);
+
+/* the include stack of 6.10.2p4 (64 levels, like the cond stack) */
+#define INCLUDE_DEPTH_MAX ((size_t)64)
+
+/*
+ * The #line adjustment (6.10.4p4) is applied after expansion has fixed
+ * the use-site locations: every token copied since `first` reports its
+ * line shifted by `delta`.  Mirrors the driver in preprocess.c.
+ */
+static void apply_line_delta(PpTokenList* out, size_t first, int delta) {
+  if (delta == 0)
+    return;
+  for (size_t k = first; k < out->count; ++k) {
+    out->items[k]->line += delta;
+    out->items[k]->end_line += delta;
+  }
+}
+
+/*
+ * Replace the token whose origin matches a pending record's marker with
+ * the record's items followed by that token itself: the enclosing driver
+ * clones the directive line's newline only after include_process has
+ * marked it, so exactly one such token exists per record.  Consumed
+ * records are unlinked and freed (their items move into `items`);
+ * records whose marker is not present stay in the list, anchored in an
+ * enclosing stream.  Returns 0 on success, a positive status after a
+ * located diagnostic and -1 on a programming error.
+ */
+static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
+  bool spliced = true;
+  while (spliced) {
+    spliced = false;
+    struct include_pending** link = &lexer->pending;
+    while (*link) {
+      struct include_pending* record = *link;
+      size_t at = *count;
+      for (size_t k = 0; k < *count; ++k) {
+        if ((*items)[k]->origin == record->marker) {
+          at = k;
+          break;
+        }
+      }
+      if (at == *count) {
+        /* not anchored in this stream */
+        link = &record->next;
+        continue;
+      }
+
+      /* prefix + header stream + the marked newline + suffix */
+      size_t total = *count + record->count;
+      Token** merged = malloc((total ? total : 1) * sizeof *merged);
+      if (!merged)
+        return pp_located_error(lexer->pp_source, (*items)[at],
+          "out of memory while splicing includes");
+      memcpy(merged, *items, at * sizeof *merged);
+      memcpy(merged + at, record->items, record->count * sizeof *merged);
+      merged[at + record->count] = (*items)[at];
+      memcpy(merged + at + record->count + 1, *items + at + 1,
+        (*count - at - 1) * sizeof *merged);
+      free(*items);
+      free(record->items);
+      *link = record->next;
+      free(record);
+      *items = merged;
+      *count = total;
+      /* indexes shifted: restart the walk over the records */
+      spliced = true;
+      break;
+    }
+  }
+  return 0;
+}
+
+int include_splice(Lexer* lexer) {
+  if (!lexer)
+    return -1;
+  return splice_pending_into(lexer, &lexer->pp_tokens, &lexer->pp_count);
+}
+
+int include_process(Lexer* lexer, Source* includer, const Token* directive,
+  const char* filename) {
+  if (!lexer || !includer || !directive || !filename)
+    return -1;
+
+  if (lexer->include_depth >= INCLUDE_DEPTH_MAX)
+    return pp_located_error(includer, directive, "include nesting too deep");
+
+  /* the header borrows the resolved string; the lexer owns it until its
+     own teardown, after the sources that borrowed it are gone */
+  char* path = source_resolve_quoted(includer->path, filename);
+  if (!path)
+    return pp_located_error(includer, directive, "out of memory while including");
+  if (list_fpush(&lexer->include_paths, path) != 0) {
+    free(path);
+    return pp_located_error(includer, directive, "out of memory while including");
+  }
+
+  Source* header = source_create(path);
+  if (!header)
+    return pp_located_error(includer, directive, "cannot open include file");
+  /* the lexer owns the header: sources outlive the tokens that borrow
+     them, so exactly one owner frees it in lexer_destroy */
+  if (lexer_register(lexer, header) != 0) {
+    source_destroy(header);
+    return pp_located_error(includer, directive, "out of memory while including");
+  }
+
+  ++lexer->include_depth;
+
+  /* the header is scanned and preprocessed on the same lexer fields:
+     eval_condition bounds #if at pp_count and handle_line reads
+     pp_count, so both must look at the header scan while it runs */
+  Token** saved_tokens = lexer->pp_tokens;
+  size_t saved_count = lexer->pp_count;
+  size_t saved_capacity = lexer->pp_capacity;
+  size_t saved_index = lexer->pp_index;
+  Source* saved_source = lexer->pp_source;
+  lexer->pp_tokens = NULL;
+  lexer->pp_count = 0;
+  lexer->pp_capacity = 0;
+  lexer->pp_index = 0;
+  lexer->pp_source = NULL;
+
+  int saved_delta = linecontrol_delta();
+  size_t saved_cond_depth = conditional_depth();
+
+  int status = lexer_scan_pp(lexer, header);
+  PpTokenList out = { NULL, 0, 0 };
+
+  if (status == 0) {
+    /* mirrors preprocess_run line by line, without clearing the macro
+       table: macro state flows between the includer and the header, and
+       nested #include recurses through directive_handle */
+    Token** toks = lexer->pp_tokens;
+    size_t count = lexer->pp_count;
+
+    for (size_t i = 0; i < count;) {
+      const Token* tok = toks[i];
+      if (tok->kind == TOKEN_PP_NEWLINE) {
+        size_t first = out.count;
+        Token* copy = macro_token_clone(tok);
+        if (!copy || pp_token_list_push(&out, copy) != 0) {
+          token_destroy(copy);
+          status = pp_located_error(header, tok,
+            "out of memory while preprocessing");
+          break;
+        }
+        apply_line_delta(&out, first, linecontrol_delta());
+        ++i;
+        continue;
+      }
+
+      size_t end = i;
+      while (end < count && toks[end]->kind != TOKEN_PP_NEWLINE)
+        ++end;
+
+      if (pp_is_hash_token(tok) && tok->line_start) {
+        /* the directive line itself keeps the numbering in force before
+           it; a #line moves only the lines that follow */
+        int delta = linecontrol_delta();
+        status = directive_handle(lexer, header, toks, i, end);
+        if (status == -1)
+          status = pp_located_error(header, tok,
+            "out of memory while preprocessing");
+        if (status != 0)
+          break;
+        /* the newline of a directive line is kept, so lines stay
+           separated; the clone picks up the origin include_process
+           records its header under */
+        if (end < count) {
+          Token* copy = macro_token_clone(toks[end]);
+          if (!copy || pp_token_list_push(&out, copy) != 0) {
+            token_destroy(copy);
+            status = pp_located_error(header, tok,
+              "out of memory while preprocessing");
+            break;
+          }
+          apply_line_delta(&out, out.count - 1, delta);
+        }
+        i = end + 1;
+      } else if (!conditional_active()) {
+        /* a line inside a skipped group is dropped without expansion;
+           only its newline is kept, so lines stay separated (6.10.1p6) */
+        if (end < count) {
+          size_t first = out.count;
+          Token* copy = macro_token_clone(toks[end]);
+          if (!copy || pp_token_list_push(&out, copy) != 0) {
+            token_destroy(copy);
+            status = pp_located_error(header, tok,
+              "out of memory while preprocessing");
+            break;
+          }
+          apply_line_delta(&out, first, linecontrol_delta());
+        }
+        i = end + 1;
+      } else {
+        size_t first = out.count;
+        size_t next = i;
+        int expanded = expand_range(lexer, toks, i, count, NULL, &out, &next, 0);
+        if (expanded == -1) {
+          status = pp_located_error(header, tok,
+            "out of memory while expanding macros");
+          break;
+        }
+        if (expanded > 0) {
+          status = expanded;
+          break;
+        }
+        apply_line_delta(&out, first, linecontrol_delta());
+        i = next;
+      }
+    }
+  }
+
+  if (status == 0)
+    /* the raw scan is still alive here for the opener locations */
+    status = conditional_balance(header, saved_cond_depth);
+
+  if (status == 0)
+    /* headers included by this one anchored their streams in `out` */
+    status = splice_pending_into(lexer, &out.items, &out.count);
+
+  /* the raw header scan dies before the enclosing state is put back; the
+     stream in `out` holds its own clones */
+  for (size_t k = 0; k < lexer->pp_count; ++k)
+    token_destroy(lexer->pp_tokens[k]);
+  free(lexer->pp_tokens);
+  lexer->pp_tokens = NULL;
+  lexer->pp_count = 0;
+  lexer->pp_capacity = 0;
+  lexer->pp_index = 0;
+
+  linecontrol_set(saved_delta);
+
+  lexer->pp_tokens = saved_tokens;
+  lexer->pp_count = saved_count;
+  lexer->pp_capacity = saved_capacity;
+  lexer->pp_index = saved_index;
+  lexer->pp_source = saved_source;
+
+  --lexer->include_depth;
+
+  if (status != 0) {
+    pp_token_list_destroy(&out);
+    return status;
+  }
+
+  /* record the header stream: the enclosing driver marks the newline of
+     the directive line with this header's origin, and include_splice
+     replaces that newline with `out` followed by the newline itself */
+  struct include_pending* record = malloc(sizeof *record);
+  if (!record) {
+    pp_token_list_destroy(&out);
+    return pp_located_error(includer, directive, "out of memory while including");
+  }
+  record->marker = header;
+  record->items = out.items;
+  record->count = out.count;
+  record->next = lexer->pending;
+  lexer->pending = record;
+  return 0;
+}

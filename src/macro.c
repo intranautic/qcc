@@ -26,6 +26,7 @@ Token* macro_token_clone(const Token* token) {
   copy->end_column = token->end_column;
   copy->leading_space = token->leading_space;
   copy->line_start = token->line_start;
+  copy->origin = token->origin;
   copy->cclass = token->cclass;
   copy->is_keyword = token->is_keyword;
   return copy;

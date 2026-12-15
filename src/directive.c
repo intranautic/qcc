@@ -20,6 +20,10 @@
    this task is closed, so the prototype lives here */
 int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
 
+/* the quoted-include splice driver (include.c); same closed header list */
+int include_process(Lexer* lexer, Source* includer,
+  const Token* directive, const char* filename);
+
 /* the replacement lists must agree token for token (6.10.3p2) */
 static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
   if (macro->count != count)
@@ -292,14 +296,28 @@ int linecontrol_delta(void) {
   return line_delta;
 }
 
-int conditional_finish(Source* source) {
-  if (cond_depth == 0)
+void linecontrol_set(int delta) {
+  line_delta = delta;
+}
+
+size_t conditional_depth(void) {
+  return cond_depth;
+}
+
+/* report every group opened at or above `base` as unterminated; the
+   include driver checks the balance of one header this way */
+int conditional_balance(Source* source, size_t base) {
+  if (cond_depth <= base)
     return 0;
   const Token* opener = cond_stack[cond_depth - 1].opener;
   char message[48];
   snprintf(message, sizeof message, "unterminated #%s group",
     opener->spelling);
   return pp_located_error(source, opener, message);
+}
+
+int conditional_finish(Source* source) {
+  return conditional_balance(source, 0);
 }
 
 /*
@@ -595,6 +613,48 @@ static bool is_conditional_name(const char* name) {
     || !strcmp(name, "else") || !strcmp(name, "endif");
 }
 
+/*
+ * #include (6.10.2): a quoted operand names a header next to the
+ * including file, an <...> operand names a system header, which this
+ * implementation does not search.  A quoted operand goes to
+ * include_process, which records the preprocessed header stream; the
+ * newline of the directive line is marked with the header Source so the
+ * splice pass (include.c) finds its place in the enclosing stream.
+ */
+static int handle_include(Lexer* lexer, Source* source, Token** toks,
+  size_t end, size_t i) {
+  const Token* directive = toks[i - 1];
+  if (i >= end)
+    return pp_located_error(source, directive, "missing include file name");
+
+  const Token* operand = toks[i];
+  if (operand->kind == TOKEN_PP_PUNCTUATOR && !strcmp(operand->spelling, "<"))
+    return pp_located_error(source, directive,
+      "unsupported system include");
+  if (operand->kind != TOKEN_PP_STRING)
+    return pp_located_error(source, directive, "invalid include operand");
+
+  const char* s = operand->spelling;
+  size_t n = strlen(s);
+  if (n < 2)
+    return pp_located_error(source, operand, "invalid include operand");
+  char* filename = malloc(n - 1);
+  if (!filename)
+    return pp_located_error(source, directive, "out of memory while including");
+  memcpy(filename, s + 1, n - 2);
+  filename[n - 2] = '\0';
+  int status = include_process(lexer, source, directive, filename);
+  free(filename);
+  if (status != 0)
+    return status;
+
+  /* the newline of the directive line is the only token of this line
+     copied to the enclosing stream; mark it with the header Source */
+  if (end < lexer->pp_count && lexer->pending)
+    toks[end]->origin = lexer->pending->marker;
+  return 0;
+}
+
 int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
   size_t end) {
   size_t i = begin + 1;
@@ -622,6 +682,8 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
     return handle_error(source, toks, end, i + 1);
   if (!strcmp(name, "line"))
     return handle_line(lexer, source, toks, end, i + 1);
+  if (!strcmp(name, "include"))
+    return handle_include(lexer, source, toks, end, i + 1);
 
   int defining = !strcmp(name, "define");
   if (!defining && strcmp(name, "undef"))
