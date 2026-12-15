@@ -31,6 +31,7 @@ static const char tab_fixture[] = "\tint x;\n";
 
 static char main_path[] = "/tmp/qcc_test_error_main_XXXXXX";
 static char tab_path[] = "/tmp/qcc_test_error_tab_XXXXXX";
+static char empty_path[] = "/tmp/qcc_test_error_empty_XXXXXX";
 static char capture_path[] = "/tmp/qcc_test_error_capture_XXXXXX";
 static char stdout_path[] = "/tmp/qcc_test_error_stdout_XXXXXX";
 
@@ -185,6 +186,7 @@ int main(void) {
 
   assert(mkstemp(main_path) >= 0);
   assert(mkstemp(tab_path) >= 0);
+  assert(mkstemp(empty_path) >= 0);
   assert(mkstemp(capture_path) >= 0);
   assert(mkstemp(stdout_path) >= 0);
   unlink(capture_path);
@@ -285,6 +287,105 @@ int main(void) {
   assert(strcmp(text, expected) == 0);
   free(text);
 
+  /* malformed positions degrade to the unchanged single line */
+  capture_begin();
+  status = qcc_error_source(source, 2, 999, "wide");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:2:999: error: wide\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  capture_begin();
+  status = qcc_error_source(source, 9, 1, "far");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:9:1: error: far\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  capture_begin();
+  status = qcc_error_source(source, 0, 1, "zero line");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:0:1: error: zero line\n",
+           main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  capture_begin();
+  status = qcc_error_source(source, 1, 0, "zero column");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:1:0: error: zero column\n",
+           main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* a missing Source falls back to the anonymous location */
+  capture_begin();
+  status = qcc_error_source(NULL, 1, 1, "nada");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected),
+           "<unknown>:1:1: error: nada\n");
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* an unreadable file leaves just the location line */
+  capture_begin();
+  status = qcc_error_at("no/such/file.c", 1, 1, "missing");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected),
+           "no/such/file.c:1:1: error: missing\n");
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* so does a path that is not a regular file */
+  capture_begin();
+  status = qcc_error_at("/tmp", 1, 1, "dir");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "/tmp:1:1: error: dir\n");
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* an empty file has no first line to show */
+  capture_begin();
+  status = qcc_error_at(empty_path, 1, 1, "empty");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:1:1: error: empty\n", empty_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* a token whose column disagrees with its span drops the underline */
+  memset(&token, 0, sizeof(token));
+  token.kind = TOKEN_PP_IDENTIFIER;
+  token.line = 2;
+  token.column = 99;
+  token.phys_start = 19;
+  token.phys_end = 25;
+  token.origin = source;
+  capture_begin();
+  status = qcc_error_token(NULL, &token, "mismatch");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:2:99: error: mismatch\n",
+           main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* the EOF position lands past the last line: single line only */
+  capture_begin();
+  status = qcc_error_eof(source, "eof");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:4:1: error: eof\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
   /* rendering turns back off */
   qcc_error_render(false);
   assert(!qcc_error_render_enabled());
@@ -307,5 +408,6 @@ int main(void) {
   source_destroy(tab_source);
   unlink(main_path);
   unlink(tab_path);
+  unlink(empty_path);
   return 0;
 }
