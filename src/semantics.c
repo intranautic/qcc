@@ -437,18 +437,26 @@ static Type* check_constant(Checker* checker, Node* node) {
     return NULL;
   }
 
-  /* 6.4.4.1p5: the suffix is one of u, l, ll, ul, lu, ull or llu, with each
-     letter case-insensitive; anything else is a malformed spelling */
+  /* 6.4.4.1p5: the suffix is one of u, l, ll, ul, lu, ull or llu; each
+     letter is case-insensitive on its own, but a doubled `l` must stay in
+     one case (`ll` or `LL`, never a mix); anything else is malformed */
   {
     const char* p = end;
     int lcount = 0;
     int ucount = 0;
+    char lcase = 0;
 
     while (*p == 'u' || *p == 'U') {
       ucount++;
       p++;
     }
     while (*p == 'l' || *p == 'L') {
+      if (lcase == 0)
+        lcase = *p;
+      else if (*p != lcase) {
+        fail_token(checker, token, "malformed integer constant '%s'", spelling);
+        return NULL;
+      }
       lcount++;
       p++;
     }
@@ -583,8 +591,10 @@ static Type* check_binary(Checker* checker, Node* node) {
     return NULL;
   }
 
-  /* 6.5.9: pointers compare for equality with any compatible pointer or a
-   * null pointer constant; other pointer operands stay out of scope. */
+  /* 6.5.9p2: pointers compare for equality only when both operands have
+   * compatible types (identical pointees or the void-compatible rule, the
+   * same shape as type_assignable) or one side is a null pointer constant;
+   * other pointer operands stay out of scope. */
   if (!TYPE_IS_INTEGER(lhs) || !TYPE_IS_INTEGER(rhs)) {
     int pointer_eq = 0;
 
@@ -592,7 +602,9 @@ static Type* check_binary(Checker* checker, Node* node) {
       int lptr = (lhs->kind & TYPE_POINTER) != 0;
       int rptr = (rhs->kind & TYPE_POINTER) != 0;
 
-      pointer_eq = (lptr && rptr) ||
+      pointer_eq = (lptr && rptr &&
+                    (type_iseq(lhs, rhs) ||
+                     type_isvoid(lhs->ty_ptr) || type_isvoid(rhs->ty_ptr))) ||
                    (lptr && is_null_ptr_const(node->e.rhs)) ||
                    (rptr && is_null_ptr_const(node->e.lhs));
     }
@@ -1031,10 +1043,15 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
   if (!file_scope && storage == 2) {
     /* 6.2.2p4: resolve a block-scope 'extern' against the enclosing
      * declarations and reuse the compatible binding; without one it is a
-     * fresh external binding (6.2.2p5). */
+     * fresh external binding (6.2.2p5). The outer binding's identity
+     * (kind, linkage, composite type, id) is mirrored into a new binding
+     * installed in the current scope, so a later declaration of the same
+     * name in this scope resolves against it (6.7p3) instead of sailing
+     * past the local lookup. */
     Symbol* outer = scope_lookup(scope, (Token *)name);
 
     if (outer && outer->linkage != SYMBOL_LINKAGE_NONE) {
+      Symbol* mirror;
       int compatible = types_compatible(outer, type);
 
       if (outer->kind != kind || !compatible) {
@@ -1044,7 +1061,21 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
       }
       if (compatible == 2)
         outer->type = type;
-      return outer;
+      mirror = symbol_create(STORE_EXTERN, outer->type, (Token *)name);
+      if (!mirror) {
+        fail_token(checker, name, "out of memory");
+        return NULL;
+      }
+      mirror->kind = outer->kind;
+      mirror->linkage = outer->linkage;
+      mirror->duration = SYMBOL_DURATION_STATIC;
+      mirror->id = outer->id;
+      if (symtab_install(checker->table, mirror) < 0) {
+        symbol_destroy(mirror);
+        fail_token(checker, name, "out of memory");
+        return NULL;
+      }
+      return mirror;
     }
   }
 
@@ -1318,13 +1349,24 @@ static int eval_const_expr(Checker* checker, const Node* node,
         *out = lhs % rhs;
       } else if (strcmp(spelling, "<<") == 0) {
         /* 6.5.7p3: the shift count must be non-negative and below the
-           width of the promoted left operand; folding a wider count is
-           undefined and not a constant expression */
-        if (rhs < 0 || rhs >= 64)
+           width of the promoted left operand, which the checker records
+           as the node's own type; 6.5.7p4: a signed left operand must
+           be non-negative with a representable result. Folding anything
+           else is undefined and not a constant expression */
+        int width = node->type ? (int)node->type->size * 8 : 64;
+        int lunsigned = node->type ? (int)type_isunsign(node->type) : 0;
+        long long maxval = width >= 64 ? 0x7fffffffffffffffLL
+                                       : ((1LL << (width - 1)) - 1);
+        if (rhs < 0 || rhs >= width ||
+            (!lunsigned && (lhs < 0 || lhs > (maxval >> rhs))))
           return eval_const_not(checker, node);
         *out = (long long)((unsigned long long)lhs << rhs);
       } else if (strcmp(spelling, ">>") == 0) {
-        if (rhs < 0 || rhs >= 64)
+        /* 6.5.7p3: the count is guarded by the promoted width; shifting
+           a signed negative left operand is implementation-defined
+           (6.5.7p5), not undefined, and still folds */
+        int width = node->type ? (int)node->type->size * 8 : 64;
+        if (rhs < 0 || rhs >= width)
           return eval_const_not(checker, node);
         *out = lhs >> rhs;
       } else if (strcmp(spelling, "&") == 0)
@@ -1614,11 +1656,46 @@ static void check_statement(Checker* checker, Node* node) {
  * their types, with the types of their nested bodies, so a rejected
  * declaration earlier in the list cannot strand them (H1).
  */
+static void adopt_expr_sizeof_types(Checker* checker, Node* node);
 static void adopt_item_types(Checker* checker, Node* node);
 
 static void adopt_chain_types(Checker* checker, Node* node) {
   for (; node; node = node->next)
     adopt_item_types(checker, node);
+}
+
+/* An initializer the checker never visits can still hold parser-built
+ * `sizeof` type-name operands.  Traverse expression nodes only: the
+ * expression members share union slots with leaves (a NODE_CONST holds
+ * its Type* where an expression holds its left operand), so walking
+ * anything but expressions would read a Type* back as a Node*.
+ */
+static void adopt_expr_sizeof_types(Checker* checker, Node* node) {
+  if (!node)
+    return;
+  if (node->kind == NODE_SIZEOF && node->operand_type) {
+    adopt_decl_type(checker->unit, node->operand_type);
+    return;
+  }
+  if (node->kind == NODE_TERNARY) {
+    adopt_expr_sizeof_types(checker, node->c.cond);
+    adopt_expr_sizeof_types(checker, node->c.ifnode);
+    adopt_expr_sizeof_types(checker, node->c.elnode);
+    return;
+  }
+  switch (node->kind) {
+    case NODE_BINARY:
+    case NODE_UNARY:
+    case NODE_POSTFIX:
+    case NODE_ASSIGN:
+    case NODE_SIZEOF:
+    case NODE_TYPECAST:
+      adopt_expr_sizeof_types(checker, node->e.lhs);
+      adopt_expr_sizeof_types(checker, node->e.rhs);
+      break;
+    default:
+      break;
+  }
 }
 
 static void adopt_item_types(Checker* checker, Node* node) {
@@ -1630,6 +1707,8 @@ static void adopt_item_types(Checker* checker, Node* node) {
         node->kind == NODE_FUNCTION && node->decl.body &&
         node->decl.body->kind == NODE_BLOCK)
       adopt_chain_types(checker, node->decl.body->c.ifnode);
+    if (node->kind == NODE_OBJECT)
+      adopt_expr_sizeof_types(checker, node->decl.init);
   } else if (node->kind == NODE_BLOCK && node->c.ifnode) {
     adopt_chain_types(checker, node->c.ifnode);
   }

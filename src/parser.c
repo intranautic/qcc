@@ -658,10 +658,34 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto) {
  * Appends the declared entities to `out`.
  * Returns 0 on success and -1 after a located diagnostic.
  */
+/* frees the derived types a failed declaration built — function and
+   pointer links, mirroring the walk a successful check adopts and the
+   unit later frees; predicate scalars are borrowed and left alone */
+static void free_decl_type(Type* type) {
+  if (!type)
+    return;
+  if (type->kind & TYPE_FUNCTION) {
+    int i;
+
+    for (i = 0; i < type->param_count; i++)
+      free_decl_type(type->param_types[i]);
+    free_decl_type(type->ty_func.rtype);
+  } else if (type->kind & TYPE_POINTER) {
+    free_decl_type(type->ty_ptr);
+  } else {
+    return;
+  }
+  type_free(type);
+}
+
 static int parse_declaration(Parser* parser, const Token* spec,
                              Type* spec_type, const Token* storage_tok,
                              int external, NodeList* out) {
   int storage = 0;
+  int first_declarator = 1;
+  /* the items this invocation appended start after the entry tail; a
+     failure must release the types they carry before unwinding */
+  Node* prior_tail = out->tail;
 
   if (storage_tok)
     storage = strcmp(storage_tok->spelling, "static") == 0 ? 1 : 2;
@@ -725,6 +749,26 @@ static int parse_declaration(Parser* parser, const Token* spec,
       params = parse_parameter_list(parser, &has_proto);
       if (parser->failed)
         return -1;
+
+      /* 6.9.1p3: a function definition stands alone; it cannot follow
+         another declarator of the same declaration */
+      token = parser_peek(parser);
+      if (external && !first_declarator && tok_is_punct(token, "{")) {
+        Node* item;
+
+        parser_fail(parser, token,
+                    "function definition after ',' in a declaration");
+        /* the derived types this declaration built are stranded by the
+           failure; release them the way a successful check would adopt
+           them */
+        free_decl_type(decl_type);
+        for (item = prior_tail ? prior_tail->next : out->head; item;
+             item = item->next)
+          free_decl_type(item->type);
+        for (item = params; item; item = item->next)
+          free_decl_type(item->type);
+        return -1;
+      }
 
       for (p = params; p; p = p->next)
         param_count++;
@@ -820,6 +864,7 @@ static int parse_declaration(Parser* parser, const Token* spec,
     token = parser_peek(parser);
     if (tok_is_punct(token, ",")) {
       parser_take(parser);
+      first_declarator = 0;
       continue;
     }
     if (tok_is_punct(token, ";")) {
