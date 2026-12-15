@@ -72,4 +72,12 @@ void lexer_pp_take(Lexer* lexer, Token** tokens, size_t count);
  * are never joined.  Returns 0 on success and -1 on a programming error.
  */
 int lexer_classify(Lexer* lexer);
+
+/*
+ * Check whether `text[0..n)` spells exactly one preprocessing token
+ * (C99 6.4); `kind` receives its token kind when it is not NULL.  Returns
+ * false when the text is empty or spans more than one token, which is
+ * what a ## paste must not produce (6.10.3.3).
+ */
+bool lexer_pp_single_token(const char* text, size_t n, int* kind);
 #endif // LEXER_H_

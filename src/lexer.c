@@ -698,6 +698,54 @@ static size_t pp_punctuator_length(const char* text, size_t i, size_t n) {
   return 0;
 }
 
+bool lexer_pp_single_token(const char* text, size_t n, int* kind) {
+  if (!text || n == 0)
+    return false;
+
+  char c = text[0];
+  size_t end = 0;
+  int found = TOKEN_PP_OTHER;
+
+  if ((c == 'L' && n > 1 && (text[1] == '"' || text[1] == '\''))
+    || c == '"' || c == '\'') {
+    size_t quote_at = (c == 'L') ? 1 : 0;
+    end = pp_scan_quoted(text, quote_at, n, text[quote_at]);
+    if (end != n)
+      return false;
+    found = (text[quote_at] == '"') ? TOKEN_PP_STRING : TOKEN_PP_CHARACTER;
+  } else if (pp_is_ident_nondigit(text, 0, n)) {
+    while (end < n) {
+      size_t ucn = pp_ucn_length(text, end, n);
+      if (ucn) {
+        end += ucn;
+        continue;
+      }
+      if (!pp_is_digit(text[end]) && !pp_is_ident_nondigit(text, end, n))
+        break;
+      end += 1;
+    }
+    if (end != n)
+      return false;
+    found = TOKEN_PP_IDENTIFIER;
+  } else if (pp_is_digit(c)
+    || (c == '.' && n > 1 && pp_is_digit(text[1]))) {
+    end = pp_scan_number(text, 0, n);
+    if (end != n)
+      return false;
+    found = TOKEN_PP_NUMBER;
+  } else {
+    size_t len = pp_punctuator_length(text, 0, n);
+    if (len == n)
+      found = TOKEN_PP_PUNCTUATOR;
+    else if (n > 1)
+      return false;
+  }
+
+  if (kind)
+    *kind = found;
+  return true;
+}
+
 static int lexer_pp_fail(Source* source, size_t logical, const char* message) {
   int line = 1;
   int column = 1;

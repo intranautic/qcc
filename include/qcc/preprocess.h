@@ -1,26 +1,86 @@
 #ifndef PREPROCESS_H_
 #define PREPROCESS_H_
 
+#include <stdbool.h>
+#include <stddef.h>
+
 #include "qcc/lexer.h"
 
+/*
+ * Parser facing hook: the legacy token path calls this when it meets a `#`.
+ * Directive handling lives in preprocess_run; the legacy path does not
+ * run it, so this hook is a no-op.
+ */
 int preprocess_directive(Lexer* lexer);
 
+/* --- shared preprocessing internals ------------------------------------
+ * Small building blocks used by the driver in preprocess.c, the expansion
+ * engine in expand.c and the directive dispatch in directive.c.
+ */
+
+/* growing array of owned preprocessing tokens */
+typedef struct pp_token_list {
+  Token** items; /* owned */
+  size_t count;
+  size_t capacity;
+} PpTokenList;
+
+/* -1 when out of memory; the list takes ownership of `token` */
+int pp_token_list_push(PpTokenList* list, Token* token);
+void pp_token_list_destroy(PpTokenList* list);
+
+/* names disabled while a replacement list is being rescanned (6.10.3.4) */
+typedef struct pp_hide_set {
+  const char* name; /* borrowed */
+  const struct pp_hide_set* next; /* borrowed */
+} PpHideSet;
+
+bool pp_hide_set_contains(const PpHideSet* set, const char* name);
+
+/* shared token predicates over the preprocessing token spellings */
+bool pp_is_hash_token(const Token* token);   /* # or %: */
+bool pp_is_lparen_token(const Token* token); /* ( */
+bool pp_is_paste_token(const Token* token);  /* ## or %:%: */
+
+/* located diagnostic at the token, always returning a positive status */
+int pp_located_error(Source* source, const Token* at, const char* message);
+
 /*
- * Run C99 translation phase 4 over the preprocessing token scan currently
- * held by `lexer` (6.10, 6.10.3, 6.10.3.4-5, 6.10.7):
- *
- *   - a `#` is a directive only when it is the first token of a logical line;
- *   - `#define` of an object-like macro and `#undef` are supported, the null
- *     directive is ignored and every other directive is rejected;
- *   - a function-like macro definition is rejected;
- *   - macro names are replaced in text lines and the replacement list is
- *     rescanned with the names being replaced disabled, so a recursive
- *     reference terminates;
- *   - tokens are never joined.
- *
- * On success the expanded token sequence replaces the scan and 0 is returned.
- * Returns a positive status after a located diagnostic on stderr and -1 on a
+ * Directive dispatch (src/directive.c): the directive line
+ * toks[begin, end) starts with a `#` at `begin`.  #define, #undef and the
+ * null directive are handled, anything else is rejected.  Returns 0 on
+ * success, a positive status after a located diagnostic, -1 on a
  * programming error.
  */
+int directive_handle(Lexer* lexer, Source* source, Token** toks,
+  size_t begin, size_t end);
+
+/*
+ * Macro expansion (src/expand.c): expand toks[begin, end) into `out`,
+ * replacing object-like macro names and function-like invocations
+ * (C99 6.10.3).  `end` is the array bound; at the top level the scan stops
+ * after copying the newline token that closes the logical line, because a
+ * function-like invocation may collect its arguments across logical lines.
+ * `set` names the macros disabled at this point and `depth` bounds the
+ * recursion nest.  `*next` receives the index just past the last consumed
+ * token.  Returns 0 on success, a positive status after a located
+ * diagnostic, -1 on a programming error.
+ */
+int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
+  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth);
+
+/*
+ * Run C99 translation phase 4 over the current scan: directives are
+ * dispatched line by line and every other logical line is macro-expanded.
+ * #define defines object-like and function-like macros (6.10.3), #undef
+ * and the null directive are honored, every other directive is rejected.
+ * Macro invocations have their arguments prescanned unless they are
+ * operands of # or ##, the substituted list is rescanned with the
+ * invoking name disabled so recursive references terminate, and tokens are
+ * never joined otherwise.  On success the expanded sequence replaces the
+ * scan and 0 is returned; a positive status follows a located diagnostic,
+ * -1 marks a programming error.
+ */
 int preprocess_run(Lexer* lexer);
+
 #endif // PREPROCESS_H_
