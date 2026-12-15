@@ -43,8 +43,8 @@ typedef struct IrDataPatch {
 } IrDataPatch;
 
 /* Module owns all nodes and copies names. Handles remain stable until
- * ir_module_destroy. Functions, blocks and instructions can be traversed in insertion order;
- * use the builders (not direct field writes) to mutate the model. */
+ * removal or ir_module_destroy. Traverse functions, blocks and instructions
+ * in insertion order and use the builders to mutate the model. */
 struct IrData {
   char *name;
   char *bytes;
@@ -58,7 +58,11 @@ struct IrData {
   IrDataPatch *patches;
   IrData *next;
 };
-struct IrModule { IrFunction *first, *last; IrData *data_first, *data_last; size_t data_count; };
+struct IrModule {
+  IrFunction *first, *last;
+  IrData *data_first, *data_last;
+  size_t data_count, next_string;
+};
 struct IrParam {
   char *name;
   IrType type;
@@ -106,6 +110,9 @@ struct IrInst {
  * Mutations return -1 on failure without changing the block. */
 IrModule *ir_module_new(void);
 void ir_module_destroy(IrModule *m);
+/* One keep byte per function, then per data object, in list order.
+ * NULL removes all definitions. Retain all references of surviving nodes. */
+void ir_module_prune(IrModule *m, const unsigned char *keep);
 IrFunction *ir_function(IrModule *m, const char *name, IrType result);
 IrBlock *ir_block(IrFunction *f, const char *name);
 IrValue ir_temp(IrFunction *f, IrType type);

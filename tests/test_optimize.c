@@ -301,7 +301,119 @@ static void test_mutation_helpers(void) {
   ir_module_destroy(m);
 }
 
+static IrFunction *private_fn(IrModule *m, const char *name) {
+  IrFunction *f = ir_function(m, name, IR_VOID);
+  assert(f && ir_set_export(f, 0) == 0);
+  assert(ir_block(f, "entry"));
+  return f;
+}
+
+static void test_global_dce(void) {
+  IrModule *m = ir_module_new();
+  Optreg registry;
+  assert(opt_registry_init(&registry) == 0);
+  assert(opt_register_defaults(&registry) == 0);
+  const OptPass *pass = opt_registry_find(&registry, "global-dce");
+  assert(pass && pass->run == opt_pass_global_dce);
+  assert(opt_pass_global_dce(NULL) < 0);
+  assert(opt_pass_global_dce(m) == 0);
+
+  /* No main: exported library entry points must still be roots. */
+  IrFunction *a = private_fn(m, "dead_a");
+  IrFunction *helper = private_fn(m, "helper");
+  IrFunction *api = ir_function(m, "api", IR_PTR);
+  IrBlock *entry = ir_block(api, "entry");
+  IrFunction *callback = private_fn(m, "callback");
+  IrFunction *b = private_fn(m, "dead_b");
+  assert(ir_call(a->first, ir_none(), "dead_b", 0, NULL) == 0);
+  assert(ir_call(b->first, ir_none(), "dead_a", 0, NULL) == 0);
+  assert(ir_ret(a->first, ir_none()) == 0);
+  assert(ir_ret(b->first, ir_none()) == 0);
+
+  assert(ir_data_string(m, "unused", 7));
+  const char *str = ir_data_string(m, "live", 5);
+  assert(str);
+  IrValue arg = ir_global(str, IR_PTR);
+  assert(ir_call(helper->first, ir_none(), "external", 1, &arg) == 0);
+  assert(ir_ret(helper->first, ir_none()) == 0);
+  assert(ir_call(entry, ir_none(), "helper", 0, NULL) == 0);
+  assert(ir_call_indirect(entry, ir_none(), ir_global("callback", IR_PTR),
+                          0, NULL) == 0);
+  assert(ir_ret(callback->first, ir_none()) == 0);
+  assert(ir_data_scalar(m, "result", 4, 42) == 0);
+  assert(ir_ret(entry, ir_global("result", IR_PTR)) == 0);
+  assert(ir_data_scalar(m, "dead_tail", 4, 0) == 0);
+
+  assert(opt_registry_run_pass(&registry, m, "global-dce") == 0);
+  assert(m->first == helper && helper->next == api && api->next == callback);
+  assert(m->last == callback && !callback->next);
+  assert(m->data_count == 2 && m->data_first->name == str);
+  assert(m->data_first->next == m->data_last && !m->data_last->next);
+  assert(!strcmp(m->data_last->name, "result"));
+  assert(ssa_verify(m) == 0);
+  assert(opt_pass_global_dce(m) == 0);
+  assert(m->data_count == 2 && m->last == callback);
+  opt_registry_release(&registry);
+  ir_module_destroy(m);
+}
+
+static void test_global_phi(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "choose", IR_PTR);
+  IrBlock *entry = ir_block(f, "entry");
+  IrBlock *left = ir_block(f, "left"), *right = ir_block(f, "right");
+  IrBlock *exit = ir_block(f, "exit");
+  IrValue cond, result = ir_temp(f, IR_PTR);
+  assert(ir_param(f, "cond", IR_W, &cond) == 0);
+  assert(ir_jnz(entry, cond, left, right) == 0);
+  assert(ir_jmp(left, exit) == 0 && ir_jmp(right, exit) == 0);
+  assert(ir_data_scalar(m, "x", 4, 1) == 0);
+  assert(ir_data_scalar(m, "y", 4, 2) == 0);
+  IrPhiArg args[] = {{left, ir_global("x", IR_PTR)},
+                     {right, ir_global("y", IR_PTR)}};
+  assert(ir_phi_front(exit, result, 2, args));
+  assert(ir_ret(exit, result) == 0);
+  assert(opt_pass_global_dce(m) == 0 && m->data_count == 2);
+  assert(ir_set_export(f, 0) == 0);
+  assert(opt_pass_global_dce(m) == 0);
+  assert(!m->first && !m->last && !m->data_first && !m->data_last);
+  assert(m->data_count == 0);
+  ir_module_destroy(m);
+}
+
+static void test_global_initializers(void) {
+  IrModule *m = ir_module_new();
+  char bytes[8] = {0};
+  IrFunction *target = private_fn(m, "target");
+  assert(ir_ret(target->first, ir_none()) == 0);
+  assert(ir_data_blob(m, "table", 8, bytes, sizeof bytes) == 0);
+  assert(ir_data_blob(m, "slot", 8, bytes, sizeof bytes) == 0);
+  assert(ir_data_export(m, "table") == 0);
+  assert(ir_data_patch(m, "table", 0, "slot", 0) == 0);
+  assert(ir_data_patch(m, "slot", 0, "target", 0) == 0);
+  assert(ir_data_blob(m, "cycle", 8, bytes, sizeof bytes) == 0);
+  assert(ir_data_patch(m, "cycle", 0, "cycle", 0) == 0);
+  assert(opt_run_default(m) == 0);
+  assert(m->first == target && m->data_count == 2);
+  assert(!ir_data_lookup(m, "cycle"));
+  assert(ir_data_lookup(m, "slot"));
+  ir_module_destroy(m);
+
+  m = ir_module_new();
+  assert(ir_data_string(m, "dead", 5));
+  const char *live = ir_data_string(m, "live", 5);
+  assert(ir_data_export(m, live) == 0);
+  assert(opt_pass_global_dce(m) == 0);
+  assert(m->data_count == 1);
+  const char *next = ir_data_string(m, "new", 4);
+  assert(next && strcmp(next, live) && m->data_last->name == next);
+  ir_module_destroy(m);
+}
+
 int main(void) {
+  test_global_dce();
+  test_global_initializers();
+  test_global_phi();
   test_registry();
   test_folding_and_instcombine();
   test_copyprop();
