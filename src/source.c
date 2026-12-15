@@ -14,6 +14,8 @@ Source* source_create(const char* path) {
   source->file = tmp;
   source->contents = source->cursor = NULL;
   source->line = 1;
+  source->line_delta = 0;
+  source->line_name = NULL;
   source->logical = NULL;
   source->logical_size = 0;
   source->phys_start = NULL;
@@ -43,6 +45,7 @@ void source_destroy(Source* source) {
     free(source->phys_start);
     free(source->phys_end);
     free(source->line_starts);
+    free(source->line_name);
     free(source);
   }
   return;

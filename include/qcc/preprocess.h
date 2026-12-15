@@ -42,6 +42,10 @@ bool pp_is_hash_token(const Token* token);   /* # or %: */
 bool pp_is_lparen_token(const Token* token); /* ( */
 bool pp_is_paste_token(const Token* token);  /* ## or %:%: */
 
+/* the predefined macro names (6.10.8p3); `defined`, #ifdef and #ifndef
+   must see them as defined even though they have no table entry */
+bool pp_is_predefined_name(const char* name);
+
 /* located diagnostic at the token, always returning a positive status */
 int pp_located_error(Source* source, const Token* at, const char* message);
 

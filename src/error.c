@@ -3,8 +3,17 @@
 
 #include "qcc/error.h"
 
-#define QCC_ERROR_PATH(source) \
-  ((source) && (source)->path ? (source)->path : "<unknown>")
+/* the name diagnostics report for a Source: a #line rename (6.10.4p3)
+   is the presumed file, otherwise the opening name is kept */
+static const char* source_report_path(const Source* source) {
+  if (!source)
+    return "<unknown>";
+  if (source->line_name)
+    return source->line_name;
+  return source->path ? source->path : "<unknown>";
+}
+
+#define QCC_ERROR_PATH(source) source_report_path(source)
 
 static int error_vprint(const char* path, int line, int column,
                         const char* fmt, va_list args) {
@@ -44,6 +53,9 @@ int qcc_error_token(Source* source, const Token* token, const char* fmt, ...) {
   if (token) {
     line = token->line;
     column = token->column;
+    /* a token spliced from a header reports its own file (6.10.3.4) */
+    if (token->origin)
+      source = token->origin;
   }
 
   va_start(args, fmt);

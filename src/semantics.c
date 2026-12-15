@@ -39,8 +39,8 @@ static Type* check_expr(Checker* checker, Node* node);
 
 /* --- diagnostics ------------------------------------------------------- */
 
-static int report(Checker* checker, const Token* token, int line, int column,
-                  const char* fmt, va_list args) {
+static int report(Checker* checker, const Token* token, Source* origin,
+                  int line, int column, const char* fmt, va_list args) {
   char message[512];
 
   vsnprintf(message, sizeof message, fmt, args);
@@ -48,7 +48,7 @@ static int report(Checker* checker, const Token* token, int line, int column,
 
   if (token)
     return qcc_error_token(checker->source, token, "%s", message);
-  return qcc_error_source(checker->source,
+  return qcc_error_source(origin ? origin : checker->source,
                           line > 0 ? line : 1, column > 0 ? column : 1,
                           "%s", message);
 }
@@ -59,7 +59,7 @@ static int fail_token(Checker* checker, const Token* token,
   int status;
 
   va_start(args, fmt);
-  status = report(checker, token, 0, 0, fmt, args);
+  status = report(checker, token, NULL, 0, 0, fmt, args);
   va_end(args);
   return status;
 }
@@ -69,7 +69,7 @@ static int fail_node(Checker* checker, const Node* node, const char* fmt, ...) {
   int status;
 
   va_start(args, fmt);
-  status = report(checker, NULL,
+  status = report(checker, NULL, node ? node->origin : NULL,
                   node ? node->line : 1, node ? node->column : 1, fmt, args);
   va_end(args);
   return status;

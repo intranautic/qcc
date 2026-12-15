@@ -9,13 +9,12 @@
 
 #include "qcc/preprocess.h"
 
-/* The conditional-group state and the #line adjustment live in
-   directive.c; this task's file list is closed, so the driver declares
-   the hooks here. */
+/* The conditional-group state lives in directive.c; this task's file list
+   is closed, so the driver declares the hooks here.  The #line adjustment
+   is per-Source state (source->line_delta, 6.10.4p4). */
 extern void conditional_reset(void);
 extern bool conditional_active(void);
 extern int conditional_finish(Source* source);
-extern int linecontrol_delta(void);
 
 int preprocess_directive(Lexer* lexer) {
   /*
@@ -70,7 +69,7 @@ int preprocess_run(Lexer* lexer) {
           "out of memory while preprocessing");
         break;
       }
-      apply_line_delta(&out, first, linecontrol_delta());
+      apply_line_delta(&out, first, source->line_delta);
       ++i;
       continue;
     }
@@ -82,7 +81,7 @@ int preprocess_run(Lexer* lexer) {
     if (pp_is_hash_token(tok) && tok->line_start) {
       /* the directive line itself keeps the numbering in force before
          it; a #line moves only the lines that follow */
-      int delta = linecontrol_delta();
+      int delta = source->line_delta;
       status = directive_handle(lexer, source, toks, i, end);
       if (status == -1)
         status = pp_located_error(source, tok,
@@ -113,7 +112,7 @@ int preprocess_run(Lexer* lexer) {
             "out of memory while preprocessing");
           break;
         }
-        apply_line_delta(&out, first, linecontrol_delta());
+        apply_line_delta(&out, first, source->line_delta);
       }
       i = end + 1;
     } else {
@@ -129,7 +128,7 @@ int preprocess_run(Lexer* lexer) {
         status = expanded;
         break;
       }
-      apply_line_delta(&out, first, linecontrol_delta());
+      apply_line_delta(&out, first, source->line_delta);
       i = next;
     }
   }

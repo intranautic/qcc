@@ -487,6 +487,82 @@ class Frontend(unittest.TestCase):
             lines[0],
             r'^1:1 string "[A-Z][a-z][a-z] .. [0-9]{4}[0-9]{2}:[0-9]{2}:[0-9]{2}"$')
 
+    def test_pass2_regressions(self):
+        # Pass-2 remediation fixtures: one per defect cluster the oracle gate
+        # blocked on.  Each case reproduced a crash or a silent wrong
+        # behavior before the fix.
+
+        # A1: a literal error after an absorbed concat pair must stay a
+        # clean located diagnostic, not a double free.
+        self.check('int x;\n"a" "b"\nL"c"', mode="ast",
+                   error="3:1: error: unsupported wide string literal")
+
+        # A2/B1/B2: #line state is per-Source.  __LINE__ reports the
+        # presumed line (6.10.4p4) ...
+        self.check("#line 100\nint x = __LINE__;", mode="pp",
+                   out=("100:1 ident int", "100:5 ident x",
+                        "100:7 punct =", "100:9 number 100",
+                        "100:17 punct ;"))
+        # ... and a #line rename is the presumed file of __FILE__ (6.10.4p3).
+        self.check('#line 5 "renamed.c"\n__FILE__', mode="pp",
+                   out=('5:1 string "renamed.c"',))
+        # A header never inherits the includer's line delta: its first
+        # logical line is its own line 1.
+        self.check('#line 100\n#include "hm.h"\nint q = missing;',
+                   mode="ast", files={"hm.h": "int z = missing2;"},
+                   error="1:9: error: undeclared identifier 'missing2'",
+                   error_in="hm.h")
+
+        # B3: predefined names count as defined for #ifdef/#ifndef/defined
+        # (6.10.8), so the true arm is taken.
+        self.check("#ifdef __LINE__\nint a;\n#else\nint b;\n#endif",
+                   out=("NODE_OBJECT a",))
+        self.check("#if defined(__STDC__)\nint a;\n#else\nint b;\n#endif",
+                   out=("NODE_OBJECT a",))
+        self.check("#if defined(__STDC_VERSION__)\nint a;\n#else\nint b;\n#endif",
+                   out=("NODE_OBJECT a",))
+
+        # B4: a skipped group does not evaluate its controlling
+        # expressions (6.10.1p6), nested or not.
+        self.check("#if 0\n#if 1 / 0\n#endif\n#endif\nint ok;",
+                   out=("NODE_OBJECT ok",))
+
+        # C1: ## pastes in an object-like replacement list (6.10.3.3);
+        # ## at an edge is diagnosed at the definition.
+        self.check("#define CAT a ## b\nint CAT;",
+                   out=("NODE_OBJECT ab",))
+        self.check("#define BAD a ##\nint x;",
+                   error="1:15: error: ## at the start or end of a replacement list")
+
+        # C2: an empty argument beside ## is a placemarker that deletes
+        # the paste (6.10.3.3p3): `a b` is invalid C, `int y` declares y.
+        self.check("#define F(x) a x ## b\nint F();",
+                   error="2:5: error: expected ';'")
+        self.check("#define F(x) int x ## y\nF();",
+                   out=("NODE_OBJECT y",))
+
+        # D: diagnostics on header-spliced constructs report the header's
+        # own path (token or synthesized-node provenance), never the
+        # includer's.
+        self.check('#include "h1.h"', mode="ast",
+                   files={"h1.h": "int f(void){ return missing; }"},
+                   error="1:21: error: undeclared identifier 'missing'",
+                   error_in="h1.h")
+        self.check('#include "h4.h"', mode="ast",
+                   files={"h4.h": "int f(void){ return; }"},
+                   error="1:14: error: missing return value in a function returning 'int'",
+                   error_in="h4.h")
+        self.check('#include "h3.h"', mode="ast",
+                   files={"h3.h": "int f(void){ return 0;\n"},
+                   error="2:1: error: expected '}'", error_in="h3.h")
+
+        # E: extra tokens after a directive operand are rejected.
+        self.check('#include "x.h" trailing junk', mode="pp",
+                   files={"x.h": "int x;"},
+                   error="1:16: error: extra tokens after #include")
+        self.check("#if 1\n#endif junk", mode="pp",
+                   error="2:8: error: extra tokens after #endif")
+
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
         with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:

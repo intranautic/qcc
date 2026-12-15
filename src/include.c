@@ -14,14 +14,14 @@
 
 #include "qcc/preprocess.h"
 
-/* The conditional-group state and the #line adjustment live in
-   directive.c; this task's file list is closed, so the hooks are
-   declared here, like the driver in preprocess.c declares its own. */
+/* The conditional-group state lives in directive.c; this task's file
+   list is closed, so the hooks are declared here, like the driver in
+   preprocess.c declares its own.  The #line adjustment is per-Source
+   state (source->line_delta, 6.10.4p4): a fresh header starts at 0 and
+   the includer keeps its own. */
 extern bool conditional_active(void);
 extern int conditional_balance(Source* source, size_t base);
 extern size_t conditional_depth(void);
-extern int linecontrol_delta(void);
-extern void linecontrol_set(int delta);
 
 /* the include stack of 6.10.2p4 (64 levels, like the cond stack) */
 #define INCLUDE_DEPTH_MAX ((size_t)64)
@@ -145,7 +145,6 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
   lexer->pp_index = 0;
   lexer->pp_source = NULL;
 
-  int saved_delta = linecontrol_delta();
   size_t saved_cond_depth = conditional_depth();
 
   int status = lexer_scan_pp(lexer, header);
@@ -169,7 +168,7 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
             "out of memory while preprocessing");
           break;
         }
-        apply_line_delta(&out, first, linecontrol_delta());
+        apply_line_delta(&out, first, header->line_delta);
         ++i;
         continue;
       }
@@ -181,7 +180,7 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
       if (pp_is_hash_token(tok) && tok->line_start) {
         /* the directive line itself keeps the numbering in force before
            it; a #line moves only the lines that follow */
-        int delta = linecontrol_delta();
+        int delta = header->line_delta;
         status = directive_handle(lexer, header, toks, i, end);
         if (status == -1)
           status = pp_located_error(header, tok,
@@ -214,7 +213,7 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
               "out of memory while preprocessing");
             break;
           }
-          apply_line_delta(&out, first, linecontrol_delta());
+          apply_line_delta(&out, first, header->line_delta);
         }
         i = end + 1;
       } else {
@@ -230,7 +229,7 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
           status = expanded;
           break;
         }
-        apply_line_delta(&out, first, linecontrol_delta());
+        apply_line_delta(&out, first, header->line_delta);
         i = next;
       }
     }
@@ -253,8 +252,6 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
   lexer->pp_count = 0;
   lexer->pp_capacity = 0;
   lexer->pp_index = 0;
-
-  linecontrol_set(saved_delta);
 
   lexer->pp_tokens = saved_tokens;
   lexer->pp_count = saved_count;

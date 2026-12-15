@@ -136,8 +136,11 @@ static int parse_defined(PpEval* e, const Token* at, PpValue* out) {
   if (!name)
     return pp_located_error(e->source, at,
       "operator 'defined' requires an identifier");
+  /* a predefined name has no table entry but counts as defined (6.10.8) */
   *out = make_value(
-    macro_table_find(e->lexer->pp_macros, name->spelling) != NULL, false);
+    macro_table_find(e->lexer->pp_macros, name->spelling) != NULL
+      || pp_is_predefined_name(name->spelling),
+    false);
   return 0;
 }
 

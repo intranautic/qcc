@@ -245,6 +245,12 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
   }
 
   size_t count = end - i;
+  /* an object-like replacement pastes too (6.10.3.3); its edges are
+     diagnosed the same way as a function-like one */
+  for (size_t k = 0; k < count; ++k)
+    if (pp_is_paste_token(toks[i + k]) && (k == 0 || k + 1 >= count))
+      return pp_located_error(source, toks[i + k],
+        "## at the start or end of a replacement list");
   Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
   if (existing) {
     if (!same_definition(existing, NULL, 0, toks + i, count))
@@ -277,27 +283,16 @@ typedef struct {
 static CondLevel cond_stack[COND_MAX];
 static size_t cond_depth = 0;
 
-/* the #line adjustment (6.10.4p4); the driver applies it while copying */
-static int line_delta = 0;
-static char* line_file = NULL; /* owned; the Source borrows it */
+/* the #line adjustment (6.10.4p4) lives in each Source's `line_delta`
+   and `line_name`; the drivers apply the delta while copying, and a
+   Source owns its rename, freed in source_destroy */
 
 void conditional_reset(void) {
   cond_depth = 0;
-  line_delta = 0;
-  /* `line_file` stays allocated: a Source may still borrow it.  At most
-     one small string per #line-with-file lives for the process. */
 }
 
 bool conditional_active(void) {
   return cond_depth == 0 || cond_stack[cond_depth - 1].active;
-}
-
-int linecontrol_delta(void) {
-  return line_delta;
-}
-
-void linecontrol_set(int delta) {
-  line_delta = delta;
 }
 
 size_t conditional_depth(void) {
@@ -431,6 +426,9 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
   if (!strcmp(name, "endif")) {
     if (cond_depth == 0)
       return pp_located_error(source, directive, "#endif without #if");
+    if (name_index + 1 < end)
+      return pp_located_error(source, toks[name_index + 1],
+        "extra tokens after #endif");
     --cond_depth;
     return 0;
   }
@@ -441,6 +439,9 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
     CondLevel* level = &cond_stack[cond_depth - 1];
     if (level->in_else)
       return pp_located_error(source, directive, "duplicate #else");
+    if (name_index + 1 < end)
+      return pp_located_error(source, toks[name_index + 1],
+        "extra tokens after #else");
     level->in_else = true;
     level->active = !level->dead && !level->taken;
     level->taken = true;
@@ -471,29 +472,35 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
   }
 
   /* #if / #ifdef / #ifndef */
-  bool condition = false;
-  if (!strcmp(name, "if")) {
-    long result = 0;
-    int status = eval_condition(lexer, source, toks, name_index + 1, end,
-      directive, &result);
-    if (status != 0)
-      return status;
-    condition = result != 0;
-  } else {
-    if (name_index + 1 >= end)
-      return pp_located_error(source, directive, "missing macro name");
-    const Token* operand = toks[name_index + 1];
-    if (operand->kind != TOKEN_PP_IDENTIFIER)
-      return pp_located_error(source, operand, "invalid macro name");
-    bool defined = macro_table_find(lexer->pp_macros, operand->spelling)
-      != NULL;
-    condition = !strcmp(name, "ifdef") ? defined : !defined;
-  }
-
   if (cond_depth == COND_MAX)
     return pp_located_error(source, directive,
       "conditional nesting too deep");
   bool dead = cond_depth > 0 && !cond_stack[cond_depth - 1].active;
+
+  /* a group inside a skipped one is not evaluated at all: only its
+     nesting is tracked (6.10.1p6) */
+  bool condition = false;
+  if (!dead) {
+    if (!strcmp(name, "if")) {
+      long result = 0;
+      int status = eval_condition(lexer, source, toks, name_index + 1, end,
+        directive, &result);
+      if (status != 0)
+        return status;
+      condition = result != 0;
+    } else {
+      if (name_index + 1 >= end)
+        return pp_located_error(source, directive, "missing macro name");
+      const Token* operand = toks[name_index + 1];
+      if (operand->kind != TOKEN_PP_IDENTIFIER)
+        return pp_located_error(source, operand, "invalid macro name");
+      /* a predefined name has no table entry but counts as defined */
+      bool defined = macro_table_find(lexer->pp_macros, operand->spelling)
+        != NULL || pp_is_predefined_name(operand->spelling);
+      condition = !strcmp(name, "ifdef") ? defined : !defined;
+    }
+  }
+
   CondLevel* level = &cond_stack[cond_depth++];
   level->dead = dead;
   level->active = !dead && condition;
@@ -537,9 +544,10 @@ static int handle_error(Source* source, Token** toks, size_t end,
 /*
  * #line digits ["file"] (6.10.4p4): the next logical line reports
  * `digits`, and the file name, when given, replaces the one diagnostics
- * report.  The number adjustment is exported through linecontrol_delta
- * for the driver; the file name is installed in the Source, whose `path`
- * is borrowed storage the source never frees.
+ * report.  Both are per-Source state the driver reads while copying:
+ * `line_delta` and the owned `line_name`, which source_destroy frees.
+ * The Source `path` stays the borrowed opening name and is never
+ * renamed, so other sources and #include resolution keep valid storage.
  */
 static int handle_line(Lexer* lexer, Source* source, Token** toks,
   size_t end, size_t i) {
@@ -580,9 +588,8 @@ static int handle_line(Lexer* lexer, Source* source, Token** toks,
         "out of memory while handling #line");
     memcpy(copy, spelling + 1, length - 2);
     copy[length - 2] = '\0';
-    free(line_file);
-    line_file = copy;
-    source->path = copy;
+    free(source->line_name);
+    source->line_name = copy;
   }
 
   /* the logical line after the directive reports `value`; the newline
@@ -591,12 +598,13 @@ static int handle_line(Lexer* lexer, Source* source, Token** toks,
   int following = (end < lexer->pp_count)
     ? (int)toks[end]->line + 1
     : (int)toks[end - 1]->end_line + 1;
-  line_delta = (int)value - following;
+  source->line_delta = (int)value - following;
   return 0;
 }
 
-/* the predefined names are reserved (6.10.8p3); Task 3 registers them */
-static bool is_predefined_name(const char* name) {
+/* the predefined names are reserved (6.10.8p3); Task 3 registers them,
+   and defined/#ifdef/#ifndef must see them as defined too */
+bool pp_is_predefined_name(const char* name) {
   static const char* const names[] = {
     "__LINE__", "__FILE__", "__DATE__", "__TIME__",
     "__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__",
@@ -633,6 +641,8 @@ static int handle_include(Lexer* lexer, Source* source, Token** toks,
       "unsupported system include");
   if (operand->kind != TOKEN_PP_STRING)
     return pp_located_error(source, directive, "invalid include operand");
+  if (i + 1 < end)
+    return pp_located_error(source, toks[i + 1], "extra tokens after #include");
 
   const char* s = operand->spelling;
   size_t n = strlen(s);
@@ -698,7 +708,7 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
   ++i;
 
   /* the predefined names cannot be redefined or undefined (6.10.8p3) */
-  if (is_predefined_name(subject->spelling))
+  if (pp_is_predefined_name(subject->spelling))
     return pp_located_error(source, subject,
       "cannot define or undef a predefined macro");
 

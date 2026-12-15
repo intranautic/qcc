@@ -60,10 +60,24 @@ static void parser_fail(Parser* parser, const Token* token,
   vsnprintf(message, sizeof message, fmt, args);
   va_end(args);
 
-  if (token)
+  if (token) {
     qcc_error_token(source, token, "%s", message);
-  else
+  } else {
+    /* an EOF diagnostic reports the file of the last real token: a
+       truncated header ends there, not in its includer */
+    Lexer* lexer = parser->lexer;
+    const Token* last = NULL;
+    for (size_t k = lexer->pp_count; k > 0; --k) {
+      const Token* candidate = lexer->pp_tokens[k - 1];
+      if (candidate && candidate->kind != TOKEN_PP_NEWLINE) {
+        last = candidate;
+        break;
+      }
+    }
+    if (last && last->origin && last->origin != source)
+      source = last->origin;
     qcc_error_eof(source, "%s", message);
+  }
 
   parser->failed = 1;
   return;
@@ -259,6 +273,7 @@ static Node* parser_node(Parser* parser, int kind, const Token* start) {
     node->column = start->column;
     node->end_line = start->end_line;
     node->end_column = start->end_column;
+    node->origin = start->origin;
   }
 
   if (!parser_register(parser, node)) {
