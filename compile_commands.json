@@ -1,5 +1,6 @@
 [
   {
+    "file": "src/ast.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -12,11 +13,11 @@
       "src/ast.o",
       "src/ast.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/ast.c",
-    "output": "/home/luna/qcc/src/ast.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/ast.o"
   },
   {
+    "file": "src/cfg.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -29,11 +30,11 @@
       "src/cfg.o",
       "src/cfg.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/cfg.c",
-    "output": "/home/luna/qcc/src/cfg.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/cfg.o"
   },
   {
+    "file": "src/codegen.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -46,11 +47,11 @@
       "src/codegen.o",
       "src/codegen.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/codegen.c",
-    "output": "/home/luna/qcc/src/codegen.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/codegen.o"
   },
   {
+    "file": "src/config.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -63,11 +64,11 @@
       "src/config.o",
       "src/config.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/config.c",
-    "output": "/home/luna/qcc/src/config.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/config.o"
   },
   {
+    "file": "src/dataflow.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -80,11 +81,11 @@
       "src/dataflow.o",
       "src/dataflow.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/dataflow.c",
-    "output": "/home/luna/qcc/src/dataflow.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/dataflow.o"
   },
   {
+    "file": "src/error.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -97,11 +98,11 @@
       "src/error.o",
       "src/error.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/error.c",
-    "output": "/home/luna/qcc/src/error.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/error.o"
   },
   {
+    "file": "src/hashmap.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -114,11 +115,11 @@
       "src/hashmap.o",
       "src/hashmap.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/hashmap.c",
-    "output": "/home/luna/qcc/src/hashmap.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/hashmap.o"
   },
   {
+    "file": "src/keyword.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -131,11 +132,11 @@
       "src/keyword.o",
       "src/keyword.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/keyword.c",
-    "output": "/home/luna/qcc/src/keyword.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/keyword.o"
   },
   {
+    "file": "src/lexer.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -148,11 +149,11 @@
       "src/lexer.o",
       "src/lexer.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/lexer.c",
-    "output": "/home/luna/qcc/src/lexer.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/lexer.o"
   },
   {
+    "file": "src/list.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -165,11 +166,11 @@
       "src/list.o",
       "src/list.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/list.c",
-    "output": "/home/luna/qcc/src/list.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/list.o"
   },
   {
+    "file": "src/llir.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -182,11 +183,11 @@
       "src/llir.o",
       "src/llir.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/llir.c",
-    "output": "/home/luna/qcc/src/llir.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/llir.o"
   },
   {
+    "file": "src/logger.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -199,11 +200,11 @@
       "src/logger.o",
       "src/logger.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/logger.c",
-    "output": "/home/luna/qcc/src/logger.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/logger.o"
   },
   {
+    "file": "src/macro.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -216,11 +217,11 @@
       "src/macro.o",
       "src/macro.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/macro.c",
-    "output": "/home/luna/qcc/src/macro.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/macro.o"
   },
   {
+    "file": "src/main.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -233,11 +234,11 @@
       "src/main.o",
       "src/main.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/main.c",
-    "output": "/home/luna/qcc/src/main.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/main.o"
   },
   {
+    "file": "src/optimize.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -250,11 +251,11 @@
       "src/optimize.o",
       "src/optimize.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/optimize.c",
-    "output": "/home/luna/qcc/src/optimize.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/optimize.o"
   },
   {
+    "file": "src/parser.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -267,11 +268,11 @@
       "src/parser.o",
       "src/parser.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/parser.c",
-    "output": "/home/luna/qcc/src/parser.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/parser.o"
   },
   {
+    "file": "src/path.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -284,11 +285,11 @@
       "src/path.o",
       "src/path.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/path.c",
-    "output": "/home/luna/qcc/src/path.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/path.o"
   },
   {
+    "file": "src/preprocess.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -301,11 +302,11 @@
       "src/preprocess.o",
       "src/preprocess.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/preprocess.c",
-    "output": "/home/luna/qcc/src/preprocess.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/preprocess.o"
   },
   {
+    "file": "src/semantics.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -318,11 +319,11 @@
       "src/semantics.o",
       "src/semantics.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/semantics.c",
-    "output": "/home/luna/qcc/src/semantics.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/semantics.o"
   },
   {
+    "file": "src/source.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -335,11 +336,11 @@
       "src/source.o",
       "src/source.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/source.c",
-    "output": "/home/luna/qcc/src/source.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/source.o"
   },
   {
+    "file": "src/ssa.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -352,11 +353,11 @@
       "src/ssa.o",
       "src/ssa.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/ssa.c",
-    "output": "/home/luna/qcc/src/ssa.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/ssa.o"
   },
   {
+    "file": "src/symbol.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -369,11 +370,11 @@
       "src/symbol.o",
       "src/symbol.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/symbol.c",
-    "output": "/home/luna/qcc/src/symbol.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/symbol.o"
   },
   {
+    "file": "src/token.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -386,11 +387,11 @@
       "src/token.o",
       "src/token.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/token.c",
-    "output": "/home/luna/qcc/src/token.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/token.o"
   },
   {
+    "file": "src/type.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -403,11 +404,11 @@
       "src/type.o",
       "src/type.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/type.c",
-    "output": "/home/luna/qcc/src/type.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/type.o"
   },
   {
+    "file": "src/unicode.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -420,11 +421,11 @@
       "src/unicode.o",
       "src/unicode.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/unicode.c",
-    "output": "/home/luna/qcc/src/unicode.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/unicode.o"
   },
   {
+    "file": "src/unit.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -437,11 +438,11 @@
       "src/unit.o",
       "src/unit.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/unit.c",
-    "output": "/home/luna/qcc/src/unit.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/unit.o"
   },
   {
+    "file": "src/x86_backend.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -454,11 +455,11 @@
       "src/x86_backend.o",
       "src/x86_backend.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/x86_backend.c",
-    "output": "/home/luna/qcc/src/x86_backend.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/x86_backend.o"
   },
   {
+    "file": "src/x86_regalloc.c",
     "arguments": [
       "/usr/bin/gcc",
       "-D_DEFAULT_SOURCE",
@@ -471,8 +472,7 @@
       "src/x86_regalloc.o",
       "src/x86_regalloc.c"
     ],
-    "directory": "/home/luna/qcc",
-    "file": "/home/luna/qcc/src/x86_regalloc.c",
-    "output": "/home/luna/qcc/src/x86_regalloc.o"
+    "directory": "/home/folly/qcc",
+    "output": "src/x86_regalloc.o"
   }
 ]
