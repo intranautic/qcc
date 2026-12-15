@@ -66,12 +66,16 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks,
  * after copying the newline token that closes the logical line, because a
  * function-like invocation may collect its arguments across logical lines.
  * `set` names the macros disabled at this point and `depth` bounds the
- * recursion nest.  `*next` receives the index just past the last consumed
+ * recursion nest.  `use` is the token of the macro invocation whose
+ * replacement is being rescanned, or NULL when the tokens carry their own
+ * positions; a predefined name (__LINE__/__FILE__) inside a replacement
+ * resolves at `use`.  `*next` receives the index just past the last consumed
  * token.  Returns 0 on success, a positive status after a located
  * diagnostic, -1 on a programming error.
  */
 int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
-  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth);
+  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth,
+  const Token* use);
 
 /*
  * Run C99 translation phase 4 over the current scan: directives are

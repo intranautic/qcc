@@ -118,7 +118,8 @@ int preprocess_run(Lexer* lexer) {
     } else {
       size_t first = out.count;
       size_t next = i;
-      int expanded = expand_range(lexer, toks, i, count, NULL, &out, &next, 0);
+      int expanded = expand_range(lexer, toks, i, count, NULL, &out, &next, 0,
+        NULL);
       if (expanded == -1) {
         status = pp_located_error(source, tok,
           "out of memory while expanding macros");
