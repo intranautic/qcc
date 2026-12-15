@@ -167,7 +167,8 @@ int opt_register_defaults(Optreg *r) {
       opt_registry_add(r, "constfold", opt_pass_constfold) != 0 ||
       opt_registry_add(r, "instcombine", opt_pass_instcombine) != 0 ||
       opt_registry_add(r, "copyprop", opt_pass_copyprop) != 0 ||
-      opt_registry_add(r, "dce", opt_pass_dce) != 0)
+      opt_registry_add(r, "dce", opt_pass_dce) != 0 ||
+      opt_registry_add(r, "global-dce", opt_pass_global_dce) != 0)
     return -1;
   return 0;
 }
@@ -177,7 +178,7 @@ int opt_run_default(IrModule *m) {
     "cfg-simplify", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "mem2reg", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "constfold", "instcombine", "copyprop",
-    "dce"
+    "dce", "global-dce"
   };
   Optreg r;
   int status;
@@ -1287,5 +1288,109 @@ int opt_pass_mem2reg(IrModule *m) {
   for (IrFunction *f = m->first; f; f = f->next)
     if (mem2reg_function(f) != 0)
       return -1;
+  return 0;
+}
+
+/* Module reachability. Only exports are roots: private definitions that
+ * reference one another do not keep an otherwise unused cycle alive. */
+typedef struct GlobalDef {
+  const char *name;
+  IrFunction *function;
+  IrData *data;
+  size_t index;
+  struct GlobalDef *next;
+} GlobalDef;
+
+typedef struct {
+  GlobalDef *defs, *pending;
+  size_t count;
+  unsigned char *live;
+} GlobalDce;
+
+static int compare_global(const void *a, const void *b) {
+  const GlobalDef *x = a, *y = b;
+  return strcmp(x->name, y->name);
+}
+
+static void mark_global(GlobalDce *ctx, GlobalDef *def) {
+  if (ctx->live[def->index])
+    return;
+  ctx->live[def->index] = 1;
+  def->next = ctx->pending;
+  ctx->pending = def;
+}
+
+static void mark_reference(GlobalDce *ctx, const char *name) {
+  if (!name)
+    return;
+  GlobalDef key = {.name = name};
+  GlobalDef *def = bsearch(&key, ctx->defs, ctx->count, sizeof *def,
+                          compare_global);
+  if (def) /* References to definitions in other units need no traversal. */
+    mark_global(ctx, def);
+}
+
+static void mark_function_refs(GlobalDce *ctx, const IrFunction *f) {
+  for (IrBlock *b = f->first; b; b = b->next) {
+    mark_reference(ctx, b->value.global);
+    for (IrInst *in = b->first; in; in = in->next) {
+      mark_reference(ctx, in->a.global);
+      mark_reference(ctx, in->b.global);
+      mark_reference(ctx, in->callee);
+      mark_reference(ctx, in->callee_val.global);
+      for (size_t i = 0; i < in->nargs; i++)
+        mark_reference(ctx, in->args[i].global);
+      for (size_t i = 0; i < in->nphi; i++)
+        mark_reference(ctx, in->phi[i].value.global);
+    }
+  }
+}
+
+int opt_pass_global_dce(IrModule *m) {
+  if (!m)
+    return -1;
+  GlobalDce ctx = {0};
+  for (IrFunction *f = m->first; f; f = f->next)
+    ctx.count++;
+  ctx.count += m->data_count;
+  if (!ctx.count)
+    return 0;
+
+  ctx.defs = calloc(ctx.count, sizeof *ctx.defs);
+  ctx.live = calloc(ctx.count, sizeof *ctx.live);
+  if (!ctx.defs || !ctx.live) {
+    free(ctx.defs);
+    free(ctx.live);
+    return -1;
+  }
+
+  /* Sort the lookup table, retaining original indices for the sweep. */
+  size_t n = 0;
+  for (IrFunction *f = m->first; f; f = f->next) {
+    ctx.defs[n] = (GlobalDef){.name = f->name, .function = f, .index = n};
+    n++;
+  }
+  for (IrData *d = m->data_first; d; d = d->next) {
+    ctx.defs[n] = (GlobalDef){.name = d->name, .data = d, .index = n};
+    n++;
+  }
+  qsort(ctx.defs, n, sizeof *ctx.defs, compare_global);
+  for (size_t i = 0; i < n; i++) {
+    GlobalDef *def = &ctx.defs[i];
+    if (def->function ? def->function->exported : def->data->exported)
+      mark_global(&ctx, def);
+  }
+  while (ctx.pending) {
+    GlobalDef *def = ctx.pending;
+    ctx.pending = def->next;
+    if (def->function)
+      mark_function_refs(&ctx, def->function);
+    else
+      for (IrDataPatch *p = def->data->patches; p; p = p->next)
+        mark_reference(&ctx, p->symbol);
+  }
+  ir_module_prune(m, ctx.live);
+  free(ctx.live);
+  free(ctx.defs);
   return 0;
 }

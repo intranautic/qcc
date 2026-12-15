@@ -204,6 +204,23 @@ class E2E(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(Path(tmp, name + ".o").is_file())
 
+    def test_global_dce(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "unit.c").write_text("""
+                static int unused_data = 13;
+                static int unused_fn(void) { return unused_data; }
+                static int value = 42;
+                static int helper(void) { return value; }
+                int api(void) { return helper(); }
+            """)
+            result = run([QCC, "-S", "unit.c"], cwd=tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            asm = Path(tmp, "unit.s").read_text()
+            for name in ("api", "helper", "value"):
+                self.assertIn(name + ":", asm)
+            self.assertNotIn("unused_fn", asm)
+            self.assertNotIn("unused_data", asm)
+
     def test_modes(self):
         src = os.path.join(FIXTURES, "basic.c")
         with tempfile.TemporaryDirectory() as tmp:

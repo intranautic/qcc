@@ -207,7 +207,10 @@ const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
   if (!m || !bytes) return NULL;
   d = calloc(1, sizeof(*d));
   if (!d) return NULL;
-  snprintf(name, sizeof name, ".str%zu", m->data_count);
+  /* Pruning may leave gaps in the sequence of string labels. */
+  if (m->next_string < m->data_count)
+    m->next_string = m->data_count;
+  snprintf(name, sizeof name, ".str%zu", m->next_string++);
   d->name = strdup(name);
   d->bytes = malloc(length ? length : 1);
   if (!d->name || !d->bytes) {
@@ -1127,11 +1130,18 @@ int ir_dump(const IrModule *m, FILE *out) {
   return ferror(out) ? -1 : 0;
 }
 
-void ir_module_destroy(IrModule *m) {
+void ir_module_prune(IrModule *m, const unsigned char *keep) {
   if (!m) return;
-  while (m->first) {
-    IrFunction *f = m->first;
-    m->first = f->next;
+  IrFunction **fn = &m->first;
+  m->last = NULL;
+  while (*fn) {
+    IrFunction *f = *fn;
+    if (keep && *keep++) {
+      m->last = f;
+      fn = &f->next;
+      continue;
+    }
+    *fn = f->next;
     while (f->first) {
       IrBlock *b = f->first;
       f->first = b->next;
@@ -1157,11 +1167,19 @@ void ir_module_destroy(IrModule *m) {
     free(f->name);
     free(f);
   }
-  while (m->data_first) {
-    IrData *d = m->data_first;
-    IrDataPatch *p;
-    m->data_first = d->next;
-    p = d->patches;
+  IrData **data = &m->data_first;
+  m->data_last = NULL;
+  m->data_count = 0;
+  while (*data) {
+    IrData *d = *data;
+    if (keep && *keep++) {
+      m->data_last = d;
+      m->data_count++;
+      data = &d->next;
+      continue;
+    }
+    *data = d->next;
+    IrDataPatch *p = d->patches;
     while (p) {
       IrDataPatch *next = p->next;
       free(p->symbol);
@@ -1172,5 +1190,9 @@ void ir_module_destroy(IrModule *m) {
     free(d->bytes);
     free(d);
   }
+}
+
+void ir_module_destroy(IrModule *m) {
+  ir_module_prune(m, NULL);
   free(m);
 }
