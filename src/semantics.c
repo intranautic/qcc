@@ -168,8 +168,13 @@ static const Token* node_token(const Node* node) {
  * builds one TYPE_POINTER level per '*' of the declarator.
  */
 static const Type* decl_base_type(const Type* type) {
-  while (type && (type->kind & TYPE_POINTER))
-    type = type->ty_ptr;
+  while (type &&
+         (type->kind & TYPE_POINTER || type->kind & TYPE_ARRAY)) {
+    if (type->kind & TYPE_POINTER)
+      type = type->ty_ptr;
+    else
+      type = type->ty_array.atype;
+  }
   return type;
 }
 
@@ -184,7 +189,11 @@ static int base_type_supported(const Type* type) {
 
   if (TYPE_IS_INTEGER(base))
     return 1;
-  return base != type && (base->kind & TYPE_VOID);
+  if (TYPE_IS_AGGREGATE(base) || base->kind == TYPE_ENUM)
+    return 1;
+  if (base != type && (base->kind & (TYPE_VOID | TYPE_FUNCTION)))
+    return 1;
+  return 0;
 }
 
 /*
@@ -222,6 +231,14 @@ static int adopt_decl_type(Unit* unit, Type* type) {
       return status;
     return adopt_decl_type(unit, type->ty_ptr);
   }
+  if (type->kind == TYPE_ARRAY) {
+    status = unit_own_type(unit, type);
+    if (status != 0)
+      return status;
+    return adopt_decl_type(unit, type->ty_array.atype);
+  }
+  if (TYPE_IS_AGGREGATE(type) || type->kind == TYPE_ENUM)
+    return unit_own_type(unit, type);
   return 0;
 }
 
@@ -1288,6 +1305,23 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   spec_type = node->type;
   if (!spec_type) {
     fail_node(checker, node, "cannot resolve the declaration specifier");
+    return;
+  }
+
+  /* typedef declarations bind a type name for the parser, not an object */
+  if (!is_parameter && node->storage_class == 3) {
+    if (adopt_decl_type(checker->unit, spec_type) != 0) {
+      fail_node(checker, node, "out of memory while adopting declaration type");
+      return;
+    }
+    if (!base_type_supported(spec_type)) {
+      fail_node(checker, node,
+        "unsupported declaration specifier '%s': this slice checks int declarations only (unsupported is not invalid C)",
+        type_name(decl_base_type(spec_type)));
+      return;
+    }
+    node->symbol = NULL;
+    node->binding_id = 0;
     return;
   }
 

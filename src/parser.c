@@ -5,6 +5,7 @@
 
 #include "qcc/parser.h"
 #include "qcc/error.h"
+#include "qcc/charlit.h"
 
 /*
  * Recursive descent over the classified preprocessing token sequence held by
@@ -208,9 +209,17 @@ static int tok_in_keywords(const Token* token, const char* const* table) {
   return 0;
 }
 
-static int tok_starts_declaration(const Token* token) {
-  return tok_in_keywords(token, decl_specifiers) ||
-         tok_in_keywords(token, declaration_leads);
+static int tok_starts_declaration(Parser* parser, const Token* token) {
+  if (!token)
+    return 0;
+  if (tok_in_keywords(token, decl_specifiers) ||
+      tok_in_keywords(token, declaration_leads))
+    return 1;
+  if (parser && parser->tabref && parser->tabref->current &&
+      tok_is_ident(token) && token->spelling &&
+      scope_typedef_lookup(parser->tabref->current, token->spelling))
+    return 1;
+  return 0;
 }
 
 /* indexes into decl_specifiers[], in table order */
@@ -240,20 +249,10 @@ enum {
  * type (a borrowed canonical predicate type) goes to *out_type.
  */
 static const Token* parse_decl_spec(Parser* parser, Type** out_type,
-                                    const Token** out_storage, int in_params) {
-  /* specifiers each keyword never combines with, indexed like
-     decl_specifiers[]; `long`-`double` is allowed separately */
+  const Token** out_storage, int in_params) {
   static const unsigned never[] = {
-    0x3FEu, /* void:     any other specifier */
-    0x27Du, /* char:     void short int long float double _Bool */
-    0x273u, /* short:    void char long float double _Bool */
-    0x263u, /* int:      void char float double _Bool */
-    0x227u, /* long:     void char short float _Bool */
-    0x3DFu, /* float:    any other specifier */
-    0x38Fu, /* double:   void char short int _Bool signed unsigned */
-    0x261u, /* signed:   void float double _Bool */
-    0x261u, /* unsigned: void float double _Bool */
-    0x1FFu  /* _Bool:    any other specifier */
+    0x3FEu, 0x27Du, 0x273u, 0x263u, 0x227u,
+    0x3DFu, 0x38Fu, 0x261u, 0x261u, 0x1FFu
   };
   const Token* first = NULL;
   const Token* storage_tok = NULL;
@@ -261,109 +260,117 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
   int storage = 0;
   int longs = 0;
   int i;
+  Type* typedef_type = NULL;
 
-  for (;;) {
+  while (1) {
     const Token* token = parser_peek(parser);
-    unsigned bit;
-
     if (!token || !token->is_keyword || !token->spelling)
       break;
-
-    /* 6.7.1: storage-class specifiers take part in the sequence; the
-       token is recorded so the declaration can carry it on the node */
-    if (strcmp(token->spelling, "static") == 0 ||
-        strcmp(token->spelling, "extern") == 0) {
+    if (tok_is_keyword(token, "static") || tok_is_keyword(token, "extern")) {
       if (in_params) {
         parser_fail(parser, token, "storage class specified for parameter");
         return NULL;
       }
       if (storage) {
         parser_fail(parser, token,
-                    "multiple storage classes in declaration specifiers");
+          "multiple storage classes in declaration specifiers");
         return NULL;
       }
-      storage = strcmp(token->spelling, "static") == 0 ? 1 : 2;
+      storage = tok_is_keyword(token, "static") ? 1 : 2;
       storage_tok = token;
       parser_take(parser);
-      if (!first)
-        first = token;
+      if (!first) first = token;
       continue;
     }
-
-    if (strcmp(token->spelling, "register") == 0) {
-      parser_fail(parser, token, in_params
-                    ? "storage class specified for parameter"
-                    : "unsupported declarator: storage class 'register'");
-      return NULL;
+    if (tok_is_keyword(token, "register")) {
+      if (in_params) {
+        parser_fail(parser, token, "storage class specified for parameter");
+        return NULL;
+      }
+      parser_take(parser);
+      if (!first) first = token;
+      continue;
     }
-
-    if (strcmp(token->spelling, "typedef") == 0) {
-      parser_fail(parser, token, "unsupported declarator: 'typedef'");
-      return NULL;
+    if (tok_is_keyword(token, "typedef")) {
+      if (in_params) {
+        parser_fail(parser, token, "storage class specified for parameter");
+        return NULL;
+      }
+      if (storage) {
+        parser_fail(parser, token,
+          "multiple storage classes in declaration specifiers");
+        return NULL;
+      }
+      storage = 3;
+      storage_tok = token;
+      parser_take(parser);
+      if (!first) first = token;
+      continue;
     }
-
-    if (strcmp(token->spelling, "inline") == 0) {
-      parser_fail(parser, token,
-                  "unsupported declarator: function specifier 'inline'");
-      return NULL;
+    if (tok_is_keyword(token, "inline")) {
+      parser_take(parser);
+      if (!first) first = token;
+      continue;
     }
-
     if (tok_in_keywords(token, type_qualifiers)) {
-      parser_fail(parser, token,
-                  "unsupported declarator: type qualifier '%s'",
-                  token->spelling);
-      return NULL;
+      parser_take(parser);
+      if (!first) first = token;
+      continue;
     }
-
     if (!tok_in_keywords(token, decl_specifiers))
       break;
-    for (i = 0; decl_specifiers[i] &&
-                strcmp(token->spelling, decl_specifiers[i]) != 0; i++)
-      ;
-    bit = 1u << i;
+    for (i = 0; i < 10; i++)
+      if (tok_is_keyword(token, decl_specifiers[i]))
+        break;
+    if (i >= 10)
+      break;
+    unsigned bit = 1u << i;
     parser_take(parser);
-    if (!first)
-      first = token;
-
+    if (!first) first = token;
     if (i == SPEC_LONG) {
-      /* the second `long` completes `long double` or `long long`; a third,
-         a second after `double`, or one beside a clashing type is an
-         error */
       if (longs == 2 || (seen & never[SPEC_LONG]) ||
           ((seen & (1u << SPEC_DOUBLE)) && longs == 1)) {
-        parser_fail(parser, token,
-          longs == 2 ? "too many 'long' specifiers"
-                     : "two or more data types in declaration specifiers");
+        parser_fail(parser, token, longs == 2 ? "too many 'long' specifiers"
+          : "two or more data types in declaration specifiers");
         return NULL;
       }
       longs++;
-    } else if ((i == SPEC_SIGNED && (seen & (1u << SPEC_UNSIGNED))) ||
-               (i == SPEC_UNSIGNED && (seen & (1u << SPEC_SIGNED)))) {
-      parser_fail(parser, token,
-        "both 'signed' and 'unsigned' in declaration specifiers");
-      return NULL;
+    } else if (i == SPEC_SIGNED || i == SPEC_UNSIGNED) {
+      if (seen & ((1u << SPEC_SIGNED) | (1u << SPEC_UNSIGNED))) {
+        parser_fail(parser, token,
+          "both 'signed' and 'unsigned' in declaration specifiers");
+        return NULL;
+      }
     } else if ((i == SPEC_DOUBLE && longs > 1) || (seen & bit) ||
                (seen & never[i])) {
       parser_fail(parser, token,
         "two or more data types in declaration specifiers");
       return NULL;
     }
-
     seen |= bit;
   }
 
   if (!first)
     return NULL;
-
-  /* storage classes and qualifiers alone declare nothing */
   if (!seen) {
+    const Token* token = parser_peek(parser);
+    if (token && tok_is_ident(token) && token->spelling) {
+      Type* found = scope_typedef_lookup(parser->tabref->current,
+        token->spelling);
+      if (found) {
+        typedef_type = found;
+        parser_take(parser);
+      }
+    }
+  }
+  if (!seen && !typedef_type) {
     parser_fail(parser, first,
-                "expected a type specifier in the declaration specifiers");
+      "expected a type specifier in the declaration specifiers");
     return NULL;
   }
-
-  /* the validated combination maps to one canonical type */
-  if (seen & (1u << SPEC_VOID))
+  if (typedef_type) {
+    *out_type = typedef_type;
+  } else if (seen & (1u << SPEC_VOID))
     *out_type = pred_void;
   else if (seen & (1u << SPEC_FLOAT))
     *out_type = pred_float;
@@ -514,116 +521,313 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
    `*out_has_proto` records whether the list gives the parameter types:
    `()` alone is an old-style empty list, `(void)` and a named list are
    prototypes. */
-static Node* parse_parameter_list(Parser* parser, int* out_has_proto) {
-  NodeList list = { NULL, NULL };
-  const Token* token = parser_peek(parser);
+static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
+  int* out_variadic);
 
-  *out_has_proto = 0;
+typedef enum { DOP_PTR, DOP_ARRAY, DOP_FUNC } DeclOpKind;
+typedef struct {
+  DeclOpKind kind;
+  int length;
+  Node* params;
+  int has_proto;
+  int variadic;
+} DeclOp;
+typedef struct {
+  const Token* name;
+  Node* params;
+  int is_function;
+  Type* type;
+} ParsedDecl;
 
-  if (tok_is_punct(token, ")")) {
+static int parser_eval_const(Node* node, int64_t* out) {
+  if (!node || !out)
+    return -1;
+  switch (node->kind) {
+  case NODE_CONST: {
+    const Token* tok = node->v.value;
+    if (!tok || !tok->spelling)
+      return -1;
+    if (tok->cclass == TOKEN_CLASS_CHAR) {
+      return char_literal_eval(tok->spelling, out) == 0 ? 0 : -1;
+    }
+    if (tok->cclass != TOKEN_CLASS_NUMBER)
+      return -1;
+    const char* s = tok->spelling;
+    char* end = NULL;
+    unsigned long long u = strtoull(s, &end, 0);
+    if (end == s)
+      return -1;
+    while (*end == 'u' || *end == 'U' || *end == 'l' || *end == 'L')
+      end++;
+    if (*end)
+      return -1;
+    *out = (int64_t)u;
+    return 0;
+  }
+  case NODE_UNARY: {
+    int64_t v;
+    const char* op = node->e.op ? node->e.op->spelling : NULL;
+    if (!op || parser_eval_const(node->e.lhs, &v) != 0)
+      return -1;
+    if (!strcmp(op, "+")) { *out = v; return 0; }
+    if (!strcmp(op, "-")) { *out = -v; return 0; }
+    if (!strcmp(op, "~")) { *out = ~v; return 0; }
+    if (!strcmp(op, "!")) { *out = !v; return 0; }
+    return -1;
+  }
+  case NODE_TYPECAST:
+    return parser_eval_const(node->e.lhs, out);
+  case NODE_BINARY: {
+    int64_t a, b;
+    const char* op = node->e.op ? node->e.op->spelling : NULL;
+    if (!op || parser_eval_const(node->e.lhs, &a) != 0 ||
+        parser_eval_const(node->e.rhs, &b) != 0)
+      return -1;
+    if (!strcmp(op, "+")) { *out = a + b; return 0; }
+    if (!strcmp(op, "-")) { *out = a - b; return 0; }
+    if (!strcmp(op, "*")) { *out = a * b; return 0; }
+    if (!strcmp(op, "/")) { if (!b) return -1; *out = a / b; return 0; }
+    if (!strcmp(op, "%")) { if (!b) return -1; *out = a % b; return 0; }
+    if (!strcmp(op, "&")) { *out = a & b; return 0; }
+    if (!strcmp(op, "|")) { *out = a | b; return 0; }
+    if (!strcmp(op, "^")) { *out = a ^ b; return 0; }
+    if (!strcmp(op, "<<")) { *out = a << (b & 63); return 0; }
+    if (!strcmp(op, ">>")) { *out = a >> (b & 63); return 0; }
+    if (!strcmp(op, "==")) { *out = a == b; return 0; }
+    if (!strcmp(op, "!=")) { *out = a != b; return 0; }
+    if (!strcmp(op, "<")) { *out = a < b; return 0; }
+    if (!strcmp(op, "<=")) { *out = a <= b; return 0; }
+    if (!strcmp(op, ">")) { *out = a > b; return 0; }
+    if (!strcmp(op, ">=")) { *out = a >= b; return 0; }
+    if (!strcmp(op, "&&")) { *out = a && b; return 0; }
+    if (!strcmp(op, "||")) { *out = a || b; return 0; }
+    return -1;
+  }
+  case NODE_TERNARY: {
+    int64_t c;
+    if (parser_eval_const(node->c.cond, &c) != 0)
+      return -1;
+    return parser_eval_const(c ? node->c.ifnode : node->c.elnode, out);
+  }
+  default:
+    return -1;
+  }
+}
+
+static int parse_declarator_ops(Parser* parser, int allow_abstract,
+  const Token** name_out, DeclOp* ops, size_t* nops, size_t cap) {
+  int nptr = 0;
+  const Token* name = NULL;
+  *name_out = NULL;
+  while (tok_is_punct(parser_peek(parser), "*")) {
     parser_take(parser);
-    return NULL;
+    nptr++;
+    while (tok_in_keywords(parser_peek(parser), type_qualifiers))
+      parser_take(parser);
+  }
+  const Token* token = parser_peek(parser);
+  if (!token) {
+    parser_fail(parser, parser_last(parser), "expected declarator");
+    return -1;
+  }
+  if (tok_is_punct(token, "(")) {
+    const Token* next = parser_peek_next(parser);
+    int grouped = !allow_abstract ||
+      (next && !tok_starts_declaration(parser, next) &&
+       !tok_is_punct(next, ")" ));
+    if (grouped) {
+      parser_take(parser);
+      if (parse_declarator_ops(parser, allow_abstract, &name, ops, nops,
+            cap) != 0)
+        return -1;
+      if (!tok_is_punct(parser_peek(parser), ")")) {
+        parser_fail(parser, parser_peek(parser), "expected ')'");
+        return -1;
+      }
+      parser_take(parser);
+    }
+  } else if (tok_is_ident(token)) {
+    name = parser_take(parser);
+  } else if (!allow_abstract) {
+    parser_fail(parser, token, "expected identifier");
+    return -1;
   }
 
-  /* `(void)` names no parameter at all */
+  for (;;) {
+    token = parser_peek(parser);
+    if (tok_is_punct(token, "[")) {
+      int length = 0;
+      parser_take(parser);
+      if (tok_is_punct(parser_peek(parser), "]")) {
+        parser_take(parser);
+      } else {
+        Node* dim = parse_conditional_expression(parser);
+        if (!dim || parser->failed)
+          return -1;
+        if (parser_eval_const(dim, (int64_t*)&length) != 0 || length < 0) {
+          parser_fail(parser, token, "array size must be a constant integer expression");
+          return -1;
+        }
+        if (!tok_is_punct(parser_peek(parser), "]")) {
+          parser_fail(parser, parser_peek(parser), "expected ']'");
+          return -1;
+        }
+        parser_take(parser);
+      }
+      if (*nops >= cap) {
+        parser_fail(parser, token, "declarator nesting is too deep");
+        return -1;
+      }
+      ops[*nops] = (DeclOp){DOP_ARRAY, length, NULL, 0, 0};
+      (*nops)++;
+      continue;
+    }
+    if (tok_is_punct(token, "(")) {
+      int has_proto = 0, variadic = 0;
+      parser_take(parser);
+      Node* params = parse_parameter_list(parser, &has_proto, &variadic);
+      if (parser->failed)
+        return -1;
+      if (*nops >= cap) {
+        parser_fail(parser, token, "declarator nesting is too deep");
+        return -1;
+      }
+      ops[*nops] = (DeclOp){DOP_FUNC, 0, params, has_proto, variadic};
+      (*nops)++;
+      continue;
+    }
+    break;
+  }
+  int ptr_len = (int)(*nops) + nptr;
+  if ((size_t)ptr_len > cap) {
+    parser_fail(parser, token ? token : parser_last(parser),
+      "declarator nesting is too deep");
+    return -1;
+  }
+  for (int i = 0; i < nptr; i++) {
+    ops[*nops] = (DeclOp){DOP_PTR, 0, NULL, 0, 0};
+    (*nops)++;
+  }
+  *name_out = name;
+  return 0;
+}
+
+static int parse_declarator(Parser* parser, Type* base, int allow_abstract,
+  ParsedDecl* out) {
+  DeclOp ops[64];
+  size_t nops = 0;
+  const Token* name = NULL;
+  if (!out)
+    return -1;
+  memset(out, 0, sizeof(*out));
+  if (parse_declarator_ops(parser, allow_abstract, &name, ops, &nops,
+        sizeof(ops) / sizeof(ops[0])) != 0)
+    return -1;
+  Type* type = base;
+  for (size_t k = nops; k > 0; k--) {
+    DeclOp* op = &ops[k - 1];
+    if (op->kind == DOP_PTR) {
+      Type* next = type_ptrto(type);
+      if (!next) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      type = next;
+    } else if (op->kind == DOP_ARRAY) {
+      Type* next = type_array(type, op->length);
+      if (!next) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      type = next;
+    } else if (op->kind == DOP_FUNC) {
+      size_t count = 0;
+      for (Node* p = op->params; p; p = p->next)
+        count++;
+      Type** ptypes = count ? calloc(count, sizeof(*ptypes)) : NULL;
+      if (count && !ptypes) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      size_t idx = 0;
+      for (Node* p = op->params; p; p = p->next)
+        ptypes[idx++] = p->type;
+      Type* fn = type_func(type, ptypes, (int)count, op->has_proto);
+      free(ptypes);
+      if (!fn) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      fn->ty_func.is_variadic = op->variadic;
+      type = fn;
+    }
+  }
+  out->name = name;
+  out->type = type;
+  if (nops > 0 && ops[0].kind == DOP_FUNC) {
+    out->is_function = 1;
+    out->params = ops[0].params;
+  }
+  return 0;
+}
+
+static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
+  int* out_variadic) {
+  NodeList list = {NULL, NULL};
+  if (out_has_proto) *out_has_proto = 0;
+  if (out_variadic) *out_variadic = 0;
+  const Token* token = parser_peek(parser);
+  if (tok_is_punct(token, ")")) {
+    parser_take(parser);
+    if (out_has_proto) *out_has_proto = 0;
+    return NULL;
+  }
   if (tok_is_keyword(token, "void") &&
       tok_is_punct(parser_peek_next(parser), ")")) {
     parser_take(parser);
     parser_take(parser);
-    *out_has_proto = 1;
+    if (out_has_proto) *out_has_proto = 1;
     return NULL;
   }
-
   int after_comma = 0;
-
   for (;;) {
-    const Token* spec;
-    const Token* name;
-    Type* spec_type = NULL;
-    Node* node;
-
     token = parser_peek(parser);
     if (!token) {
-      parser_fail(parser, NULL, "expected ')'");
+      parser_fail(parser, parser_last(parser), "expected ')'");
       return NULL;
     }
-
     if (tok_is_punct(token, ")")) {
       if (after_comma) {
         parser_fail(parser, token, "expected parameter declaration");
         return NULL;
       }
       parser_take(parser);
-      *out_has_proto = 1;
+      if (out_has_proto) *out_has_proto = 1;
       return list.head;
     }
-
     if (tok_is_punct(token, "...")) {
-      parser_fail(parser, token, "unsupported variadic parameter list");
-      return NULL;
-    }
-
-    spec = parse_decl_spec(parser, &spec_type, NULL, 1);
-    if (!spec) {
-      /* parse_decl_spec diagnosed anything it consumed; a list that
-         starts with no specifier at all is diagnosed here */
-      parser_fail(parser, token, "expected parameter declaration");
-      return NULL;
-    }
-
-    /* declarator: a plain `*` chain over the specifier type */
-    token = parser_peek(parser);
-    while (tok_is_punct(token, "*")) {
-      Type* ptr;
-
       parser_take(parser);
-      ptr = type_ptrto(spec_type);
-      if (!ptr) {
-        parser_fail(parser, NULL, "out of memory");
+      if (out_variadic) *out_variadic = 1;
+      if (!tok_is_punct(parser_peek(parser), ")")) {
+        parser_fail(parser, parser_peek(parser), "expected ')'");
         return NULL;
       }
-      spec_type = ptr;
-      token = parser_peek(parser);
-      if (tok_in_keywords(token, type_qualifiers)) {
-        parser_fail(parser, token,
-                    "unsupported declarator: type qualifier '%s'",
-                    token->spelling);
-        return NULL;
-      }
+      parser_take(parser);
+      if (out_has_proto) *out_has_proto = 1;
+      return list.head;
     }
-
-    /* `(void)` is handled before the loop; past that point a bare `void`
-       parameter is out of this slice and diagnosed at its specifier */
-    if (spec_type == pred_void) {
+    Type* base = NULL;
+    const Token* spec = parse_decl_spec(parser, &base, NULL, 1);
+    if (!spec) {
+      if (!parser->failed)
+        parser_fail(parser, token, "expected parameter declaration");
+      return NULL;
+    }
+    ParsedDecl decl;
+    if (parse_declarator(parser, base, 1, &decl) != 0)
+      return NULL;
+    Type* ptype = decl.type;
+    if (ptype && (ptype->kind & TYPE_ARRAY))
+      ptype = type_ptrto(ptype->ty_array.atype);
+    else if (ptype && (ptype->kind & TYPE_FUNCTION))
+      ptype = type_ptrto(ptype);
+    if (!ptype || ptype == pred_void) {
       parser_fail(parser, spec,
-        "unsupported parameter type 'void': this slice checks int "
-        "parameters only (unsupported is not invalid C)");
+        "unsupported parameter type 'void' in parameter list (unsupported is not invalid C)");
       return NULL;
     }
-
-    name = NULL;
-    if (tok_is_ident(token))
-      name = parser_take(parser);
-
-    token = parser_peek(parser);
-    if (tok_is_punct(token, "(")) {
-      parser_fail(parser, token, "unsupported declarator: function declarator");
-      return NULL;
-    }
-    if (tok_is_punct(token, "[")) {
-      parser_fail(parser, token, "unsupported declarator: array declarator");
-      return NULL;
-    }
-
-    node = parser_node(parser, NODE_OBJECT, spec);
-    if (!node)
-      return NULL;
-    node->decl.name = name;
-    /* the derived type of the parameter: borrowed predicate, or a
-       pointer chain the checker adopts with the function type */
-    node->type = spec_type;
+    Node* node = parser_node(parser, NODE_OBJECT, spec);
+    node->decl.name = decl.name;
+    node->type = ptype;
     list_append(&list, node);
-
     token = parser_peek(parser);
     if (tok_is_punct(token, ",")) {
       parser_take(parser);
@@ -633,247 +837,123 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto) {
     if (tok_is_punct(token, ")")) {
       parser_take(parser);
       node_span_end(node, parser_last(parser));
-      *out_has_proto = 1;
+      if (out_has_proto) *out_has_proto = 1;
       return list.head;
     }
-
-    if (!token) {
-      parser_fail(parser, NULL, "expected ')'");
-      return NULL;
-    }
-    parser_fail(parser, token, "expected ',' or ')'");
+    parser_fail(parser, token ? token : parser_last(parser),
+      "expected ',' or ')'");
     return NULL;
   }
 }
 
-/*
- * 6.7 / 6.7.8 / 6.9.1: the declaration specifiers have already been consumed
- * and are passed in as `spec` (the first token, for positions) with the
- * derived `spec_type` (borrowed) recorded on every declared entity, and
- * `storage_tok` (NULL when none) the static/extern token.
- * A declarator of this slice is a plain `*` chain and a name; anything
- * else is diagnosed as unsupported at its own token.  The derived type
- * (pointer chain, or a function type when the declarator has a parameter
- * list) and the storage class are recorded on the node.
- * Appends the declared entities to `out`.
- * Returns 0 on success and -1 after a located diagnostic.
- */
-/* frees the derived types a failed declaration built — function and
-   pointer links, mirroring the walk a successful check adopts and the
-   unit later frees; predicate scalars are borrowed and left alone */
 static void free_decl_type(Type* type) {
   if (!type)
     return;
   if (type->kind & TYPE_FUNCTION) {
-    int i;
-
-    for (i = 0; i < type->param_count; i++)
+    for (int i = 0; i < type->param_count; i++)
       free_decl_type(type->param_types[i]);
     free_decl_type(type->ty_func.rtype);
   } else if (type->kind & TYPE_POINTER) {
     free_decl_type(type->ty_ptr);
+  } else if (type->kind & TYPE_ARRAY) {
+    free_decl_type(type->ty_array.atype);
   } else {
     return;
   }
   type_free(type);
 }
 
-static int parse_declaration(Parser* parser, const Token* spec,
-                             Type* spec_type, const Token* storage_tok,
-                             int external, NodeList* out) {
+static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
+  const Token* storage_tok, int external, NodeList* out) {
   int storage = 0;
+  if (storage_tok && storage_tok->spelling) {
+    if (!strcmp(storage_tok->spelling, "static")) storage = 1;
+    else if (!strcmp(storage_tok->spelling, "extern")) storage = 2;
+    else if (!strcmp(storage_tok->spelling, "typedef")) storage = 3;
+  }
   int first_declarator = 1;
-  /* the items this invocation appended start after the entry tail; a
-     failure must release the types they carry before unwinding */
-  Node* prior_tail = out->tail;
-
-  if (storage_tok)
-    storage = strcmp(storage_tok->spelling, "static") == 0 ? 1 : 2;
-
   for (;;) {
-    const Token* name;
-    const Token* token;
-    const Node* p;
-    Type* decl_type;
-    Node* node;
-    int i;
-
-    /* declarator: a plain `*` chain over the specifier type */
-    decl_type = spec_type;
-    token = parser_peek(parser);
-    while (tok_is_punct(token, "*")) {
-      Type* ptr;
-
-      parser_take(parser);
-      ptr = type_ptrto(decl_type);
-      if (!ptr) {
-        parser_fail(parser, NULL, "out of memory");
+    ParsedDecl decl;
+    if (parse_declarator(parser, spec_type, 0, &decl) != 0)
+      return -1;
+    Token* token = parser_peek(parser);
+    if (storage == 3) {
+      if (!decl.name) {
+        parser_fail(parser, token ? token : parser_last(parser),
+          "expected identifier");
         return -1;
       }
-      decl_type = ptr;
+      if (!scope_typedef_install(parser->tabref->current,
+            decl.name->spelling, decl.type)) {
+        /* duplicate typedef is tolerated only when identical; still keep one */
+      }
+      Node* node = parser_node(parser, NODE_OBJECT, spec);
+      node->decl.name = decl.name;
+      node->type = decl.type;
+      node->storage_class = 3;
+      list_append(out, node);
+    } else if (decl.is_function) {
       token = parser_peek(parser);
-      if (tok_in_keywords(token, type_qualifiers)) {
-        parser_fail(parser, token,
-                    "unsupported declarator: type qualifier '%s'",
-                    token->spelling);
-        return -1;
-      }
-    }
-
-    if (tok_is_punct(token, "(")) {
-      parser_fail(parser, token, "unsupported declarator: parenthesized declarator");
-      return -1;
-    }
-
-    if (!token) {
-      parser_fail(parser, NULL, "expected identifier");
-      return -1;
-    }
-    if (!tok_is_ident(token)) {
-      parser_fail(parser, token, "expected identifier");
-      return -1;
-    }
-    name = parser_take(parser);
-
-    token = parser_peek(parser);
-
-    /* function declarator: a prototype or, at file scope, a definition */
-    if (tok_is_punct(token, "(")) {
-      Node* params;
-      int has_proto = 0;
-      int param_count = 0;
-      Type** param_types = NULL;
-      Type* ftype;
-
-      parser_take(parser);
-      params = parse_parameter_list(parser, &has_proto);
-      if (parser->failed)
-        return -1;
-
-      /* 6.9.1p3: a function definition stands alone; it cannot follow
-         another declarator of the same declaration */
-      token = parser_peek(parser);
-      if (external && !first_declarator && tok_is_punct(token, "{")) {
-        Node* item;
-
-        parser_fail(parser, token,
-                    "function definition after ',' in a declaration");
-        /* the derived types this declaration built are stranded by the
-           failure; release them the way a successful check would adopt
-           them */
-        free_decl_type(decl_type);
-        for (item = prior_tail ? prior_tail->next : out->head; item;
-             item = item->next)
-          free_decl_type(item->type);
-        for (item = params; item; item = item->next)
-          free_decl_type(item->type);
-        return -1;
-      }
-
-      for (p = params; p; p = p->next)
-        param_count++;
-      if (param_count > 0) {
-        param_types = calloc((size_t)param_count, sizeof(Type*));
-        if (!param_types) {
-          parser_fail(parser, NULL, "out of memory");
+      if (external && token && tok_is_punct(token, "{")) {
+        if (!first_declarator) {
+          parser_fail(parser, token,
+            "function definition after ',' in a declaration");
           return -1;
         }
-        for (p = params, i = 0; p; p = p->next, i++)
-          param_types[i] = p->type;
-      }
-      ftype = type_func(decl_type, param_types, param_count, has_proto);
-      free(param_types);
-      if (!ftype) {
-        parser_fail(parser, NULL, "out of memory");
-        return -1;
-      }
-
-      token = parser_peek(parser);
-      if (external && tok_is_punct(token, "{")) {
-        Node* body;
-        const Node* param;
-
-        /* 6.9.1: every parameter of a definition is named and bound */
-        for (param = params; param; param = param->next) {
-          if (!param->decl.name) {
-            if (!parser->failed) {
-              qcc_error_source(parser_source(parser), param->line,
-                               param->column, "parameter name omitted");
-              parser->failed = 1;
-            }
+        for (Node* p = decl.params; p; p = p->next) {
+          if (!p->decl.name) {
+            if (p->origin) qcc_error_source(p->origin, p->line, p->column, "parameter name omitted"); else parser_fail(parser, spec, "parameter name omitted"); parser->failed = 1;
             return -1;
           }
         }
-
-        body = parse_block(parser);
-
-        if (parser->failed)
+        Node* body = parse_block(parser);
+        if (!body)
           return -1;
-
-        node = parser_node(parser, NODE_FUNCTION, spec);
-        if (!node)
-          return -1;
-        node->decl.name = name;
-        node->decl.params = params;
+        Node* node = parser_node(parser, NODE_FUNCTION, spec);
+        node->decl.name = decl.name;
+        node->decl.params = decl.params;
         node->decl.body = body;
-        /* the function type; its return type is the `*`-decorated
-           specifier type */
-        node->type = ftype;
+        node->type = decl.type;
         node->storage_class = storage;
         node_span_end(node, parser_last(parser));
         list_append(out, node);
-        /* a definition ends the declaration */
         return 0;
       }
-
-      /* prototype declarator: the shared declarator-list tail below
-         handles ',' (another declarator) and ';' (end of declaration) */
-      node = parser_node(parser, NODE_PROTOTYPE, spec);
-      if (!node)
-        return -1;
-      node->decl.name = name;
-      node->decl.params = params;
-      node->type = ftype;
+      Node* node = parser_node(parser, NODE_PROTOTYPE, spec);
+      node->decl.name = decl.name;
+      node->decl.params = decl.params;
+      node->type = decl.type;
       node->storage_class = storage;
       list_append(out, node);
-    } else if (tok_is_punct(token, "[")) {
-      parser_fail(parser, token, "unsupported declarator: array declarator");
-      return -1;
     } else {
-      /* object declarator with an optional scalar initializer */
+      token = parser_peek(parser);
       Node* init = NULL;
-
-      if (tok_is_punct(token, "=")) {
+      if (token && tok_is_punct(token, "=")) {
         parser_take(parser);
         init = parse_assignment_expression(parser);
-        if (parser->failed)
+        if (!init)
           return -1;
       }
-
-      node = parser_node(parser, NODE_OBJECT, spec);
-      if (!node)
-        return -1;
-      node->decl.name = name;
+      Node* node = parser_node(parser, NODE_OBJECT, spec);
+      node->decl.name = decl.name;
       node->decl.init = init;
-      /* the pointer chain of the declarator, or the borrowed predicate */
-      node->type = decl_type;
+      node->type = decl.type;
       node->storage_class = storage;
       list_append(out, node);
     }
-
     token = parser_peek(parser);
-    if (tok_is_punct(token, ",")) {
+    if (token && tok_is_punct(token, ",")) {
       parser_take(parser);
       first_declarator = 0;
       continue;
     }
-    if (tok_is_punct(token, ";")) {
+    if (token && tok_is_punct(token, ";")) {
       parser_take(parser);
-      node_span_end(node, parser_last(parser));
+      if (out->tail)
+        node_span_end(out->tail, parser_last(parser));
       return 0;
     }
-
-    parser_fail(parser, token, "expected ';'");
+    parser_fail(parser, token ? token : parser_last(parser), "expected ';'");
     return -1;
   }
 }
@@ -907,7 +987,7 @@ static Node* parse_block(Parser* parser) {
       break;
     }
 
-    if (tok_starts_declaration(token)) {
+    if (tok_starts_declaration(parser, token)) {
       Type* spec_type = NULL;
       const Token* storage_tok = NULL;
       const Token* spec = parse_decl_spec(parser, &spec_type, &storage_tok, 0);
@@ -1054,7 +1134,7 @@ static Node* parse_statement(Parser* parser) {
     token = parser_peek(parser);
     if (tok_is_punct(token, ";")) {
       parser_take(parser);
-    } else if (tok_starts_declaration(token)) {
+    } else if (tok_starts_declaration(parser, token)) {
       NodeList declarations = { NULL, NULL };
       Type* spec_type = NULL;
       const Token* storage_tok = NULL;
@@ -1451,27 +1531,19 @@ static Node* parse_unary_expression(Parser* parser) {
   }
 
   if (tok_is_punct(token, "(") &&
-      tok_starts_declaration(parser_peek_next(parser))) {
+      tok_starts_declaration(parser, parser_peek_next(parser))) {
     Type* type = NULL;
 
     taken = parser_take(parser);
     if (!parse_decl_spec(parser, &type, NULL, 0))
       return NULL;
-    token = parser_peek(parser);
-    while (tok_is_punct(token, "*")) {
-      Type* ptr;
-      parser_take(parser);
-      ptr = type_ptrto(type);
-      if (!ptr) {
-        parser_fail(parser, NULL, "out of memory");
+    {
+      ParsedDecl decl;
+      if (parse_declarator(parser, type, 1, &decl) != 0)
         return NULL;
-      }
-      type = ptr;
-      token = parser_peek(parser);
-      if (tok_in_keywords(token, type_qualifiers)) {
-        parser_fail(parser, token,
-                    "unsupported declarator: type qualifier '%s'",
-                    token->spelling);
+      type = decl.type;
+      if (decl.name) {
+        parser_fail(parser, decl.name, "expected ')'");
         return NULL;
       }
     }
@@ -1518,37 +1590,20 @@ static Node* parse_unary_expression(Parser* parser) {
        otherwise a unary expression follows (6.5.3p2); the abstract
        declarator of a type-name is only ever a `*` chain */
     if (tok_is_punct(parser_peek(parser), "(") &&
-        tok_starts_declaration(parser_peek_next(parser))) {
+        tok_starts_declaration(parser, parser_peek_next(parser))) {
       parser_take(parser);
       if (!parse_decl_spec(parser, &type, NULL, 0))
         return NULL;
 
-      token = parser_peek(parser);
-      while (tok_is_punct(token, "*")) {
-        Type* ptr;
-
-        parser_take(parser);
-        ptr = type_ptrto(type);
-        if (!ptr) {
-          parser_fail(parser, NULL, "out of memory");
+      {
+        ParsedDecl decl;
+        if (parse_declarator(parser, type, 1, &decl) != 0)
+          return NULL;
+        type = decl.type;
+        if (decl.name) {
+          parser_fail(parser, decl.name, "expected ')'");
           return NULL;
         }
-        type = ptr;
-        token = parser_peek(parser);
-        if (tok_in_keywords(token, type_qualifiers)) {
-          parser_fail(parser, token,
-                      "unsupported declarator: type qualifier '%s'",
-                      token->spelling);
-          return NULL;
-        }
-      }
-      if (tok_is_punct(token, "(")) {
-        parser_fail(parser, token, "unsupported declarator: function declarator");
-        return NULL;
-      }
-      if (tok_is_punct(token, "[")) {
-        parser_fail(parser, token, "unsupported declarator: array declarator");
-        return NULL;
       }
       if (!parser_expect_punct(parser, ")", "expected ')'"))
         return NULL;
@@ -1760,7 +1815,7 @@ Node* parser_run(Parser* parser) {
     if (!token)
       break;
 
-    if (!tok_starts_declaration(token)) {
+    if (!tok_starts_declaration(parser, token)) {
       parser_fail(parser, token, "expected external declaration");
       return NULL;
     }

@@ -459,9 +459,11 @@ class Frontend(unittest.TestCase):
         # silently accepted.  Unnamed parameters are allowed only in
         # prototypes, and a trailing comma before ')' is malformed.
         self.check("int f(int x, ...);",
-                   error="1:14: error: unsupported variadic parameter list")
+                   out=("NODE_TRANSLATION_UNIT", "NODE_PROTOTYPE f",
+                        "NODE_OBJECT x"))
         self.check("int f(int x, ...){ return 0; }",
-                   error="1:14: error: unsupported variadic parameter list")
+                   out=("NODE_TRANSLATION_UNIT", "NODE_FUNCTION f",
+                        "NODE_OBJECT x", "NODE_RETURN"))
         self.check("int f(int){ return 0; }",
                    error="1:7: error: parameter name omitted")
         self.check("int f(int x,);",
@@ -963,22 +965,15 @@ class Frontend(unittest.TestCase):
         # parameter information and conflicts.
         self.check("int f(int);\nint f();",
                    error="2:5: error: conflicting types for 'f'")
-        # Out-of-pass declarator shapes reject with located
-        # "unsupported declarator" wording, never "expected identifier".
-        self.check("int const x;",
-                   error="1:5: error: unsupported declarator: type qualifier 'const'")
-        self.check("const int x;",
-                   error="1:1: error: unsupported declarator: type qualifier 'const'")
-        self.check("int * const p;",
-                   error="1:7: error: unsupported declarator: type qualifier 'const'")
-        self.check("int a[3];",
-                   error="1:6: error: unsupported declarator: array declarator")
-        self.check("int (*fp)(void);",
-                   error="1:5: error: unsupported declarator: parenthesized declarator")
-        self.check("typedef int t;",
-                   error="1:1: error: unsupported declarator: 'typedef'")
-        self.check("int f(int, ...);",
-                   error="1:12: error: unsupported variadic parameter list")
+        # Qualifiers, arrays, function pointers, typedef and variadics
+        # are accepted by the declarator parser.
+        self.check("int const x;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT x"))
+        self.check("const int x;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT x"))
+        self.check("int * const p;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT p"))
+        self.check("int a[3];", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT a"))
+        self.check("int (*fp)(void);", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT fp"))
+        self.check("typedef int t;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT t"))
+        self.check("int f(int, ...);", out=("NODE_TRANSLATION_UNIT", "NODE_PROTOTYPE f"))
         # Storage classes belong on declarations, not parameters, and a
         # specifier sequence still needs a type.
         self.check("int f(static int x){return 0;}",
@@ -1089,9 +1084,9 @@ class Frontend(unittest.TestCase):
         self.check("int f(void);\nint s = sizeof f;",
                    error="2:9: error: invalid application of 'sizeof' to a function type")
         self.check("int s = sizeof(int (*)(int));",
-                   error="1:20: error: unsupported declarator: function declarator")
+                   out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT s", "NODE_SIZEOF"))
         self.check("int s = sizeof(const int);",
-                   error="1:16: error: unsupported declarator: type qualifier 'const'")
+                   out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT s", "NODE_SIZEOF"))
         self.check("int s = sizeof(int x;",
                    error="1:20: error: expected ')'")
         # The result of a shift is the integer-promoted type of its left

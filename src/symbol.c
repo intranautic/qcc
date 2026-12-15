@@ -244,3 +244,20 @@ Symbol* scope_lookup(Scope* scope, Token* ident) {
   symbol = scope_lookup_local(scope, ident);
   return (symbol) ? symbol : scope_lookup(scope->upref, ident);
 }
+
+int scope_typedef_install(Scope* scope, const char* name, Type* type) {
+  if (!scope || !name || !*name || !type)
+    return -1;
+  return scope_typedef(scope, name, type);
+}
+
+Type* scope_typedef_lookup(Scope* scope, const char* name) {
+  if (!name)
+    return NULL;
+  for (; scope; scope = scope->upref) {
+    Entry* entry = scope_entry(scope->typeref, name);
+    if (entry)
+      return (Type*)entry->value;
+  }
+  return NULL;
+}
