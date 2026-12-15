@@ -49,7 +49,10 @@ $(BUILD_DIR)/test_llir: tests/test_llir.c src/llir.c include/qcc/llir.h | $(BUIL
 tests: $(MAIN) $(PP_DUMP) $(BUILD_DIR)/test_llir
 	python3 tools/run_tests.py
 
+e2e: $(MAIN)
+	python3 tools/run_e2e.py
+
 format:
 	clang-format -i $(SRCS) $(HEADERS)
 
-.PHONY: clean debug tests format
+.PHONY: clean debug tests e2e format

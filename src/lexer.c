@@ -513,6 +513,7 @@ Lexer* lexer_create(void) {
   lexer->include_depth = 0;
   lexer->include_paths = NULL;
   lexer->pending = NULL;
+  lexer->config = NULL;
   return lexer;
 }
 

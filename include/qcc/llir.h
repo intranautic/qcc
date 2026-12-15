@@ -9,25 +9,56 @@ typedef struct IrFunction IrFunction;
 typedef struct IrBlock IrBlock;
 typedef struct IrTemp IrTemp;
 typedef struct IrInst IrInst;
+typedef struct IrParam IrParam;
+typedef struct IrData IrData;
 typedef enum { IR_INVALID = -1, IR_VOID, IR_W, IR_L, IR_PTR, IR_S, IR_D } IrType;
-typedef enum { IR_COPY, IR_ADD, IR_SUB, IR_MUL } IrOp;
+typedef enum {
+  IR_COPY, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_REM, IR_UDIV, IR_UREM,
+  IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_SAR, IR_NEG,
+  IR_EQ, IR_NE, IR_LT, IR_LE, IR_GT, IR_GE,
+  IR_ULT, IR_ULE, IR_UGT, IR_UGE,
+  IR_EXT, IR_EXTU, IR_TRUNC,
+  IR_ALLOC, IR_LOAD, IR_STORE, IR_CALL, IR_PHI
+} IrOp;
 typedef enum { IR_OPEN, IR_RET, IR_JMP, IR_JNZ } IrTerm;
 typedef struct {
   IrType type;
-  const IrTemp *temp; /* NULL for an immediate or ir_none() */
+  const IrTemp *temp; /* NULL for an immediate, global or ir_none() */
   int64_t imm;
+  const char *global; /* module data symbol for an address, else NULL */
 } IrValue;
+
+typedef struct {
+  IrBlock *block;
+  IrValue value;
+} IrPhiArg;
 
 /* Module owns all nodes and copies names. Handles remain stable until
  * ir_module_destroy. Functions, blocks and instructions can be traversed in insertion order;
  * use the builders (not direct field writes) to mutate the model. */
-struct IrModule { IrFunction *first, *last; };
+struct IrData {
+  char *name;
+  char *bytes;
+  size_t length;
+  int scalar;   /* 1 for an integer object, 0 for string bytes */
+  int width;    /* scalar width in bytes */
+  int64_t init;
+  IrData *next;
+};
+struct IrModule { IrFunction *first, *last; IrData *data_first, *data_last; size_t data_count; };
+struct IrParam {
+  char *name;
+  IrType type;
+  IrValue value;
+  IrParam *next;
+};
 struct IrFunction {
   char *name;
   IrType result;
   IrFunction *next;
   IrBlock *first, *last;
   IrTemp *temps;
+  IrParam *params, *last_param;
 };
 struct IrBlock {
   char *name;
@@ -38,7 +69,16 @@ struct IrBlock {
   IrValue value;
   IrBlock *target, *otherwise;
 };
-struct IrInst { IrOp op; IrValue dest, a, b; IrInst *next; };
+struct IrInst {
+  IrOp op;
+  IrValue dest, a, b;
+  char *callee;
+  IrValue *args;
+  size_t nargs;
+  IrPhiArg *phi;
+  size_t nphi;
+  IrInst *next;
+};
 
 /* Pointer creators return NULL on failure. Failed value constructors return
  * IR_INVALID, distinct from the intentional absence represented by ir_none().
@@ -49,8 +89,25 @@ IrFunction *ir_function(IrModule *m, const char *name, IrType result);
 IrBlock *ir_block(IrFunction *f, const char *name);
 IrValue ir_temp(IrFunction *f, IrType type);
 IrValue ir_imm(IrType type, int64_t imm);
+IrValue ir_global(const char *name, IrType type);
 IrValue ir_none(void);
+size_t ir_temp_id(const IrTemp *t);
+IrFunction *ir_temp_owner(const IrTemp *t);
+size_t ir_temp_count(const IrFunction *f);
+const char *ir_data_string(IrModule *m, const char *bytes, size_t length);
+int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init);
+const char *ir_data_lookup(IrModule *m, const char *name);
+int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out);
 int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs);
+int ir_neg(IrBlock *b, IrValue dest, IrValue a);
+int ir_ext(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
+int ir_trunc(IrBlock *b, IrValue dest, IrValue a);
+int ir_alloc(IrBlock *b, IrValue dest, int size);
+int ir_load(IrBlock *b, IrValue dest, IrValue addr);
+int ir_store(IrBlock *b, IrValue val, IrValue addr);
+int ir_call(IrBlock *b, IrValue dest, const char *callee,
+            size_t nargs, const IrValue *args);
+int ir_phi(IrBlock *b, IrValue dest, size_t nargs, const IrPhiArg *args);
 int ir_ret(IrBlock *b, IrValue value);
 int ir_jmp(IrBlock *b, IrBlock *target);
 int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no);

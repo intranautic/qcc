@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "qcc/path.h"
 #include "qcc/preprocess.h"
 
 /* The conditional-group state lives in directive.c; this task's file
@@ -102,31 +103,81 @@ int include_splice(Lexer* lexer) {
 }
 
 int include_process(Lexer* lexer, Source* includer, const Token* directive,
-  const char* filename) {
+  const char* filename, int angled) {
   if (!lexer || !includer || !directive || !filename)
     return -1;
 
   if (lexer->include_depth >= INCLUDE_DEPTH_MAX)
     return pp_located_error(includer, directive, "include nesting too deep");
 
-  /* the header borrows the resolved string; the lexer owns it until its
-     own teardown, after the sources that borrowed it are gone */
-  char* path = source_resolve_quoted(includer->path, filename);
-  if (!path)
-    return pp_located_error(includer, directive, "out of memory while including");
-  if (list_fpush(&lexer->include_paths, path) != 0) {
-    free(path);
-    return pp_located_error(includer, directive, "out of memory while including");
+  /* Search order: quoted includes check the including file's directory;
+     then both forms walk -I directories in order and finally the default
+     system directories.  The winning path is owned by the lexer until its
+     teardown, after every Source that borrowed it is gone. */
+  Source* header = NULL;
+  char* path = NULL;
+  if (!angled) {
+    path = source_resolve_quoted(includer->path, filename);
+    if (!path)
+      return pp_located_error(includer, directive,
+        "out of memory while including");
+    header = source_create(path);
+    if (!header) {
+      free(path);
+      path = NULL;
+    }
   }
 
-  Source* header = source_create(path);
+  if (!header && lexer->config) {
+    const Config* config = lexer->config;
+    size_t i, j;
+
+    for (i = 0; i < config->include_count && !header; i++) {
+      const char* dir = config->include_paths[i];
+      if (!dir || !*dir)
+        continue;
+      path = path_join(dir, filename);
+      if (!path)
+        return pp_located_error(includer, directive,
+          "out of memory while including");
+      header = source_create(path);
+      if (!header) {
+        free(path);
+        path = NULL;
+      }
+    }
+    for (j = 0; j < config->system_include_count && !header; j++) {
+      const char* dir = config->system_include_paths[j];
+      if (!dir || !*dir)
+        continue;
+      path = path_join(dir, filename);
+      if (!path)
+        return pp_located_error(includer, directive,
+          "out of memory while including");
+      header = source_create(path);
+      if (!header) {
+        free(path);
+        path = NULL;
+      }
+    }
+  }
+
   if (!header)
-    return pp_located_error(includer, directive, "cannot open include file");
+    return pp_located_error(includer, directive,
+      "cannot find include file");
+
+  if (list_fpush(&lexer->include_paths, path) != 0) {
+    free(path);
+    source_destroy(header);
+    return pp_located_error(includer, directive,
+      "out of memory while including");
+  }
   /* the lexer owns the header: sources outlive the tokens that borrow
      them, so exactly one owner frees it in lexer_destroy */
   if (lexer_register(lexer, header) != 0) {
     source_destroy(header);
-    return pp_located_error(includer, directive, "out of memory while including");
+    return pp_located_error(includer, directive,
+      "out of memory while including");
   }
 
   ++lexer->include_depth;

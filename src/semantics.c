@@ -275,6 +275,12 @@ static int type_assignable(Type* dst, Type* src, const Node* src_node) {
 static int is_modifiable(Checker* checker, Node* node) {
   Symbol* symbol;
 
+  if (node && node->kind == NODE_UNARY && node->sem_op &&
+      strcmp(node->sem_op, "deref") == 0 && node->e.lhs &&
+      node->e.lhs->type && (node->e.lhs->type->kind & TYPE_POINTER)) {
+    node->sem_flags |= SEM_LVALUE;
+    return 1;
+  }
   if (!node || node->kind != NODE_IDENT || !node->symbol)
     return 0;
 
@@ -597,10 +603,27 @@ static Type* check_binary(Checker* checker, Node* node) {
    * other pointer operands stay out of scope. */
   if (!TYPE_IS_INTEGER(lhs) || !TYPE_IS_INTEGER(rhs)) {
     int pointer_eq = 0;
+    int lptr = (lhs->kind & TYPE_POINTER) != 0;
+    int rptr = (rhs->kind & TYPE_POINTER) != 0;
 
+    if ((strcmp(op, "+") == 0 || strcmp(op, "-") == 0) && lptr &&
+        TYPE_IS_INTEGER(rhs)) {
+      node->sem_op = binary_opname(op);
+      node->type = lhs;
+      return lhs;
+    }
+    if (strcmp(op, "+") == 0 && rptr && TYPE_IS_INTEGER(lhs)) {
+      node->sem_op = "add";
+      node->type = rhs;
+      return rhs;
+    }
+    if (strcmp(op, "-") == 0 && lptr && rptr &&
+        type_iseq(lhs, rhs)) {
+      node->sem_op = "sub";
+      node->type = pred_long;
+      return pred_long;
+    }
     if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0) {
-      int lptr = (lhs->kind & TYPE_POINTER) != 0;
-      int rptr = (rhs->kind & TYPE_POINTER) != 0;
 
       pointer_eq = (lptr && rptr &&
                     (type_iseq(lhs, rhs) ||
@@ -637,18 +660,55 @@ static Type* check_unary(Checker* checker, Node* node) {
   const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "?";
   Type* operand;
 
-  if (strcmp(op, "*") == 0 || strcmp(op, "&") == 0) {
-    fail_token(checker, node->e.op,
-      "unsupported unary operator '%s': this slice checks int expressions "
-      "only (unsupported is not invalid C)", op);
-    return NULL;
+  if (strcmp(op, "&") == 0) {
+    operand = check_expr(checker, node->e.lhs);
+    if (checker->failed)
+      return NULL;
+    if (!operand || !is_modifiable(checker, node->e.lhs)) {
+      fail_token(checker, node->e.op,
+        "operand of '&' is not an lvalue");
+      return NULL;
+    }
+    {
+      Type* pointed = type_ptrto(operand);
+      if (!pointed || unit_own_type(checker->unit, pointed) != 0) {
+        fail_node(checker, node, "out of memory");
+        return NULL;
+      }
+      node->sem_op = "addr";
+      node->type = pointed;
+      return pointed;
+    }
+  }
+
+  if (strcmp(op, "*") == 0) {
+    Type* pointee;
+    operand = check_expr(checker, node->e.lhs);
+    if (checker->failed)
+      return NULL;
+    if (!operand || !(operand->kind & TYPE_POINTER)) {
+      fail_token(checker, node->e.op,
+        "indirection requires a pointer operand");
+      return NULL;
+    }
+    pointee = type_ptrfrom(operand);
+    if (!pointee || type_isvoid(pointee) || type_isfunc(pointee)) {
+      fail_token(checker, node->e.op,
+        "unsupported pointer indirection type");
+      return NULL;
+    }
+    node->sem_op = "deref";
+    node->type = pointee;
+    node->sem_flags |= SEM_LVALUE;
+    return pointee;
   }
 
   operand = check_expr(checker, node->e.lhs);
   if (checker->failed)
     return NULL;
 
-  if (!operand || !TYPE_IS_INTEGER(operand)) {
+  if (!operand ||
+      (!TYPE_IS_INTEGER(operand) && !(operand->kind & TYPE_POINTER))) {
     fail_token(checker, node->e.op,
       "unsupported operand for unary '%s': this slice checks int expressions "
       "only (unsupported is not invalid C)", op);
@@ -666,8 +726,16 @@ static Type* check_unary(Checker* checker, Node* node) {
     return operand;
   }
 
+  if (!TYPE_IS_INTEGER(operand) && strcmp(op, "!") != 0) {
+    fail_token(checker, node->e.op,
+      "unsupported operand for unary '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", op);
+    return NULL;
+  }
+
   node->sem_op = unary_opname(op);
-  node->type = (strcmp(op, "!") == 0) ? pred_int : type_conv(operand, pred_int);
+  node->type = (strcmp(op, "!") == 0) ? pred_int :
+    type_conv(operand, pred_int);
   return node->type;
 }
 
@@ -727,7 +795,8 @@ static Type* check_postfix(Checker* checker, Node* node) {
     return NULL;
   }
 
-  if (!operand || !TYPE_IS_INTEGER(operand)) {
+  if (!operand ||
+      (!TYPE_IS_INTEGER(operand) && !(operand->kind & TYPE_POINTER))) {
     fail_token(checker, node->e.op,
       "unsupported operand for postfix '%s': this slice checks int "
       "expressions only (unsupported is not invalid C)", op);
@@ -797,7 +866,7 @@ static Type* check_ternary(Checker* checker, Node* node) {
   if (checker->failed)
     return NULL;
 
-  if (!cond || !TYPE_IS_INTEGER(cond)) {
+  if (!cond || (!TYPE_IS_INTEGER(cond) && !(cond->kind & TYPE_POINTER))) {
     fail_token(checker, node_token(node->c.cond),
       "unsupported condition type: this slice checks int expressions only "
       "(unsupported is not invalid C)");
@@ -821,6 +890,67 @@ static Type* check_ternary(Checker* checker, Node* node) {
   }
 
   node->type = type_conv(then_type, else_type);
+  return node->type;
+}
+
+static Type* check_string(Checker* checker, Node* node) {
+  Type* type = type_ptrto(pred_char);
+
+  if (!type) {
+    fail_node(checker, node, "out of memory");
+    return NULL;
+  }
+  if (unit_own_type(checker->unit, type) != 0) {
+    type_free(type);
+    fail_node(checker, node, "out of memory");
+    return NULL;
+  }
+  node->type = type;
+  node->sem_op = "string";
+  return type;
+}
+
+static Type* check_call(Checker* checker, Node* node) {
+  Type* callee = check_expr(checker, node->f.name);
+  Node* arg;
+  int count = 0;
+
+  if (checker->failed)
+    return NULL;
+  if (!callee || !(callee->kind & TYPE_FUNCTION)) {
+    fail_node(checker, node, "called object is not a function");
+    return NULL;
+  }
+  for (arg = node->f.args; arg; arg = arg->next) {
+    Type* at = check_expr(checker, arg);
+    if (checker->failed)
+      return NULL;
+    if (callee->ty_func.has_prototype) {
+      if (count >= callee->param_count) {
+        fail_node(checker, node, "too many arguments in function call");
+        return NULL;
+      }
+      if (!at || !type_assignable(callee->param_types[count], at, arg)) {
+        fail_token(checker, node_token(arg),
+          "incompatible argument type '%s' for parameter '%s'",
+          at ? type_name(at) : "void", type_name(callee->param_types[count]));
+        return NULL;
+      }
+    } else if (!at || !TYPE_IS_INTEGER(at)) {
+      fail_token(checker, node_token(arg),
+        "unsupported argument type '%s' in call without a prototype",
+        type_name(at));
+      return NULL;
+    }
+    count++;
+  }
+  if (callee->ty_func.has_prototype && count != callee->param_count) {
+    fail_node(checker, node, "too few arguments in function call");
+    return NULL;
+  }
+  node->type = callee->ty_func.rtype;
+  node->symbol = node->f.name->symbol;
+  node->sem_op = "call";
   return node->type;
 }
 
@@ -850,10 +980,7 @@ static Type* check_expr(Checker* checker, Node* node) {
     case NODE_CONST:
       return check_constant(checker, node);
     case NODE_STRING:
-      fail_token(checker, node->v.value,
-        "unsupported string literal '%s': this slice checks int expressions "
-        "only (unsupported is not invalid C)", token_text(node->v.value));
-      return NULL;
+      return check_string(checker, node);
     case NODE_BINARY:
       return check_binary(checker, node);
     case NODE_UNARY:
@@ -865,10 +992,7 @@ static Type* check_expr(Checker* checker, Node* node) {
     case NODE_TERNARY:
       return check_ternary(checker, node);
     case NODE_CALL:
-      fail_node(checker, node,
-        "unsupported function call: this slice checks int declarations and "
-        "expressions only (unsupported is not invalid C)");
-      return NULL;
+      return check_call(checker, node);
     case NODE_SUBSCRIPT:
       fail_node(checker, node,
         "unsupported array subscript: this slice checks int declarations and "
@@ -881,11 +1005,39 @@ static Type* check_expr(Checker* checker, Node* node) {
       return NULL;
     case NODE_SIZEOF:
       return check_sizeof(checker, node);
-    case NODE_TYPECAST:
-      fail_node(checker, node,
-        "unsupported cast expression: this slice checks int declarations and "
-        "expressions only (unsupported is not invalid C)");
-      return NULL;
+    case NODE_TYPECAST: {
+      Type* target = node->type;
+      Type* source;
+      if (!target) {
+        fail_node(checker, node, "cannot resolve the cast type");
+        return NULL;
+      }
+      if (adopt_decl_type(checker->unit, target) != 0) {
+        fail_node(checker, node, "out of memory");
+        return NULL;
+      }
+      if (!base_type_supported(target)) {
+        fail_node(checker, node,
+          "unsupported cast type '%s' in this slice", type_name(target));
+        return NULL;
+      }
+      source = check_expr(checker, node->e.lhs);
+      if (checker->failed)
+        return NULL;
+      if (!source ||
+          !((TYPE_IS_INTEGER(target) && TYPE_IS_INTEGER(source)) ||
+            ((target->kind & TYPE_POINTER) && (source->kind & TYPE_POINTER)) ||
+            ((target->kind & TYPE_POINTER) && TYPE_IS_INTEGER(source)) ||
+            (TYPE_IS_INTEGER(target) && (source->kind & TYPE_POINTER)))) {
+        fail_node(checker, node,
+          "unsupported cast from '%s' to '%s'",
+          source ? type_name(source) : "void", type_name(target));
+        return NULL;
+      }
+      node->type = target;
+      node->sem_op = "cast";
+      return target;
+    }
     default:
       fail_node(checker, node,
         "unsupported expression: this slice checks int declarations and "
@@ -1482,7 +1634,7 @@ static void check_statement(Checker* checker, Node* node) {
 
       if (checker->failed)
         return;
-      if (!type || !TYPE_IS_INTEGER(type)) {
+      if (!type || (!TYPE_IS_INTEGER(type) && !(type->kind & TYPE_POINTER))) {
         fail_token(checker, node_token(node->c.cond),
           "unsupported condition type: this slice checks int expressions "
           "only (unsupported is not invalid C)");

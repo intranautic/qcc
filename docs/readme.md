@@ -17,3 +17,6 @@ The compiler is composed of the following components.
 * Machine Code Generation and Optimization
 * Assembler and Linking Phase
 
+See [driver.md](driver.md) for the command-line modes, include search order,
+toolchain contract and supported end-to-end subset.
+

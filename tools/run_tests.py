@@ -83,7 +83,7 @@ class Frontend(unittest.TestCase):
             b"function l $address() {\n@entry\n\t%t0 =l copy 0\n\tret %t0\n}\n"))
 
     def check(self, src, *, out=(), error=None, mode="ast", files=None,
-              error_in=None):
+              error_in=None, args=()):
         """Run `src` through the frontend and check both streams.
 
         `mode="ast"` drives `qcc`; `mode="pp"` drives the test-only
@@ -110,11 +110,15 @@ class Frontend(unittest.TestCase):
             with open(path, "w", newline="") as handle:
                 handle.write(src if src.endswith("\n") else src + "\n")
             for name, text in (files or {}).items():
-                with open(os.path.join(tmp, name), "w", newline="") as handle:
+                dest = os.path.join(tmp, name)
+                parent = os.path.dirname(dest)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                with open(dest, "w", newline="") as handle:
                     handle.write(text if text.endswith("\n") else text + "\n")
             try:
                 proc = subprocess.run(
-                    [binary, CASE], cwd=tmp, capture_output=True,
+                    [binary, *args, CASE], cwd=tmp, capture_output=True,
                     text=True, timeout=TIMEOUT,
                 )
             except subprocess.TimeoutExpired:
@@ -179,7 +183,7 @@ class Frontend(unittest.TestCase):
         self.check("#define A B\n#define B A\nA", mode="pp", out=("3:1 ident A",))
         self.check("#define F(x) x\nF(1)", mode="pp", out=("2:1 number 1",))
         self.check("#include \"x.h\"", mode="pp",
-                   error="1:2: error: cannot open include file")
+                   error="1:2: error: cannot find include file")
 
     def test_lit(self):
         # Adjacent string literals concatenate at classification (C99
@@ -474,10 +478,10 @@ class Frontend(unittest.TestCase):
                         "1:1 ident int", "1:5 ident u", "1:6 punct ;"))
         # A missing header is diagnosed at the directive.
         self.check('#include "no.h"', mode="pp",
-                   error="1:2: error: cannot open include file")
-        # Angled includes are outside this slice.
+                   error="1:2: error: cannot find include file")
+        # Angled includes need search paths; the standalone probe has none.
         self.check("#include <stdio.h>", mode="pp",
-                   error="1:2: error: unsupported system include")
+                   error="1:2: error: cannot find include file")
         # A self-including header runs into the nesting cap; the diagnostic
         # sits at the deepest frame's directive, inside the header.
         self.check('#include "loop.h"', mode="pp",
@@ -525,6 +529,70 @@ class Frontend(unittest.TestCase):
         self.assertRegex(
             lines[0],
             r'^1:1 string "[A-Z][a-z][a-z] .. [0-9]{4}[0-9]{2}:[0-9]{2}:[0-9]{2}"$')
+
+    def test_include_path(self):
+        # A quoted include resolves next to the including source first.
+        self.check('#include "local.h"\nint main(void) { return F; }',
+                   files={"local.h": "#define F 1"},
+                   out=("NODE_CONST 1",))
+        # An angled include resolves through a single -I directory.
+        self.check('#include <hdr.h>\nint main(void) { return V; }',
+                   files={"inc/hdr.h": "#define V 2"},
+                   args=("-I", "inc"), out=("NODE_CONST 2",))
+        # Repeated -I directories are searched in command-line order.
+        self.check('#include <pick.h>\nint main(void) { return PICK; }',
+                   files={"one/pick.h": "#define PICK 1",
+                          "two/pick.h": "#define PICK 2"},
+                   args=("-I", "one", "-I", "two"), out=("NODE_CONST 1",))
+        self.check('#include <pick.h>\nint main(void) { return PICK; }',
+                   files={"one/pick.h": "#define PICK 1",
+                          "two/pick.h": "#define PICK 2"},
+                   args=("-I", "two", "-I", "one"), out=("NODE_CONST 2",))
+        # A quoted include falls back from the source directory to -I.
+        self.check('#include "fallback.h"\nint main(void) { return B; }',
+                   files={"inc/fallback.h": "#define B 3"},
+                   args=("-I", "inc"), out=("NODE_CONST 3",))
+        # Default system include directories resolve an angled system header.
+        self.check('#include <iso646.h>\nint main(void) { return 0; }',
+                   out=("NODE_FUNCTION main",))
+        # Missing headers reject with a located error and zero stdout.
+        self.check('#include <qcc_definitely_missing.h>\nint main(void) { return 0; }',
+                   error="1:2: error: cannot find include file")
+        self.check('#include "qcc_missing_quoted.h"\nint main(void) { return 0; }',
+                   error="1:2: error: cannot find include file")
+        # An empty -I entry is not a valid search directory.
+        self.check('#include <local.h>\nint main(void) { return 0; }',
+                   files={"local.h": "#define LOCAL 1"},
+                   args=("-I", ""),
+                   error="1:2: error: cannot find include file")
+        # Compare success and rejection behavior against gcc.
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "inc"))
+            with open(os.path.join(tmp, "inc", "h.h"), "w") as f:
+                f.write("#define VALUE 9\n")
+            with open(os.path.join(tmp, "case.c"), "w") as f:
+                f.write('#include <h.h>\nint main(void) { return VALUE; }\n')
+            gcc = subprocess.run(
+                ["gcc", "-std=c99", "-fsyntax-only", "-I", "inc", "case.c"],
+                cwd=tmp, capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(gcc.returncode, 0, gcc.stderr)
+            qcc = subprocess.run(
+                [QCC, "-I", "inc", "case.c"], cwd=tmp,
+                capture_output=True, text=True, timeout=TIMEOUT)
+            self.assertEqual(qcc.returncode, 0, qcc.stderr)
+            self.assertEqual(qcc.stderr, "")
+            self.assertIn("NODE_CONST 9", qcc.stdout)
+            with open(os.path.join(tmp, "bad.c"), "w") as f:
+                f.write('#include <missing_for_gcc.h>\nint main(void) { return 0; }\n')
+            gcc_bad = subprocess.run(
+                ["gcc", "-std=c99", "-fsyntax-only", "bad.c"],
+                cwd=tmp, capture_output=True, text=True, timeout=TIMEOUT)
+            qcc_bad = subprocess.run(
+                [QCC, "bad.c"], cwd=tmp, capture_output=True, text=True,
+                timeout=TIMEOUT)
+            self.assertNotEqual(gcc_bad.returncode, 0)
+            _assert_clean_rejection(self, qcc_bad.stdout, qcc_bad.stderr)
+            self.assertGreater(qcc_bad.returncode, 0)
 
     def test_pass2_regressions(self):
         # Pass-2 remediation fixtures: one per defect cluster the oracle gate
@@ -1042,7 +1110,7 @@ class Frontend(unittest.TestCase):
         self.check("int a = missing ? 1 : sizeof(int *);",
                    error="1:9: error: undeclared identifier 'missing'")
         self.check("int a = f(sizeof(int *));",
-                   error="1:10: error: unsupported function call")
+                   error="1:9: error: undeclared identifier 'f'")
         self.check("int a = arr[sizeof(int *)];",
                    error="1:12: error: unsupported array subscript")
         self.check("int x = 1lul; int y = f(sizeof(int *));",

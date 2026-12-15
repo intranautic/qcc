@@ -19,7 +19,7 @@
 /* the quoted-include splice driver (include.c); its header list is closed,
    so the prototype lives here */
 int include_process(Lexer* lexer, Source* includer,
-  const Token* directive, const char* filename);
+  const Token* directive, const char* filename, int angled);
 
 /* the replacement lists must agree token for token (6.10.3p2) */
 static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
@@ -634,24 +634,50 @@ static int handle_include(Lexer* lexer, Source* source, Token** toks,
     return pp_located_error(source, directive, "missing include file name");
 
   const Token* operand = toks[i];
-  if (operand->kind == TOKEN_PP_PUNCTUATOR && !strcmp(operand->spelling, "<"))
-    return pp_located_error(source, directive,
-      "unsupported system include");
-  if (operand->kind != TOKEN_PP_STRING)
-    return pp_located_error(source, directive, "invalid include operand");
-  if (i + 1 < end)
-    return pp_located_error(source, toks[i + 1], "extra tokens after #include");
+  char* filename;
+  int angled = 0;
 
-  const char* s = operand->spelling;
-  size_t n = strlen(s);
-  if (n < 2)
-    return pp_located_error(source, operand, "invalid include operand");
-  char* filename = malloc(n - 1);
-  if (!filename)
-    return pp_located_error(source, directive, "out of memory while including");
-  memcpy(filename, s + 1, n - 2);
-  filename[n - 2] = '\0';
-  int status = include_process(lexer, source, directive, filename);
+  if (operand->kind == TOKEN_PP_PUNCTUATOR && !strcmp(operand->spelling, "<")) {
+    size_t k = i + 1;
+    size_t total = 1;
+
+    while (k < end && !(toks[k]->kind == TOKEN_PP_PUNCTUATOR &&
+                        !strcmp(toks[k]->spelling, ">"))) {
+      total += strlen(toks[k]->spelling);
+      k++;
+    }
+    if (k >= end || k == i + 1)
+      return pp_located_error(source, operand, "invalid include operand");
+    if (k + 1 < end)
+      return pp_located_error(source, toks[k + 1],
+        "extra tokens after #include");
+    filename = malloc(total);
+    if (!filename)
+      return pp_located_error(source, directive,
+        "out of memory while including");
+    filename[0] = '\0';
+    for (size_t j = i + 1; j < k; j++)
+      strcat(filename, toks[j]->spelling);
+    angled = 1;
+  } else {
+    if (operand->kind != TOKEN_PP_STRING)
+      return pp_located_error(source, directive, "invalid include operand");
+    if (i + 1 < end)
+      return pp_located_error(source, toks[i + 1],
+        "extra tokens after #include");
+
+    const char* s = operand->spelling;
+    size_t n = strlen(s);
+    if (n < 2)
+      return pp_located_error(source, operand, "invalid include operand");
+    filename = malloc(n - 1);
+    if (!filename)
+      return pp_located_error(source, directive,
+        "out of memory while including");
+    memcpy(filename, s + 1, n - 2);
+    filename[n - 2] = '\0';
+  }
+  int status = include_process(lexer, source, directive, filename, angled);
   free(filename);
   if (status != 0)
     return status;

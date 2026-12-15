@@ -156,6 +156,8 @@ int qbe_cmp(QbeModule* m, QbeFunc* f, QbeCmp cmp, const char* res,
             QbeVal a, QbeVal b);
 /* res type = source type. */
 int qbe_copy(QbeModule* m, QbeFunc* f, const char* res, QbeVal src);
+/* Truncate an l operand into a w result. */
+int qbe_trunc(QbeModule* m, QbeFunc* f, const char* res, QbeVal a);
 /* res type = operand type. */
 int qbe_neg(QbeModule* m, QbeFunc* f, const char* res, QbeVal a);
 /* res type per QbeLoad; `addr` is an l temp or a global. */

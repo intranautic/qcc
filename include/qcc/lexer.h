@@ -32,6 +32,8 @@ struct lexer {
   size_t include_depth;
   List* include_paths;
   struct include_pending* pending;
+  /* borrowed driver configuration supplying the -I and system search paths */
+  const Config* config;
 };
 
 /*
