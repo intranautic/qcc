@@ -3,7 +3,7 @@
 **Track ID:** expr-completeness_20261214
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-12-14
-**Status:** [ ] Not Started
+**Status:** [~] In Progress
 
 ## Overview
 
@@ -24,13 +24,41 @@ Confirm the declarator raise is complete and record the extension points.
 - [~] Task 0.1: Confirm `declarator-raise_20261214` is complete (all tasks
       `[x]`, its integration gate green, `make -B && make tests` green) and
       record the commit hashes and evidence; stop if it is not green.
-- [ ] Task 0.2: Recon the landed code and record the extension points
+- [x] Task 0.2: Recon the landed code and record the extension points
       (`parse_unary_expression` and `parse_postfix_expression` in
       `src/parser.c`, the `sizeof ( type-name )` lookahead, the `NODE_CALL`,
       `NODE_UNARY`, `NODE_TYPECAST` and `NODE_CONST` shapes in
       `include/qcc/ast.h`, the unary and call checking sites in
       `src/semantics.c`, `type_ptrto` / `type_ptrfrom` / `type_iseq`, and the
       statement-context pass including `NODE_NULL`). No code changes.
+
+### Gate evidence (2026-12-14) — prerequisite NOT green
+
+Recorded by the Phase 0 recon lane in `.superpowers/sdd/expr-completeness-phase0.md`
+(git-ignored). Detached worktree at `370b8e4`:
+
+- Raise commits present: `384f2c9`, `16f43dd`, `3470f0c`, `370b8e4`
+- `make -B` exit 0; `make tests` exit 0 (`Ran 14 tests ... OK`)
+- `./qcc test.c` exit 0, 14 stdout lines / 494 B, 0 stderr bytes
+- `./scripts/verify_frontend.sh` exit 0 (`verify_frontend: all checks passed`)
+
+Gate status: the end-of-pass oracle review (attempt 1 of 3) returned BLOCKED
+with four blockers — block-scope `extern` binding and linkage, invalid integer
+suffixes such as `1lul`, missing null-pointer-constant and `void *` assignment
+conversions, and unrecorded gate evidence plus weak harness assertions — and
+also found parser-built type leaks on checker-rejection paths, rejected
+multi-declarator function declarations and unchecked shift folding. Lane M
+(`ses_d879a7b0dffe96ZsjGEJJKCIPt`) is remediating those in `src/semantics.c`,
+`src/parser.c` and `tools/run_tests.py`.
+
+Task 0.1 therefore stays open, and Phase 1 must not start while Lane M owns
+those files. Extension points for every file this track touches are recorded
+in the recon deliverable: the cast site in the primary `(` branch and the
+shared `sizeof` type-name reader, `node->operand_type` as the cast target type,
+`is_modifiable` and `SEM_DESIGNATOR` as the lvalue engine and the `&f` guard,
+the `adopt_decl_type` ownership pattern from `check_sizeof`, exact-chain
+`type_iseq` pointer equality, and the dead lexer escape decoders that Phase 2
+must replace with checker-side decoding.
 
 ### Verification
 

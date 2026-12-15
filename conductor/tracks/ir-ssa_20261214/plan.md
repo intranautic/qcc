@@ -64,6 +64,25 @@ Missing, so the gate fails:
 
 Verdict: stop the track here. Phase 1 was not started.
 
+### Gate review addendum (2026-12-14) — prerequisite still red
+
+The raise's end-of-pass oracle review (attempt 1 of 3, session
+`ses_d87a3c690ffe8LEWzxRN1PULMQ`) returned BLOCKED: block-scope `extern`
+binding and linkage, invalid integer suffixes such as `1lul`, missing
+null-pointer-constant and `void *` assignment conversions, and unrecorded gate
+evidence with weak harness assertions; plus parser-built type leaks on
+checker-rejection paths, rejected multi-declarator function declarations and
+unchecked shift folding. Lane M (`ses_d879a7b0dffe96ZsjGEJJKCIPt`) is
+remediating those in `src/semantics.c`, `src/parser.c` and
+`tools/run_tests.py`.
+
+The oracle also found this track's prerequisite statement too weak: the checked
+AST cannot yet contain function calls, unary `&` or `*`, casts, character
+constants or string literals, and pointer values cannot be formed, dereferenced
+or null-assigned. `expr-completeness_20261214` must therefore complete before
+the lowering phases that need calls and pointer values (Phase 2 onward); Phase 1
+(IR data model and printer) does not depend on it.
+
 ### Verification
 
 - [ ] Prerequisite gate evidence recorded; AST nodes expose recorded spec

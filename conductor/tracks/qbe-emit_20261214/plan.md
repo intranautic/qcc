@@ -3,7 +3,7 @@
 **Track ID:** qbe-emit_20261214
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-12-14
-**Status:** [ ] Not Started
+**Status:** [x] Complete
 
 ## Overview
 
@@ -18,58 +18,58 @@ Confirm the test convention and the accepted IL grammar before writing code.
 
 ### Tasks
 
-- [~] Task 0.1: Read `tests/Makefile` and `tests/README.md`, record how a new `tests/*.c` unit test is built and run, and confirm the write scope is free (`src/codegen.c`, `include/qcc/codegen.h`, `tests/test_codegen.c`). No code changes.
-- [ ] Task 0.2: Record the QBE IL grammar for the required subset by probing the installed binary (`qbe -h`, plus small throwaway `.il` files in `/tmp/opencode/qbe-emit/`), including which spellings it rejects. No repository changes.
+- [x] Task 0.1: Read `tests/Makefile` and `tests/README.md`, record how a new `tests/*.c` unit test is built and run, and confirm the write scope is free (`src/codegen.c`, `include/qcc/codegen.h`, `tests/test_codegen.c`). No code changes.
+- [x] Task 0.2: Record the QBE IL grammar for the required subset by probing the installed binary (`qbe -h`, plus small throwaway `.il` files in `/tmp/opencode/qbe-emit/`), including which spellings it rejects. No repository changes.
 
 ### Verification
 
-- [ ] Recon notes recorded in the lane report; no repository file changed.
+- [x] Recon notes recorded in the lane report; no repository file changed.
 
 ## Phase 1: Types and Data
 
 ### Tasks
 
-- [ ] Task 1.1: Declare the type and data builder API in `include/qcc/codegen.h` and implement it in `src/codegen.c` with operand validation, error reporting and a single teardown entry point.
-- [ ] Task 1.2: Implement printing for type and data definitions.
+- [x] Task 1.1: Declare the type and data builder API in `include/qcc/codegen.h` and implement it in `src/codegen.c` with operand validation, error reporting and a single teardown entry point.
+- [x] Task 1.2: Implement printing for type and data definitions.
 
 ### Verification
 
-- [ ] Hand-built type and data fixtures emit IL that `qbe -t amd64_sysv` accepts with exit 0.
-- [ ] Invalid builder calls report an error instead of emitting IL.
+- [x] Hand-built type and data fixtures emit IL that `qbe -t amd64_sysv` accepts with exit 0.
+- [x] Invalid builder calls report an error instead of emitting IL.
 
 ## Phase 2: Functions and Instructions
 
 ### Tasks
 
-- [ ] Task 2.1: Implement function, block and instruction builders for the required subset (arithmetic, bitwise, comparisons, `copy`, `load*`/`store*`, `alloc*`, `call`, `phi`, conversions, terminators `jmp`/`jnz`/`ret`/`hlt`) with validation.
-- [ ] Task 2.2: Implement the function printer, including block labels, one terminator per block and `phi` operands.
-- [ ] Task 2.3: Add `tests/test_codegen.c` covering builder validation, printing and the `qbe` round trip, following the `tests/` convention.
+- [x] Task 2.1: Implement function, block and instruction builders for the required subset (arithmetic, bitwise, comparisons, `copy`, `load*`/`store*`, `alloc*`, `call`, `phi`, conversions, terminators `jmp`/`jnz`/`ret`/`hlt`) with validation.
+- [x] Task 2.2: Implement the function printer, including block labels, one terminator per block and `phi` operands.
+- [x] Task 2.3: Add `tests/test_codegen.c` covering builder validation, printing and the `qbe` round trip, following the `tests/` convention.
 
 ### Verification
 
-- [ ] Every fixture's emitted IL is accepted by `qbe` (exit 0).
-- [ ] The new unit test builds and passes under the `tests/` convention.
-- [ ] ASAN build of the new module reports no leaks or errors.
+- [x] Every fixture's emitted IL is accepted by `qbe` (exit 0).
+- [x] The new unit test builds and passes under the `tests/` convention.
+- [x] ASAN build of the new module reports no leaks or errors.
 
 ## Phase 3: Execution Proof and Gate
 
 ### Tasks
 
-- [ ] Task 3.1: Assemble and link at least two emitted fixtures with `gcc` and execute them, recording the observed exit status against the expected value.
-- [ ] Task 3.2: Run the full gate and record evidence: `make -B`, `make tests`, `./qcc test.c` byte-identical output, ASAN+UBSAN build of the new module, and a diff check that no file outside the write scope changed.
+- [x] Task 3.1: Assemble and link at least two emitted fixtures with `gcc` and execute them, recording the observed exit status against the expected value.
+- [x] Task 3.2: Run the full gate and record evidence: `make -B`, `make tests`, `./qcc test.c` byte-identical output, ASAN+UBSAN build of the new module, and a diff check that no file outside the write scope changed.
 
 ### Verification
 
-- [ ] Executed fixtures produce the expected exit status.
-- [ ] `make -B` and `make tests` exit 0; `./qcc test.c` output unchanged.
-- [ ] No out-of-scope file modified.
+- [x] Executed fixtures produce the expected exit status.
+- [x] `make -B` and `make tests` exit 0; `./qcc test.c` output unchanged.
+- [x] No out-of-scope file modified.
 
 ## Final Verification
 
-- [ ] All acceptance criteria in `spec.md` met
-- [ ] Tests passing
-- [ ] Documentation updated (if applicable)
-- [ ] Ready for review
+- [x] All acceptance criteria in `spec.md` met
+- [x] Tests passing
+- [x] Documentation updated (if applicable)
+- [x] Ready for review
 
 ---
 

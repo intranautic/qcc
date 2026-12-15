@@ -2,17 +2,24 @@
   "id": "qbe-emit_20261214",
   "title": "QBE IL Emitter",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "created": "2026-12-14T00:00:00Z",
   "updated": "2026-12-14T00:00:00Z",
   "phases": {
     "total": 4,
-    "completed": 0
+    "completed": 4
   },
   "tasks": {
     "total": 9,
-    "completed": 0
+    "completed": 9
   },
-  "current_phase": 0,
-  "current_task": "0.1"
+  "current_phase": 3,
+  "current_task": null,
+  "commits": [
+    "aa5fe56: feat(codegen): add QBE type and data builder with validation and printing (qbe-emit_20261214)",
+    "59b2215: feat(codegen): add QBE function and instruction builders with printer (qbe-emit_20261214)",
+    "e657d19: fix(codegen): require byte count operand in stack allocations (qbe-emit_20261214)",
+    "93fe482: fix(codegen): append operand type suffix to comparison mnemonics (qbe-emit_20261214)",
+    "cd78628: test(codegen): add builder, printer and qbe round-trip tests (qbe-emit_20261214)"
+  ]
 }

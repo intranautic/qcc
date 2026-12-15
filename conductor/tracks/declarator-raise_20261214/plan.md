@@ -91,6 +91,28 @@ context pass and removal of the O(n) spec scan.
 
 ## Phase 3: Integration Gate
 
+### Gate review attempt 1 (2026-12-14) — BLOCKED
+
+Oracle end-of-pass review (`ses_d87a3c690ffe8LEWzxRN1PULMQ`, attempt 1 of 3)
+returned BLOCKED. Blockers: (B1) block-scope `extern` creates a new binding with
+external linkage instead of referring to the file-scope symbol, and a repeated
+local `extern` is rejected (C99 6.2.2p4); (B2) invalid integer suffixes such as
+`1lul` are accepted; (B3) null-pointer-constant and `void *` assignment and
+initializer conversions are missing (`int *p = 0;`, `p = 0;`, `p = v;`); (B4)
+gate evidence is unrecorded and the `tools/run_tests.py` error assertions check
+only exit status and a stderr prefix, so zero stdout and leak-freedom are not
+enforced. Also found: parser-built types leak on checker-rejection paths (72 B
+for `float *p;` under ASAN+LSan), multi-declarator function declarations
+(`int f(), g();`) are rejected, and constant folding performs unchecked host
+shifts (`case 1 << 100:` accepted).
+
+Evidence already gathered (`./scripts/verify_frontend.sh` exit 0, ASAN+UBSAN
+suite exit 0, integration program accepted by both qcc and gcc) is therefore not
+sufficient to close Task 3.1. Lane M (`ses_d879a7b0dffe96ZsjGEJJKCIPt`) is
+remediating all of the above in `src/semantics.c`, `src/parser.c` and
+`tools/run_tests.py`; after it lands and is verified, record the gate report and
+re-run the oracle as attempt 2 of 3, scoped to the materially changed risks.
+
 ### Tasks
 
 - [ ] Task 3.1: Run the plan's integration gate — `./scripts/verify_frontend.sh`
