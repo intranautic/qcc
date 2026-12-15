@@ -892,18 +892,26 @@ int qbe_store(QbeModule* m, QbeFunc* f, QbeStore op, QbeVal val, QbeVal addr) {
   return 0;
 }
 
-int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, const char* res) {
+int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
+              const char* res) {
   QbeInstr* i;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)op > QBE_ALLOC16)
     return fail(m, "invalid alloc opcode");
+  if (size.kind == QBE_VAL_GLOBAL)
+    return fail(m, "%s size cannot be a global", alloc_names[op]);
+  if (size.kind == QBE_VAL_TEMP && size.type != base(QBE_L))
+    return fail(m, "%s size temp must have type l", alloc_names[op]);
+  if (val_check(m, f, size, NULL, 0, alloc_names[op]) != 0)
+    return -1;
   if (define_temp(m, f, res, base(QBE_L)) != 0)
     return -1;
   i = instr_new(m, f, QBE_I_ALLOC);
   if (i == NULL)
     return -1;
   i->op = op;
+  i->a = dupval(size);
   i->res = mkres(res, base(QBE_L));
   return 0;
 }
@@ -1279,7 +1287,8 @@ static void print_instr(FILE* out, QbeInstr* i) {
     print_val(out, i->b);
     break;
   case QBE_I_ALLOC:
-    fprintf(out, "%%%s =l %s", i->res.name, alloc_names[i->op]);
+    fprintf(out, "%%%s =l %s ", i->res.name, alloc_names[i->op]);
+    print_val(out, i->a);
     break;
   case QBE_I_EXT:
     fprintf(out, "%%%s =l %s ", i->res.name, ext_names[i->op]);
