@@ -1,0 +1,122 @@
+# Implementation Plan: Declarator and Type-Model Raise
+
+**Track ID:** declarator-raise_20261214
+**Spec:** [spec.md](./spec.md)
+**Binding detail:** [`docs/superpowers/plans/2026-12-14-declarators.md`](../../docs/superpowers/plans/2026-12-14-declarators.md)
+**Created:** 2026-12-14
+**Status:** [ ] Not Started
+
+## Overview
+
+Four lane tasks (SDD Tasks 9–12, lanes I–L) that touch overlapping files, so
+they run sequentially, one commit each. Each lane reads its brief in
+`.superpowers/sdd/task-{N}-brief.md`, writes its report to
+`.superpowers/sdd/task-{N}-report.md`, and is accepted on real `qcc` output
+for new fixtures — not on a passing build alone. Phase 3 closes the pass with
+the plan's integration gate.
+
+`focus NAME` means `make -B && python3 tools/run_tests.py Frontend.test_NAME`
+from the repo root; all ten existing test methods must stay green.
+
+## Phase 1: Specifiers and Declarators
+
+Type layer and parser gain the specifier sequence and the pointer/storage-class
+declarator surface.
+
+### Tasks
+
+- [~] Task 1.1 (SDD Task 9, Lane I): Multi-token specifiers and `long long` —
+      `parse_decl_spec` reads a specifier sequence and validates it; add
+      `TYPE_LLONG` + `pred_llong` bound to the existing
+      `TARGET_TYPE_LLONG` / `TARGET_TYPE_ULLONG` rows; constant fitting over
+      `{int, long, long long}` (+ unsigned) with suffix rules; suffixed
+      constants accepted in full-check expressions; record the derived spec
+      `Type*` on the decl node in minimal form. Files: `src/parser.c`,
+      `include/qcc/type.h`, `src/type.c`, `src/semantics.c`,
+      `tools/run_tests.py`. Commit: "Classify multi-token specifiers and long
+      long constants". focus `spec`.
+- [ ] Task 1.2 (SDD Task 10, Lane J): Pointer declarators and storage classes —
+      `*` chains via `type_ptrto` / `ty_ptr`, pointer parameters and pointer
+      returns, `int *f(void)`; `static` / `extern` at file and block scope
+      with linkage/duration on symbols and 6.2.2 redeclaration rules;
+      `has_prototype` bit on function types compared by `type_iseq`; located
+      "unsupported declarator" for qualifiers, arrays, function pointers and
+      parenthesized declarators. Files: `src/parser.c`, `include/qcc/type.h`,
+      `src/type.c`, `src/semantics.c`, `tools/run_tests.py`. Commit: "Parse
+      pointer declarators and storage classes". focus `decl`.
+
+### Verification
+
+- [ ] `focus spec` and `focus decl` exit 0 with the new fixtures passing
+- [ ] All ten existing test methods still green; `./qcc test.c` smoke output
+      unchanged
+- [ ] gcc accept/reject agreement on every new fixture of both families, zero
+      stdout on rejection
+
+## Phase 2: sizeof, Shift Typing and Statement Validation
+
+Expression typing for `sizeof` and shifts, then the checker-side statement
+context pass and removal of the O(n) spec scan.
+
+### Tasks
+
+- [ ] Task 2.1 (SDD Task 11, Lane K): `sizeof` and shift typing — `sizeof`
+      added to the keyword table (`int sizeof;` rejects); unary parse of
+      `sizeof (type-name)` and `sizeof expr` with `NODE_SIZEOF`; checker folds
+      to the target size with `unsigned long` type; `sizeof sizeof 1` and
+      `sizeof(void)` reject; `check_binary` shift result = integer-promoted
+      left operand. Files: `src/lexer.c`, `src/parser.c`, `include/qcc/ast.h`,
+      `src/ast.c`, `src/semantics.c`, `tools/run_tests.py`. Commit: "Type
+      sizeof expressions and shift operands". focus `sizeof`.
+- [ ] Task 2.2 (SDD Task 12, Lane L): Statement validation and spec recording —
+      break/continue require an enclosing iteration statement; case/default
+      require an enclosing switch, duplicate case constants and non-constant
+      case operands reject; goto labels resolved at unit end (undefined and
+      duplicate reject); all declaration paths record the spec `Type*` and
+      `declaration_spec`'s token scan is removed; local extern prototypes from
+      Lanes F/G move to `include/qcc/preprocess.h` (or a new
+      `include/qcc/ppexpr.h`); cheap dump cosmetics only. Files:
+      `src/parser.c`, `src/semantics.c`, `include/qcc/ast.h`, `src/ast.c`,
+      `include/qcc/preprocess.h`, `src/directive.c`, `src/preprocess.c`,
+      `tools/run_tests.py`. Commit: "Validate jump statements and record
+      declaration specifiers". focus `stmts`.
+
+### Verification
+
+- [ ] `focus sizeof` and `focus stmts` exit 0 with the new fixtures passing
+- [ ] All ten existing test methods still green; `./qcc test.c` smoke output
+      unchanged
+- [ ] gcc accept/reject agreement on every new fixture of both families, zero
+      stdout on rejection
+
+## Phase 3: Integration Gate
+
+### Tasks
+
+- [ ] Task 3.1: Run the plan's integration gate — `./scripts/verify_frontend.sh`
+      green; gcc comparison (`gcc -std=c99 -pedantic-errors -fsyntax-only`)
+      over every new fixture of the four families; one integration program
+      using `unsigned long long` constants, a pointer parameter with a static
+      file-scope object, `sizeof` in a shift and a labeled loop with
+      break/continue, checked against both qcc and gcc; fresh ASAN+UBSAN build
+      sweep over the repro corpus. Record exact commands, exit codes and
+      evidence in `.superpowers/sdd/task-12-report.md` (or a gate report
+      beside it).
+
+### Verification
+
+- [ ] Every gate command exits 0 with its evidence recorded
+- [ ] No frontend regression: `make -B`, `make tests`, `./qcc test.c`
+
+## Final Verification
+
+- [ ] All acceptance criteria in [spec.md](./spec.md) met
+- [ ] Tests passing (`make -B`, `make tests`, `./scripts/verify_frontend.sh`,
+      smoke)
+- [ ] `ir-ssa_20261214` Phase 0 gate can now be evaluated against recorded
+      spec types
+- [ ] Ready for review
+
+---
+
+_Generated by Conductor. Tasks will be marked [~] in progress and [x] complete._
