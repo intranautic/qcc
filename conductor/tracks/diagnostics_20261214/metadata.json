@@ -1,0 +1,18 @@
+{
+  "id": "diagnostics_20261214",
+  "title": "Improved Diagnostics Rendering",
+  "type": "feature",
+  "status": "in_progress",
+  "created": "2026-12-14T00:00:00Z",
+  "updated": "2026-12-14T00:00:00Z",
+  "phases": {
+    "total": 4,
+    "completed": 0
+  },
+  "tasks": {
+    "total": 6,
+    "completed": 0
+  },
+  "current_phase": 0,
+  "current_task": "0.1"
+}

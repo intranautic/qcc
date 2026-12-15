@@ -4,7 +4,7 @@
 **Spec:** [spec.md](./spec.md)
 **Binding detail:** [`docs/superpowers/plans/2026-12-14-declarators.md`](../../docs/superpowers/plans/2026-12-14-declarators.md)
 **Created:** 2026-12-14
-**Status:** [ ] Not Started
+**Status:** [~] In Progress
 
 ## Overview
 
@@ -35,7 +35,7 @@ declarator surface.
       `include/qcc/type.h`, `src/type.c`, `src/semantics.c`,
       `tools/run_tests.py`. Commit: "Classify multi-token specifiers and long
       long constants". focus `spec`.
-- [ ] Task 1.2 (SDD Task 10, Lane J): Pointer declarators and storage classes —
+- [x] Task 1.2 (SDD Task 10, Lane J): Pointer declarators and storage classes —
       `*` chains via `type_ptrto` / `ty_ptr`, pointer parameters and pointer
       returns, `int *f(void)`; `static` / `extern` at file and block scope
       with linkage/duration on symbols and 6.2.2 redeclaration rules;
@@ -47,10 +47,10 @@ declarator surface.
 
 ### Verification
 
-- [ ] `focus spec` and `focus decl` exit 0 with the new fixtures passing
-- [ ] All ten existing test methods still green; `./qcc test.c` smoke output
+- [x] `focus spec` and `focus decl` exit 0 with the new fixtures passing
+- [x] All ten existing test methods still green; `./qcc test.c` smoke output
       unchanged
-- [ ] gcc accept/reject agreement on every new fixture of both families, zero
+- [x] gcc accept/reject agreement on every new fixture of both families, zero
       stdout on rejection
 
 ## Phase 2: sizeof, Shift Typing and Statement Validation

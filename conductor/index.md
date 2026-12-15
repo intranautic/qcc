@@ -14,6 +14,12 @@ Navigation hub for project context.
 
 - [declarator-raise_20261214 — Declarator and Type-Model Raise](./tracks/declarator-raise_20261214/index.md) — in progress; unblocks ir-ssa_20261214
 - [ir-ssa_20261214 — IR Lowering and SSA Construction](./tracks/ir-ssa_20261214/index.md) — pending, blocked on the declarator/type-model raise
+- [arrays-typedef_20261214 — Arrays and Typedef](./tracks/arrays-typedef_20261214/index.md) — pending, starts after declarator-raise_20261214 lands
+- [aggregates-enums_20261214 — Aggregates and Enums](./tracks/aggregates-enums_20261214/index.md) — pending, starts after declarator-raise_20261214 and arrays-typedef_20261214 land
+- [pp-gaps_20261214 — Preprocessor Gaps](./tracks/pp-gaps_20261214/index.md) — pending, starts after declarator-raise_20261214 completes
+- [qbe-emit_20261214 — QBE IL Emitter](./tracks/qbe-emit_20261214/index.md) — in progress, independent; verified against /usr/bin/qbe
+- [driver-options_20261214 — Compiler Driver and Option Handling](./tracks/driver-options_20261214/index.md) — in progress, independent; owns src/main.c, src/config.c, include/qcc/config.h
+- [diagnostics_20261214 — Improved Diagnostics Rendering](./tracks/diagnostics_20261214/index.md) — in progress, independent; opt-in caret rendering, default output unchanged
 
 ## Getting Started
 
