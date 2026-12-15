@@ -1,6 +1,8 @@
 #ifndef ERROR_H_
 #define ERROR_H_
 
+#include <stdbool.h>
+
 #include "qcc/source.h"
 #include "qcc/token.h"
 
@@ -34,4 +36,17 @@ void qcc_error_eof_position(Source* source, int* line, int* column);
 
 /* located diagnostic at the end-of-file position of `source` */
 int qcc_error_eof(Source* source, const char* fmt, ...);
+
+/*
+ * Opt-in source-context rendering.  When enabled, a diagnostic's first
+ * line is unchanged and is followed by the offending source line and a
+ * caret under the reported column (underlined over the token's span when
+ * a length is known).  Rendering never changes the diagnostic itself, and
+ * a position that cannot be rendered degrades to the unchanged single
+ * line.
+ */
+void qcc_error_render(bool enable);
+
+/* whether source-context rendering is enabled (off by default) */
+bool qcc_error_render_enabled(void);
 #endif // ERROR_H_
