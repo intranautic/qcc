@@ -618,6 +618,98 @@ class Frontend(unittest.TestCase):
                    '#if OUT == 3\nint ok;\n#else\n#error wrong line\n#endif',
                    out=("NODE_OBJECT ok",))
 
+    def test_spec(self):
+        # Multi-token declaration specifiers (6.7.2) combine into one type;
+        # the derived spec type is recorded on the node and every size and
+        # rank comes from the LP64 profile.
+        self.check("long long x;",
+                   out=("NODE_OBJECT x",
+                        "long long size=8 align=8 linkage=external duration=static"))
+        self.check("unsigned long long x = 18446744073709551615ULL;",
+                   out=("NODE_OBJECT x",
+                        "unsigned long long size=8 align=8 linkage=external",
+                        "constant unsigned long long 18446744073709551615ULL"))
+        self.check("unsigned int u; signed char c; short s;",
+                   out=("NODE_OBJECT u", "unsigned int size=4 align=4",
+                        "NODE_OBJECT c", "char size=1 align=1",
+                        "NODE_OBJECT s", "short size=2 align=2"))
+        # The sequence is order-free and `int` may join the other words.
+        self.check("long int long x;", out=("long long size=8",))
+        self.check("unsigned long long int x;",
+                   out=("unsigned long long size=8",))
+        # One spec sequence, several declarators.
+        self.check("long long a, b;", out=("NODE_OBJECT a", "NODE_OBJECT b"))
+        # Sign and kind survive into the function model: the return type,
+        # the parameter types and the body check all use the recorded type.
+        self.check("long long f(long long n){return n;}",
+                   out=("NODE_FUNCTION f", "function long long params=1",
+                        "parameter n #2", "return long long",
+                        "load long long n #2"))
+        self.check("unsigned long long g(unsigned long long v){return v;}",
+                   out=("NODE_FUNCTION g",
+                        "function unsigned long long params=1",
+                        "parameter v #2", "return unsigned long long",
+                        "load unsigned long long v #2"))
+        # Integer constants fit {int, long, long long} on LP64
+        # (6.4.4.1p5): first fit wins, so the LLONG_MAX decimal takes long.
+        self.check("long long m = 9223372036854775807;",
+                   out=("constant long 9223372036854775807",))
+        self.check("unsigned long long h = 0xFFFFFFFFFFFFFFFF;",
+                   out=("constant unsigned long 0xFFFFFFFFFFFFFFFF",))
+        self.check("unsigned long a = 0u; long b = 1L; "
+                   "unsigned long c = 1ul; unsigned long long d = 1ULL;",
+                   out=("NODE_OBJECT a", "NODE_OBJECT b", "NODE_OBJECT c",
+                        "NODE_OBJECT d"))
+        # The parked rejection of the suffixed predefined
+        # __STDC_VERSION__ is gone; test_inc still asserts the pp spelling.
+        self.check("int f(void){return __STDC_VERSION__;}",
+                   out=("NODE_FUNCTION f", "return int",
+                        "constant long 199901L"))
+        # Tentative definitions merge per the recorded type.
+        self.check("long long g; long long g; long long g = 1LL;",
+                   out=("NODE_OBJECT g #1", "NODE_OBJECT g #1",
+                        "NODE_OBJECT g #1", "constant long long 1LL"))
+        # Invalid combinations are located at the specifier that completes
+        # the violation (6.7.2).
+        self.check("int void x;",
+                   error="1:5: error: two or more data types in declaration specifiers")
+        self.check("void int x;",
+                   error="1:6: error: two or more data types in declaration specifiers")
+        self.check("long char x;",
+                   error="1:6: error: two or more data types in declaration specifiers")
+        self.check("float int x;",
+                   error="1:7: error: two or more data types in declaration specifiers")
+        self.check("int int x;",
+                   error="1:5: error: two or more data types in declaration specifiers")
+        self.check("long long long x;",
+                   error="1:11: error: too many 'long' specifiers")
+        self.check("int f(long long long x){return 0;}",
+                   error="1:17: error: too many 'long' specifiers")
+        self.check("signed unsigned int x;",
+                   error="1:8: error: both 'signed' and 'unsigned' in declaration specifiers")
+        # Constants outside every candidate list of the target.
+        self.check("long long x = 18446744073709551615;",
+                   error="1:15: error: integer constant '18446744073709551615' "
+                         "does not fit any integer type of this target")
+        self.check("long long x = 18446744073709551616;",
+                   error="1:15: error: integer constant '18446744073709551616' "
+                         "is too large for its type")
+        self.check("int x = 0x1g;",
+                   error="1:9: error: malformed integer constant '0x1g'")
+        # Floating and void specifiers classify but stay outside the
+        # checked slice; the diagnostic names the derived type.
+        self.check("long double d;",
+                   error="1:1: error: unsupported declaration specifier 'long double'")
+        self.check("float f;",
+                   error="1:1: error: unsupported declaration specifier 'float'")
+        self.check("void x;",
+                   error="1:1: error: unsupported declaration specifier 'void'")
+        self.check("int f(float x);",
+                   error="1:7: error: unsupported parameter type 'float'")
+        # Merge and conflict rules follow the recorded types.
+        self.check("int g;\nlong g;",
+                   error="2:6: error: conflicting types for 'g'")
+
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
         with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:

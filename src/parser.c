@@ -195,13 +195,112 @@ static int tok_starts_declaration(const Token* token) {
   return 0;
 }
 
-/* 6.7: the declaration specifiers of this slice are a single type specifier */
-static const Token* parse_decl_spec(Parser* parser) {
-  const Token* token = parser_peek(parser);
+/* indexes into decl_specifiers[], in table order */
+enum {
+  SPEC_VOID,
+  SPEC_CHAR,
+  SPEC_SHORT,
+  SPEC_INT,
+  SPEC_LONG,
+  SPEC_FLOAT,
+  SPEC_DOUBLE,
+  SPEC_SIGNED,
+  SPEC_UNSIGNED,
+  SPEC_BOOL
+};
 
-  if (!tok_starts_declaration(token))
+/*
+ * 6.7.2: a declaration of this slice starts with a sequence of specifier
+ * keywords that combines into one type.  `long` may appear twice, `long
+ * double` is the only combination a floating specifier takes part in, and
+ * every other clash is diagnosed at the specifier that completes it.
+ * The first token of the sequence is returned for positions; the derived
+ * type (a borrowed canonical predicate type) goes to *out_type.
+ */
+static const Token* parse_decl_spec(Parser* parser, Type** out_type) {
+  /* specifiers each keyword never combines with, indexed like
+     decl_specifiers[]; `long`-`double` is allowed separately */
+  static const unsigned never[] = {
+    0x3FEu, /* void:     any other specifier */
+    0x27Du, /* char:     void short int long float double _Bool */
+    0x273u, /* short:    void char long float double _Bool */
+    0x263u, /* int:      void char float double _Bool */
+    0x227u, /* long:     void char short float _Bool */
+    0x3DFu, /* float:    any other specifier */
+    0x38Fu, /* double:   void char short int _Bool signed unsigned */
+    0x261u, /* signed:   void float double _Bool */
+    0x261u, /* unsigned: void float double _Bool */
+    0x1FFu  /* _Bool:    any other specifier */
+  };
+  const Token* first = NULL;
+  unsigned seen = 0;
+  int longs = 0;
+  int i;
+
+  for (;;) {
+    const Token* token = parser_peek(parser);
+    unsigned bit;
+
+    if (!tok_starts_declaration(token))
+      break;
+    for (i = 0; decl_specifiers[i] &&
+                strcmp(token->spelling, decl_specifiers[i]) != 0; i++)
+      ;
+    bit = 1u << i;
+    parser_take(parser);
+    if (!first)
+      first = token;
+
+    if (i == SPEC_LONG) {
+      /* the second `long` completes `long double` or `long long`; a third,
+         a second after `double`, or one beside a clashing type is an
+         error */
+      if (longs == 2 || (seen & never[SPEC_LONG]) ||
+          ((seen & (1u << SPEC_DOUBLE)) && longs == 1)) {
+        parser_fail(parser, token,
+          longs == 2 ? "too many 'long' specifiers"
+                     : "two or more data types in declaration specifiers");
+        return NULL;
+      }
+      longs++;
+    } else if ((i == SPEC_SIGNED && (seen & (1u << SPEC_UNSIGNED))) ||
+               (i == SPEC_UNSIGNED && (seen & (1u << SPEC_SIGNED)))) {
+      parser_fail(parser, token,
+        "both 'signed' and 'unsigned' in declaration specifiers");
+      return NULL;
+    } else if ((i == SPEC_DOUBLE && longs > 1) || (seen & bit) ||
+               (seen & never[i])) {
+      parser_fail(parser, token,
+        "two or more data types in declaration specifiers");
+      return NULL;
+    }
+
+    seen |= bit;
+  }
+
+  if (!first)
     return NULL;
-  return parser_take(parser);
+
+  /* the validated combination maps to one canonical type */
+  if (seen & (1u << SPEC_VOID))
+    *out_type = pred_void;
+  else if (seen & (1u << SPEC_FLOAT))
+    *out_type = pred_float;
+  else if (seen & (1u << SPEC_DOUBLE))
+    *out_type = longs ? pred_ldouble : pred_double;
+  else if (seen & (1u << SPEC_BOOL))
+    *out_type = pred_bool;
+  else if (seen & (1u << SPEC_CHAR))
+    *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_uchar : pred_char;
+  else if (seen & (1u << SPEC_SHORT))
+    *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_ushort : pred_short;
+  else if (longs == 2)
+    *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_ullong : pred_llong;
+  else if (longs == 1)
+    *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_ulong : pred_long;
+  else
+    *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_uint : pred_int;
+  return first;
 }
 
 static int binary_precedence(const Token* token) {
@@ -323,8 +422,8 @@ static Node* parse_postfix_expression(Parser* parser);
 static Node* parse_primary_expression(Parser* parser);
 static Node* parse_statement(Parser* parser);
 static Node* parse_block(Parser* parser);
-static int parse_declaration(Parser* parser, const Token* spec, int external,
-                             NodeList* out);
+static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
+                             int external, NodeList* out);
 
 /* 6.7.5.3: the '(' has already been consumed */
 static Node* parse_parameter_list(Parser* parser) {
@@ -349,6 +448,7 @@ static Node* parse_parameter_list(Parser* parser) {
   for (;;) {
     const Token* spec;
     const Token* name;
+    Type* spec_type = NULL;
     Node* node;
 
     token = parser_peek(parser);
@@ -371,7 +471,7 @@ static Node* parse_parameter_list(Parser* parser) {
       return NULL;
     }
 
-    spec = parse_decl_spec(parser);
+    spec = parse_decl_spec(parser, &spec_type);
     if (!spec) {
       parser_fail(parser, token, "expected parameter declaration");
       return NULL;
@@ -386,6 +486,8 @@ static Node* parse_parameter_list(Parser* parser) {
     if (!node)
       return NULL;
     node->decl.name = name;
+    /* borrowed: the derived specifier type of the parameter */
+    node->type = spec_type;
     list_append(&list, node);
 
     token = parser_peek(parser);
@@ -411,11 +513,13 @@ static Node* parse_parameter_list(Parser* parser) {
 
 /*
  * 6.7 / 6.7.8 / 6.9.1: the declaration specifiers have already been consumed
- * and are passed in as `spec`.  Appends the declared entities to `out`.
+ * and are passed in as `spec` (the first token, for positions) with the
+ * derived `spec_type` (borrowed) recorded on every declared entity.
+ * Appends the declared entities to `out`.
  * Returns 0 on success and -1 after a located diagnostic.
  */
-static int parse_declaration(Parser* parser, const Token* spec, int external,
-                             NodeList* out) {
+static int parse_declaration(Parser* parser, const Token* spec,
+                             Type* spec_type, int external, NodeList* out) {
   for (;;) {
     const Token* name;
     const Token* token;
@@ -471,6 +575,7 @@ static int parse_declaration(Parser* parser, const Token* spec, int external,
         node->decl.name = name;
         node->decl.params = params;
         node->decl.body = body;
+        node->type = spec_type;
         node_span_end(node, parser_last(parser));
         list_append(out, node);
         /* a definition ends the declaration */
@@ -488,6 +593,7 @@ static int parse_declaration(Parser* parser, const Token* spec, int external,
         return -1;
       node->decl.name = name;
       node->decl.params = params;
+      node->type = spec_type;
       node_span_end(node, parser_last(parser));
       list_append(out, node);
       return 0;
@@ -509,6 +615,7 @@ static int parse_declaration(Parser* parser, const Token* spec, int external,
         return -1;
       node->decl.name = name;
       node->decl.init = init;
+      node->type = spec_type;
       list_append(out, node);
     }
 
@@ -558,13 +665,14 @@ static Node* parse_block(Parser* parser) {
     }
 
     if (tok_starts_declaration(token)) {
-      const Token* spec = parse_decl_spec(parser);
+      Type* spec_type = NULL;
+      const Token* spec = parse_decl_spec(parser, &spec_type);
 
       if (!spec) {
         parser_fail(parser, token, "expected declaration specifier");
         return NULL;
       }
-      if (parse_declaration(parser, spec, 0, &items) != 0)
+      if (parse_declaration(parser, spec, spec_type, 0, &items) != 0)
         return NULL;
       continue;
     }
@@ -703,13 +811,14 @@ static Node* parse_statement(Parser* parser) {
       parser_take(parser);
     } else if (tok_starts_declaration(token)) {
       NodeList declarations = { NULL, NULL };
-      const Token* spec = parse_decl_spec(parser);
+      Type* spec_type = NULL;
+      const Token* spec = parse_decl_spec(parser, &spec_type);
 
       if (!spec) {
         parser_fail(parser, token, "expected declaration specifier");
         return NULL;
       }
-      if (parse_declaration(parser, spec, 0, &declarations) != 0)
+      if (parse_declaration(parser, spec, spec_type, 0, &declarations) != 0)
         return NULL;
       init = declarations.head;
     } else {
@@ -1297,6 +1406,7 @@ Node* parser_run(Parser* parser) {
   for (;;) {
     const Token* token = parser_peek(parser);
     const Token* spec;
+    Type* spec_type = NULL;
     size_t before;
 
     /* end of the translation unit */
@@ -1309,13 +1419,13 @@ Node* parser_run(Parser* parser) {
     }
 
     before = parser->index;
-    spec = parse_decl_spec(parser);
+    spec = parse_decl_spec(parser, &spec_type);
     if (!spec) {
       parser_fail(parser, token, "expected external declaration");
       return NULL;
     }
 
-    if (parse_declaration(parser, spec, 1, &items) != 0)
+    if (parse_declaration(parser, spec, spec_type, 1, &items) != 0)
       return NULL;
 
     /* every external declaration must consume at least one token */

@@ -22,11 +22,13 @@ Type* pred_char = &(Type) {.kind = TYPE_CHAR, .sign = true};
 Type* pred_short = &(Type) {.kind = TYPE_SHORT, .sign = true};
 Type* pred_int = &(Type) {.kind = TYPE_INTEGER, .sign = true};
 Type* pred_long = &(Type) {.kind = TYPE_LONG, .sign = true};
+Type* pred_llong = &(Type) {.kind = TYPE_LLONG, .sign = true};
 
 Type* pred_uchar = &(Type) {.kind = TYPE_CHAR};
 Type* pred_ushort = &(Type) {.kind = TYPE_SHORT};
 Type* pred_uint = &(Type) {.kind = TYPE_INTEGER};
 Type* pred_ulong = &(Type) {.kind = TYPE_LONG};
+Type* pred_ullong = &(Type) {.kind = TYPE_LLONG};
 
 Type* pred_float = &(Type) {.kind = TYPE_FLOAT};
 Type* pred_double = &(Type) {.kind = TYPE_DOUBLE};
@@ -64,6 +66,8 @@ void type_bind_target(const struct target* target) {
   bind_pred(pred_uint, TARGET_TYPE_UINT);
   bind_pred(pred_long, TARGET_TYPE_LONG);
   bind_pred(pred_ulong, TARGET_TYPE_ULONG);
+  bind_pred(pred_llong, TARGET_TYPE_LLONG);
+  bind_pred(pred_ullong, TARGET_TYPE_ULLONG);
   bind_pred(pred_float, TARGET_TYPE_FLOAT);
   bind_pred(pred_double, TARGET_TYPE_DOUBLE);
   bind_pred(pred_ldouble, TARGET_TYPE_LDOUBLE);
@@ -90,6 +94,8 @@ static TargetTypeId type_target_id(const Type* type) {
     return type->sign ? TARGET_TYPE_INT : TARGET_TYPE_UINT;
   if (type->kind & TYPE_LONG)
     return type->sign ? TARGET_TYPE_LONG : TARGET_TYPE_ULONG;
+  if (type->kind & TYPE_LLONG)
+    return type->sign ? TARGET_TYPE_LLONG : TARGET_TYPE_ULLONG;
   if (type->kind & TYPE_FLOAT)
     return TARGET_TYPE_FLOAT;
   if (type->kind & TYPE_DOUBLE)
@@ -118,6 +124,8 @@ const char* type_name(const Type* type) {
     return type->sign ? "int" : "unsigned int";
   if (type->kind & TYPE_LONG)
     return type->sign ? "long" : "unsigned long";
+  if (type->kind & TYPE_LLONG)
+    return type->sign ? "long long" : "unsigned long long";
   if (type->kind & TYPE_FLOAT)
     return "float";
   if (type->kind & TYPE_DOUBLE)
@@ -167,7 +175,8 @@ bool type_isnum(Type* type) {
     type_ischar(type) ||
     type_isshort(type) ||
     type_isint(type) ||
-    type_islong(type)
+    type_islong(type) ||
+    (type->kind & TYPE_LLONG)
   );
 }
 
@@ -283,6 +292,8 @@ static Type* type_unsigned_of(Type* type) {
     return pred_uint;
   if (type == pred_long)
     return pred_ulong;
+  if (type == pred_llong)
+    return pred_ullong;
   return type;
 }
 
@@ -324,6 +335,8 @@ static const char* kind_tostr(int kind) {
     return "TYPE_INTEGER";
   if (kind & TYPE_LONG)
     return "TYPE_LONG";
+  if (kind & TYPE_LLONG)
+    return "TYPE_LLONG";
   if (kind & TYPE_FLOAT)
     return "TYPE_FLOAT";
   if (kind & TYPE_DOUBLE)

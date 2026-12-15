@@ -283,6 +283,8 @@ static Type* pred_for(TargetTypeId id) {
     case TARGET_TYPE_UINT: return pred_uint;
     case TARGET_TYPE_LONG: return pred_long;
     case TARGET_TYPE_ULONG: return pred_ulong;
+    case TARGET_TYPE_LLONG: return pred_llong;
+    case TARGET_TYPE_ULLONG: return pred_ullong;
     case TARGET_TYPE_FLOAT: return pred_float;
     case TARGET_TYPE_DOUBLE: return pred_double;
     case TARGET_TYPE_LDOUBLE: return pred_ldouble;
@@ -307,6 +309,8 @@ static Type* check_constant(Checker* checker, Node* node) {
   const char* end = NULL;
   unsigned long long value;
   int is_hex;
+  int longs = 0;
+  int unsigned_suffix = 0;
   Type* type = NULL;
   size_t i;
 
@@ -339,26 +343,100 @@ static Type* check_constant(Checker* checker, Node* node) {
 
   errno = 0;
   value = strtoull(spelling, (char**)&end, 0);
-  if (errno == ERANGE || end == spelling || (end && *end != '\0')) {
+  if (errno == ERANGE) {
     fail_token(checker, token,
-      "unsupported integer constant '%s': a suffix or a malformed digit is "
-      "outside this slice (unsupported is not invalid C)", spelling);
+      "integer constant '%s' is too large for its type", spelling);
+    return NULL;
+  }
+  if (end == spelling) {
+    fail_token(checker, token, "malformed integer constant '%s'", spelling);
     return NULL;
   }
 
+  /* 6.4.4.1p4: an optional unsigned suffix and one or two long suffixes,
+     in either order, follow the digits */
   {
-    /* decimal constants only take signed types (6.4.4.1p5) */
-    static const TargetTypeId decimal[] = {
-      TARGET_TYPE_INT, TARGET_TYPE_LONG
-    };
-    static const TargetTypeId octal_or_hex[] = {
-      TARGET_TYPE_INT, TARGET_TYPE_UINT, TARGET_TYPE_LONG, TARGET_TYPE_ULONG
-    };
-    const TargetTypeId* candidates = (spelling[0] == '0') ? octal_or_hex : decimal;
-    size_t count = (spelling[0] == '0') ? 4 : 2;
+    const char* p;
 
-    for (i = 0; i < count; i++) {
-      const TargetTypeInfo* info = target_type_info(checker->target, candidates[i]);
+    for (p = end; *p == 'u' || *p == 'U' || *p == 'l' || *p == 'L'; p++) {
+      if (*p == 'u' || *p == 'U')
+        unsigned_suffix++;
+      else
+        longs++;
+    }
+    if (*p != '\0' || unsigned_suffix > 1 || longs > 2) {
+      fail_token(checker, token, "malformed integer constant '%s'", spelling);
+      return NULL;
+    }
+  }
+
+  {
+    /*
+     * 6.4.4.1p5: the type is the first listed candidate that can represent
+     * the value; decimal constants take signed types only.
+     */
+    static const TargetTypeId decimal_none[] = {
+      TARGET_TYPE_INT, TARGET_TYPE_LONG, TARGET_TYPE_LLONG,
+      TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId decimal_u[] = {
+      TARGET_TYPE_UINT, TARGET_TYPE_ULONG, TARGET_TYPE_ULLONG,
+      TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId decimal_l[] = {
+      TARGET_TYPE_LONG, TARGET_TYPE_LLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId decimal_ll[] = {
+      TARGET_TYPE_LLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId decimal_ul[] = {
+      TARGET_TYPE_ULONG, TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId decimal_ull[] = {
+      TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId based_none[] = {
+      TARGET_TYPE_INT, TARGET_TYPE_UINT, TARGET_TYPE_LONG, TARGET_TYPE_ULONG,
+      TARGET_TYPE_LLONG, TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId based_u[] = {
+      TARGET_TYPE_UINT, TARGET_TYPE_ULONG, TARGET_TYPE_ULLONG,
+      TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId based_l[] = {
+      TARGET_TYPE_LONG, TARGET_TYPE_ULONG, TARGET_TYPE_LLONG,
+      TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId based_ll[] = {
+      TARGET_TYPE_LLONG, TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId based_ul[] = {
+      TARGET_TYPE_ULONG, TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    static const TargetTypeId based_ull[] = {
+      TARGET_TYPE_ULLONG, TARGET_TYPE_COUNT
+    };
+    const TargetTypeId* candidates;
+
+    if (spelling[0] != '0') {
+      if (longs == 2)
+        candidates = unsigned_suffix ? decimal_ull : decimal_ll;
+      else if (longs == 1)
+        candidates = unsigned_suffix ? decimal_ul : decimal_l;
+      else
+        candidates = unsigned_suffix ? decimal_u : decimal_none;
+    } else {
+      if (longs == 2)
+        candidates = unsigned_suffix ? based_ull : based_ll;
+      else if (longs == 1)
+        candidates = unsigned_suffix ? based_ul : based_l;
+      else
+        candidates = unsigned_suffix ? based_u : based_none;
+    }
+
+    for (i = 0; candidates[i] != TARGET_TYPE_COUNT; i++) {
+      const TargetTypeInfo* info =
+        target_type_info(checker->target, candidates[i]);
       if (value_fits(info, value)) {
         type = pred_for(candidates[i]);
         break;
@@ -639,6 +717,7 @@ static int collect_param_types(Checker* checker, Node* params,
 
   for (param = params; param; param = param->next) {
     const Token* spec;
+    Type* spec_type;
 
     if (param->kind != NODE_OBJECT) {
       fail_node(checker, param,
@@ -647,15 +726,27 @@ static int collect_param_types(Checker* checker, Node* params,
       return 0;
     }
 
-    spec = declaration_spec(checker, param);
-    if (!spec) {
-      fail_node(checker, param, "cannot resolve the type of a parameter");
-      return 0;
-    }
-    if (!is_int_specifier(spec)) {
-      fail_token(checker, spec,
+    /* the parser records the derived specifier type on the parameter;
+       without it (Task 12 removes this scan) the token stream decides */
+    spec_type = param->type;
+    spec = NULL;
+    if (!spec_type) {
+      spec = declaration_spec(checker, param);
+      if (!spec) {
+        fail_node(checker, param, "cannot resolve the type of a parameter");
+        return 0;
+      }
+      if (!is_int_specifier(spec)) {
+        fail_token(checker, spec,
+          "unsupported parameter type '%s': this slice checks int parameters "
+          "only (unsupported is not invalid C)", token_text(spec));
+        return 0;
+      }
+      spec_type = pred_int;
+    } else if (!TYPE_IS_INTEGER(spec_type)) {
+      fail_node(checker, param,
         "unsupported parameter type '%s': this slice checks int parameters "
-        "only (unsupported is not invalid C)", token_text(spec));
+        "only (unsupported is not invalid C)", type_name(spec_type));
       return 0;
     }
     count++;
@@ -674,7 +765,7 @@ static int collect_param_types(Checker* checker, Node* params,
   }
 
   for (param = params; param; param = param->next)
-    types[i++] = pred_int;
+    types[i++] = param->type ? param->type : pred_int;
 
   *out_types = types;
   *out_count = count;
@@ -755,6 +846,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   const Token* name = node->decl.name;
   int is_function = (node->kind == NODE_PROTOTYPE || node->kind == NODE_FUNCTION);
   int has_definition;
+  Type* spec_type;
   Type* type;
   Symbol* symbol = NULL;
   Node* param;
@@ -762,15 +854,28 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   if (checker->failed)
     return;
 
-  spec = declaration_spec(checker, node);
-  if (!spec) {
-    fail_node(checker, node, "cannot resolve the declaration specifier");
-    return;
-  }
-  if (!is_int_specifier(spec)) {
-    fail_token(checker, spec,
+  /* the parser records the derived specifier type on the node; without it
+     (Task 12 removes this scan) the token stream decides */
+  spec_type = node->type;
+  spec = NULL;
+  if (!spec_type) {
+    spec = declaration_spec(checker, node);
+    if (!spec) {
+      fail_node(checker, node, "cannot resolve the declaration specifier");
+      return;
+    }
+    if (!is_int_specifier(spec)) {
+      fail_token(checker, spec,
+        "unsupported declaration specifier '%s': this slice checks int "
+        "declarations only (unsupported is not invalid C)", token_text(spec));
+      return;
+    }
+    spec_type = pred_int;
+  } else if (!TYPE_IS_INTEGER(spec_type)) {
+    fail_node(checker, node,
       "unsupported declaration specifier '%s': this slice checks int "
-      "declarations only (unsupported is not invalid C)", token_text(spec));
+      "declarations only (unsupported is not invalid C)",
+      type_name(spec_type));
     return;
   }
 
@@ -781,7 +886,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
     if (!collect_param_types(checker, node->decl.params, &params, &count))
       return;
 
-    type = type_func(pred_int, params, count);
+    type = type_func(spec_type, params, count);
     free(params);
     if (!type) {
       fail_node(checker, node, "out of memory");
@@ -793,7 +898,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       return;
     }
   } else {
-    type = pred_int;
+    type = spec_type;
   }
 
   has_definition = (node->kind == NODE_FUNCTION) ||
@@ -830,7 +935,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       Type* saved = checker->return_type;
       Node* body = node->decl.body;
 
-      checker->return_type = pred_int;
+      checker->return_type = spec_type;
       if (body && body->kind == NODE_BLOCK)
         check_items(checker, body->c.ifnode);
       else if (body)
