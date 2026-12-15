@@ -1664,6 +1664,21 @@ static void adopt_chain_types(Checker* checker, Node* node) {
     adopt_item_types(checker, node);
 }
 
+/* A swept expression can reach a `sizeof` whose operand the checker
+ * already adopted before a later sibling failed; adopting the same
+ * Type twice would double-free it at unit teardown.  Derived types
+ * are never canonicalized (type_ptrto allocates fresh), so pointer
+ * identity is an exact already-adopted marker.
+ */
+static int unit_owns_type(const Unit* unit, const Type* type) {
+  size_t i;
+
+  for (i = 0; i < unit->owned_count; i++)
+    if (unit->owned_types[i] == type)
+      return 1;
+  return 0;
+}
+
 /* An initializer the checker never visits can still hold parser-built
  * `sizeof` type-name operands.  Traverse expression nodes only: the
  * expression members share union slots with leaves (a NODE_CONST holds
@@ -1671,10 +1686,13 @@ static void adopt_chain_types(Checker* checker, Node* node) {
  * anything but expressions would read a Type* back as a Node*.
  */
 static void adopt_expr_sizeof_types(Checker* checker, Node* node) {
+  Node* arg;
+
   if (!node)
     return;
   if (node->kind == NODE_SIZEOF && node->operand_type) {
-    adopt_decl_type(checker->unit, node->operand_type);
+    if (!unit_owns_type(checker->unit, node->operand_type))
+      adopt_decl_type(checker->unit, node->operand_type);
     return;
   }
   if (node->kind == NODE_TERNARY) {
@@ -1690,8 +1708,18 @@ static void adopt_expr_sizeof_types(Checker* checker, Node* node) {
     case NODE_ASSIGN:
     case NODE_SIZEOF:
     case NODE_TYPECAST:
+    case NODE_SUBSCRIPT:
       adopt_expr_sizeof_types(checker, node->e.lhs);
       adopt_expr_sizeof_types(checker, node->e.rhs);
+      break;
+    case NODE_CALL:
+      adopt_expr_sizeof_types(checker, node->f.name);
+      for (arg = node->f.args; arg; arg = arg->next)
+        adopt_expr_sizeof_types(checker, arg);
+      break;
+    case NODE_ACCESS:
+      /* node->access.member is a Token*, not a Node*: never walk it. */
+      adopt_expr_sizeof_types(checker, node->access.object);
       break;
     default:
       break;
@@ -1733,6 +1761,17 @@ static void check_items(Checker* checker, Node* items) {
         check_statement(checker, node);
         break;
     }
+
+    /* A rejection inside this item's initializer leaves the rest of
+     * that initializer unchecked, yet its parser-built expressions
+     * can still hold unadopted `sizeof` operands.  The loop-top sweep
+     * only covers later items, so sweep the just-failed item's
+     * initializer here; check_decl already adopted the declaration's
+     * own type, and adopt_expr_sizeof_types skips operands the unit
+     * already owns.
+     */
+    if (checker->failed && node->kind == NODE_OBJECT)
+      adopt_expr_sizeof_types(checker, node->decl.init);
   }
 }
 

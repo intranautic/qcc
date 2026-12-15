@@ -1022,6 +1022,28 @@ class Frontend(unittest.TestCase):
                    error="1:9: error: malformed integer constant '1lul'")
         self.check("int main(void){int x = 1lul; int y = sizeof(int *); return 0;}",
                    error="1:24: error: malformed integer constant '1lul'")
+        # The rejection can also strike inside the failing item's own
+        # initializer, before the checker reaches the `sizeof` sibling;
+        # the sweep then covers that initializer too, whatever
+        # expression shape carries the operand.
+        self.check("int a = missing + sizeof(int *);",
+                   error="1:9: error: undeclared identifier 'missing'")
+        self.check("int a = missing ? 1 : sizeof(int *);",
+                   error="1:9: error: undeclared identifier 'missing'")
+        self.check("int a = f(sizeof(int *));",
+                   error="1:10: error: unsupported function call")
+        self.check("int a = arr[sizeof(int *)];",
+                   error="1:12: error: unsupported array subscript")
+        self.check("int x = 1lul; int y = f(sizeof(int *));",
+                   error="1:9: error: malformed integer constant '1lul'")
+        self.check("int x = 1lul; int y = arr[sizeof(int *)];",
+                   error="1:9: error: malformed integer constant '1lul'")
+        self.check("int main(void){int a = missing + sizeof(int *); return 0;}",
+                   error="1:24: error: undeclared identifier 'missing'")
+        # Mirror image: the checker adopted the operand before the
+        # failure, so the sweep must not adopt it a second time.
+        self.check("int a = sizeof(int *) + missing;",
+                   error="1:25: error: undeclared identifier 'missing'")
 
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
