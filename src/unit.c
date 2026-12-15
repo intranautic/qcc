@@ -1,9 +1,14 @@
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "qcc/unit.h"
 #include "qcc/logger.h"
 #include "qcc/preprocess.h"
 #include "qcc/semantics.h"
+#include "qcc/lower.h"
+#include "qcc/cfg.h"
+#include "qcc/ssa.h"
 
 Unit* unit_create(void) {
   Unit* unit = (Unit*)calloc(1, sizeof(Unit));
@@ -25,6 +30,14 @@ Unit* unit_create(void) {
   type_bind_target(unit->target);
 
   return unit;
+}
+
+void unit_set_config(Unit* unit, const Config* config) {
+  if (!unit || !config)
+    return;
+  unit->config = *config;
+  if (unit->lexer)
+    unit->lexer->config = &unit->config;
 }
 
 int unit_own_type(Unit* unit, Type* type) {
@@ -50,6 +63,8 @@ void unit_destroy(Unit* unit) {
   if (!unit)
     return;
 
+  ir_module_destroy(unit->ir);
+  unit->ir = NULL;
   /* the parser registry frees every node, including a partial tree */
   parser_destroy(unit->parser);
   /* symbols are freed before the token stream their names are borrowed from */
@@ -85,6 +100,8 @@ int unit_compile(Unit* unit) {
 
   /* a new run releases the nodes of the previous one */
   unit->tree = NULL;
+  ir_module_destroy(unit->ir);
+  unit->ir = NULL;
 
   status = lexer_scan_pp(unit->lexer, unit->source);
   if (status != 0)
@@ -108,5 +125,67 @@ int unit_compile(Unit* unit) {
   if (status != 0)
     return status > 0 ? status : 1;
 
+  return 0;
+}
+
+int unit_preprocess(Unit* unit) {
+  int status;
+
+  if (!unit || !unit->lexer || !unit->source)
+    return 1;
+  unit->tree = NULL;
+  ir_module_destroy(unit->ir);
+  unit->ir = NULL;
+  status = lexer_scan_pp(unit->lexer, unit->source);
+  if (status != 0)
+    return status > 0 ? status : 1;
+  status = preprocess_run(unit->lexer);
+  if (status != 0)
+    return status > 0 ? status : 1;
+  status = include_splice(unit->lexer);
+  if (status != 0)
+    return status > 0 ? status : 1;
+  return 0;
+}
+
+int unit_dump_pp(Unit* unit, FILE* out) {
+  int at_line_start = 1;
+  if (!unit || !unit->lexer || !out)
+    return -1;
+  for (size_t i = 0; i < unit->lexer->pp_count; i++) {
+    const Token* t = unit->lexer->pp_tokens[i];
+    if (!t)
+      continue;
+    if (t->kind == TOKEN_PP_NEWLINE) {
+      fputc('\n', out);
+      at_line_start = 1;
+      continue;
+    }
+    if (!at_line_start)
+      fputc(' ', out);
+    if (t->spelling)
+      fputs(t->spelling, out);
+    at_line_start = 0;
+  }
+  return ferror(out) ? -1 : 0;
+}
+
+int unit_lower(Unit* unit) {
+  IrModule* module = NULL;
+  int status;
+
+  if (!unit)
+    return 1;
+  ir_module_destroy(unit->ir);
+  unit->ir = NULL;
+  status = lower_unit(unit, &module);
+  if (status != 0)
+    return status > 0 ? status : 1;
+  if (cfg_build(module) != 0 || ssa_construct(module) != 0) {
+    source_error(unit->source, 1, 1, "IR verification failed");
+    ir_module_destroy(module);
+    return 1;
+  }
+  unit->ir = module;
   return 0;
 }

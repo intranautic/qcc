@@ -23,11 +23,13 @@ int main(void) {
     assert(strcmp(config->inputs[0], "a.c") == 0);
     assert(config->inputs[0] != argv[1]); /* the config owns a copy */
     assert(config->error_opt == NULL);
-    /* reserved fields stay untouched until their tracks fill them in */
     assert(config->include_paths == NULL);
     assert(config->include_count == 0);
+    assert(config->system_include_paths != NULL);
+    assert(config->system_include_count >= 1);
     assert(config->output == NULL);
     assert(config->dump_ir == 0);
+    assert(config->keep_temps == 0);
     config_release(config);
   }
 
@@ -247,68 +249,81 @@ int main(void) {
     config_release(config);
   }
 
-  /* recognized but unimplemented options are rejected by spelling */
+  /* implemented mode options select their mode */
   {
-    char* argv[] = {(char*)"qcc", (char*)"-c"};
-    Config* config = parse(argv, 2);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
-    assert(config->error_opt != NULL);
-    assert(strcmp(config->error_opt, "-c") == 0);
+    char* argv[] = {(char*)"qcc", (char*)"-c", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_OBJECT);
     config_release(config);
   }
   {
-    char* argv[] = {(char*)"qcc", (char*)"-S"};
-    Config* config = parse(argv, 2);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
-    assert(config->error_opt != NULL);
-    assert(strcmp(config->error_opt, "-S") == 0);
+    char* argv[] = {(char*)"qcc", (char*)"-S", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_ASSEMBLY);
     config_release(config);
   }
   {
-    char* argv[] = {(char*)"qcc", (char*)"-E"};
-    Config* config = parse(argv, 2);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
-    assert(config->error_opt != NULL);
-    assert(strcmp(config->error_opt, "-E") == 0);
+    char* argv[] = {(char*)"qcc", (char*)"-E", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_PREPROCESS);
     config_release(config);
   }
   {
-    char* argv[] = {(char*)"qcc", (char*)"--dump-ir"};
-    Config* config = parse(argv, 2);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
-    assert(config->error_opt != NULL);
-    assert(strcmp(config->error_opt, "--dump-ir") == 0);
+    char* argv[] = {(char*)"qcc", (char*)"--dump-ir", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_DUMP_IR);
+    assert(config->dump_ir == 1);
     config_release(config);
   }
   {
     char* argv[] = {(char*)"qcc", (char*)"a.c", (char*)"-c"};
     Config* config = parse(argv, 3);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_OBJECT);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"a.c", (char*)"-o", (char*)"prog"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_LINK);
+    assert(config->output != NULL);
+    assert(strcmp(config->output, "prog") == 0);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"--keep-temps", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->keep_temps == 1);
     config_release(config);
   }
 
-  /* -I consumes the next argument verbatim, then reports itself */
+  /* -I is repeatable and accumulates in command-line order */
   {
-    char* argv[] = {(char*)"qcc", (char*)"-I", (char*)"include"};
-    Config* config = parse(argv, 3);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
-    assert(config->error_opt != NULL);
-    assert(strcmp(config->error_opt, "-I") == 0);
+    char* argv[] = {(char*)"qcc", (char*)"-I", (char*)"one",
+                    (char*)"-I", (char*)"two", (char*)"a.c"};
+    Config* config = parse(argv, 6);
+    assert(config->status == CONFIG_OK);
+    assert(config->include_count == 2);
+    assert(strcmp(config->include_paths[0], "one") == 0);
+    assert(strcmp(config->include_paths[1], "two") == 0);
     config_release(config);
   }
   {
     char* argv[] = {(char*)"qcc", (char*)"-I", (char*)"--help"};
     Config* config = parse(argv, 3);
-
-    assert(config->status == CONFIG_UNIMPLEMENTED);
-    assert(config->error_opt != NULL);
-    assert(strcmp(config->error_opt, "-I") == 0);
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-o"};
+    Config* config = parse(argv, 2);
+    assert(config->status == CONFIG_USAGE_ERROR);
     config_release(config);
   }
 

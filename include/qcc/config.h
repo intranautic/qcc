@@ -15,9 +15,14 @@ typedef enum config_status {
   CONFIG_UNIMPLEMENTED /* recognized option rejected, see error_opt */
 } ConfigStatus;
 
-/* driver mode; -E, -S and -c will add more in the tracks that own them */
+/* driver mode selected by command line options */
 typedef enum config_mode {
-  CONFIG_MODE_COMPILE = 0
+  CONFIG_MODE_COMPILE = 0, /* no mode flag and no -o: AST dump */
+  CONFIG_MODE_LINK,        /* -o FILE without a stop mode: executable */
+  CONFIG_MODE_ASSEMBLY,    /* -S */
+  CONFIG_MODE_OBJECT,      /* -c */
+  CONFIG_MODE_PREPROCESS,  /* -E */
+  CONFIG_MODE_DUMP_IR      /* --dump-ir */
 } ConfigMode;
 
 typedef struct config Config;
@@ -30,15 +35,18 @@ struct config {
   /* static spelling of the rejected option, NULL unless status is
      CONFIG_UNIMPLEMENTED */
   const char* error_opt;
-  /*
-   * Reserved extension fields.  config_parse never populates them today
-   * because their options are rejected as unimplemented; the tracks that
-   * own -I, -o and --dump-ir fill them in here.
-   */
-  char** include_paths; /* -I directories, always NULL today */
-  size_t include_count; /* always 0 today */
-  const char* output;   /* -o target, always NULL today */
-  int dump_ir;          /* --dump-ir, always 0 today */
+  /* ordered -I directories, owned */
+  char** include_paths;
+  size_t include_count;
+  /* default system directories, owned; seeded by config_parse */
+  char** system_include_paths;
+  size_t system_include_count;
+  /* owned -o target, NULL when absent */
+  char* output;
+  /* --dump-ir flag (also reflected by mode) */
+  int dump_ir;
+  /* --keep-temps */
+  int keep_temps;
 };
 
 /*

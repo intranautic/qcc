@@ -829,6 +829,24 @@ int qbe_copy(QbeModule* m, QbeFunc* f, const char* res, QbeVal src) {
   return 0;
 }
 
+int qbe_trunc(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
+  QbeInstr* i;
+  if (func_check(m, f) != 0)
+    return -1;
+  if (a.type != base(QBE_L))
+    return fail(m, "trunc operand must be l");
+  if (val_check(m, f, a, base(QBE_L), 0, "trunc") != 0)
+    return -1;
+  if (define_temp(m, f, res, base(QBE_W)) != 0)
+    return -1;
+  i = instr_new(m, f, QBE_I_COPY);
+  if (i == NULL)
+    return -1;
+  i->res = mkres(res, base(QBE_W));
+  i->a = dupval(a);
+  return 0;
+}
+
 int qbe_neg(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
   QbeInstr* i;
   if (func_check(m, f) != 0)

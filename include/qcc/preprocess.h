@@ -107,4 +107,7 @@ int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
  */
 int preprocess_run(Lexer* lexer);
 
+/* splice preprocessed header streams recorded by #include processing */
+int include_splice(Lexer* lexer);
+
 #endif // PREPROCESS_H_
