@@ -576,6 +576,15 @@ static Type* check_constant(Checker* checker, Node* node) {
 
 /* --- expressions ------------------------------------------------------- */
 
+/* 6.3.1.1p2 integer promotions: on LP64 `int` represents every value of
+   the narrower types, so they all promote to int and the unsigned-int
+   fallback of the standard rule never applies */
+static Type* promote_integer(Type* type) {
+  int rank = type_rank(type);
+
+  return (rank > 0 && rank < type_rank(pred_int)) ? pred_int : type;
+}
+
 static Type* check_binary(Checker* checker, Node* node) {
   const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "?";
   Type* lhs = check_expr(checker, node->e.lhs);
@@ -602,6 +611,10 @@ static Type* check_binary(Checker* checker, Node* node) {
     result = pred_int;
   else if (strcmp(op, ",") == 0)
     result = rhs;
+  else if (strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0)
+    /* 6.5.7p3: both operands need integer type (checked above), but the
+       result has the promoted type of the left operand alone */
+    result = promote_integer(lhs);
   else
     result = type_conv(lhs, rhs);
 
@@ -645,6 +658,48 @@ static Type* check_unary(Checker* checker, Node* node) {
   node->sem_op = unary_opname(op);
   node->type = (strcmp(op, "!") == 0) ? pred_int : type_conv(operand, pred_int);
   return node->type;
+}
+
+/*
+ * 6.5.3p4: `sizeof` yields the size of its operand's type; the operand of
+ * the expression form is an unevaluated type query, so checking the
+ * sub-expression is enough.  The result folds to the target size with
+ * type `unsigned long`, the type `size_t` has on LP64; the value itself
+ * is only observable through the dump, which reads the operand's size.
+ */
+static Type* check_sizeof(Checker* checker, Node* node) {
+  Type* operand;
+
+  if (node->e.lhs) {
+    operand = check_expr(checker, node->e.lhs);
+    if (checker->failed)
+      return NULL;
+  } else {
+    /* type-name form: the parser built the type; pointer chains are
+       adopted by the unit exactly once */
+    operand = node->operand_type;
+    if (operand && adopt_decl_type(checker->unit, operand) != 0) {
+      fail_node(checker, node, "out of memory");
+      return NULL;
+    }
+  }
+
+  if (!operand) {
+    fail_node(checker, node, "cannot resolve the operand of 'sizeof'");
+    return NULL;
+  }
+  if (type_isvoid(operand)) {
+    fail_node(checker, node, "invalid application of 'sizeof' to void type");
+    return NULL;
+  }
+  if (type_isfunc(operand)) {
+    fail_node(checker, node,
+      "invalid application of 'sizeof' to a function type");
+    return NULL;
+  }
+
+  node->type = pred_ulong;
+  return pred_ulong;
 }
 
 static Type* check_postfix(Checker* checker, Node* node) {
@@ -812,10 +867,7 @@ static Type* check_expr(Checker* checker, Node* node) {
         "expressions only (unsupported is not invalid C)");
       return NULL;
     case NODE_SIZEOF:
-      fail_node(checker, node,
-        "unsupported sizeof expression: this slice checks int declarations "
-        "and expressions only (unsupported is not invalid C)");
-      return NULL;
+      return check_sizeof(checker, node);
     case NODE_TYPECAST:
       fail_node(checker, node,
         "unsupported cast expression: this slice checks int declarations and "

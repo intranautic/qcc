@@ -826,6 +826,60 @@ class Frontend(unittest.TestCase):
         self.check("int main(void){int *p; p += 1; return 0;}",
                    error="1:26: error: unsupported operand for '+=': this slice checks int expressions only (unsupported is not invalid C)")
 
+    def test_sizeof(self):
+        # Task 11: `sizeof` is a reserved keyword (6.4.1), so it can no
+        # longer name a declarator.
+        self.check("int sizeof;",
+                   error="1:5: error: expected identifier")
+        # The type-name form (6.5.3p2a) folds to the target size with
+        # type unsigned long, which size_t is on LP64 (6.5.3p4); an
+        # abstract declarator is only ever a `*` chain.
+        self.check("int a = sizeof(int);",
+                   out=("NODE_OBJECT a #1",
+                        "NODE_SIZEOF constant unsigned long 4 of int"))
+        self.check("int b = sizeof(char *);",
+                   out=("NODE_SIZEOF constant unsigned long 8 of pointer"))
+        self.check("int c = sizeof(long long);",
+                   out=("NODE_SIZEOF constant unsigned long 8 of long long"))
+        self.check("int d = sizeof(void *);",
+                   out=("NODE_SIZEOF constant unsigned long 8 of pointer"))
+        self.check("int e = sizeof(double);",
+                   out=("NODE_SIZEOF constant unsigned long 8 of double"))
+        # The expression form (6.5.3p2b) takes the size of the operand's
+        # type without evaluating it; a parenthesized operand is still an
+        # expression, not a type-name.
+        self.check("int x;\nint s = sizeof x;",
+                   out=("NODE_SIZEOF constant unsigned long 4",
+                        "NODE_IDENT x load int x #1"))
+        self.check("int x;\nint s = sizeof(x);",
+                   out=("NODE_SIZEOF constant unsigned long 4",
+                        "NODE_IDENT x load int x #1"))
+        # A nested `sizeof` has no operand type to fold: the operand of
+        # sizeof is a unary-expression and `sizeof` itself is not one.
+        self.check("int s = sizeof sizeof 1;",
+                   error="1:16: error: unsupported sizeof operand: nested 'sizeof'")
+        # Applying sizeof to void or to a function type is invalid
+        # (6.5.3p4); unsupported abstract declarator shapes keep their
+        # located wording, never "expected identifier".
+        self.check("int v = sizeof(void);",
+                   error="1:9: error: invalid application of 'sizeof' to void type")
+        self.check("int f(void);\nint s = sizeof f;",
+                   error="2:9: error: invalid application of 'sizeof' to a function type")
+        self.check("int s = sizeof(int (*)(int));",
+                   error="1:20: error: unsupported declarator: function declarator")
+        self.check("int s = sizeof(const int);",
+                   error="1:16: error: unsupported declarator: type qualifier 'const'")
+        self.check("int s = sizeof(int x;",
+                   error="1:20: error: expected ')'")
+        # The result of a shift is the integer-promoted type of its left
+        # operand (6.5.7p3); the right operand only needs integer type.
+        self.check("int main(void){int r = 1 << 1L; return r;}",
+                   out=("NODE_BINARY << shl int",
+                        "NODE_CONST 1 constant int 1"))
+        self.check("int main(void){unsigned char c = 0; int r = c << 1ULL; return r;}",
+                   out=("NODE_BINARY << shl int",
+                        "NODE_IDENT c load unsigned char c #2"))
+
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
         with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:

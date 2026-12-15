@@ -1395,15 +1395,66 @@ static Node* parse_unary_expression(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "sizeof")) {
-    taken = parser_take(parser);
-    operand = parse_unary_expression(parser);
-    if (parser->failed)
-      return NULL;
+    Type* type = NULL;
 
+    taken = parser_take(parser);
     node = parser_node(parser, NODE_SIZEOF, taken);
     if (!node)
       return NULL;
     node->e.op = taken;
+
+    /* 6.5.3: `sizeof (type-name)` when the paren opens a declaration,
+       otherwise a unary expression follows (6.5.3p2); the abstract
+       declarator of a type-name is only ever a `*` chain */
+    if (tok_is_punct(parser_peek(parser), "(") &&
+        tok_starts_declaration(parser_peek_next(parser))) {
+      parser_take(parser);
+      if (!parse_decl_spec(parser, &type, 0))
+        return NULL;
+
+      token = parser_peek(parser);
+      while (tok_is_punct(token, "*")) {
+        Type* ptr;
+
+        parser_take(parser);
+        ptr = type_ptrto(type);
+        if (!ptr) {
+          parser_fail(parser, NULL, "out of memory");
+          return NULL;
+        }
+        type = ptr;
+        token = parser_peek(parser);
+        if (tok_in_keywords(token, type_qualifiers)) {
+          parser_fail(parser, token,
+                      "unsupported declarator: type qualifier '%s'",
+                      token->spelling);
+          return NULL;
+        }
+      }
+      if (tok_is_punct(token, "(")) {
+        parser_fail(parser, token, "unsupported declarator: function declarator");
+        return NULL;
+      }
+      if (tok_is_punct(token, "[")) {
+        parser_fail(parser, token, "unsupported declarator: array declarator");
+        return NULL;
+      }
+      if (!parser_expect_punct(parser, ")", "expected ')'"))
+        return NULL;
+      node->operand_type = type;
+      node_span_end(node, parser_last(parser));
+      return node;
+    }
+
+    if (tok_is_keyword(parser_peek(parser), "sizeof")) {
+      parser_fail(parser, parser_peek(parser),
+                  "unsupported sizeof operand: nested 'sizeof'");
+      return NULL;
+    }
+
+    operand = parse_unary_expression(parser);
+    if (parser->failed)
+      return NULL;
     node->e.lhs = operand;
     node_span_end(node, parser_last(parser));
     return node;
