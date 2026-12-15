@@ -178,6 +178,17 @@ class Frontend(unittest.TestCase):
         self.check("int f(void){return f;}", error="1:20: error: incompatible return")
         # A parameter shares the scope of the function body (6.9.1).
         self.check("int f(int x){int x;return x;}", error="1:18: error: redeclaration")
+        # Variadic parameter lists are outside this slice: diagnosed, not
+        # silently accepted.  Unnamed parameters are allowed only in
+        # prototypes, and a trailing comma before ')' is malformed.
+        self.check("int f(int x, ...);",
+                   error="1:14: error: unsupported variadic parameter list")
+        self.check("int f(int x, ...){ return 0; }",
+                   error="1:14: error: unsupported variadic parameter list")
+        self.check("int f(int){ return 0; }",
+                   error="1:7: error: parameter name omitted")
+        self.check("int f(int x,);",
+                   error="1:13: error: expected parameter declaration")
 
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
