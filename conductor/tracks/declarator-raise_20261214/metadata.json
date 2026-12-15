@@ -5,19 +5,20 @@
   "status": "in_progress",
   "created": "2026-12-14T00:00:00Z",
   "updated": "2026-12-14T00:00:00Z",
-  "current_phase": 2,
-  "current_task": "2.2",
+  "current_phase": 3,
+  "current_task": "3.1",
   "phases": {
     "total": 3,
-    "completed": 1
+    "completed": 2
   },
   "tasks": {
     "total": 5,
-    "completed": 3
+    "completed": 4
   },
   "commits": [
     "384f2c9: Classify multi-token specifiers and long long constants (declarator-raise_20261214)",
     "16f43dd: Parse pointer declarators and storage classes (declarator-raise_20261214)",
-    "3470f0c: Type sizeof expressions and shift operands (declarator-raise_20261214)"
+    "3470f0c: Type sizeof expressions and shift operands (declarator-raise_20261214)",
+    "370b8e4: Validate jump statements and record declaration specifiers (declarator-raise_20261214)"
   ]
 }

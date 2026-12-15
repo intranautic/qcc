@@ -68,7 +68,7 @@ context pass and removal of the O(n) spec scan.
       left operand. Files: `src/lexer.c`, `src/parser.c`, `include/qcc/ast.h`,
       `src/ast.c`, `src/semantics.c`, `tools/run_tests.py`. Commit: "Type
       sizeof expressions and shift operands". focus `sizeof`.
-- [ ] Task 2.2 (SDD Task 12, Lane L): Statement validation and spec recording —
+- [x] Task 2.2 (SDD Task 12, Lane L): Statement validation and spec recording —
       break/continue require an enclosing iteration statement; case/default
       require an enclosing switch, duplicate case constants and non-constant
       case operands reject; goto labels resolved at unit end (undefined and
@@ -83,10 +83,10 @@ context pass and removal of the O(n) spec scan.
 
 ### Verification
 
-- [ ] `focus sizeof` and `focus stmts` exit 0 with the new fixtures passing
-- [ ] All ten existing test methods still green; `./qcc test.c` smoke output
+- [x] `focus sizeof` and `focus stmts` exit 0 with the new fixtures passing
+- [x] All ten existing test methods still green; `./qcc test.c` smoke output
       unchanged
-- [ ] gcc accept/reject agreement on every new fixture of both families, zero
+- [x] gcc accept/reject agreement on every new fixture of both families, zero
       stdout on rejection
 
 ## Phase 3: Integration Gate
