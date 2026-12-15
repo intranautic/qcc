@@ -1258,8 +1258,44 @@ static Type* check_expr(Checker* checker, Node* node) {
       return check_assign(checker, node);
     case NODE_TERNARY:
       return check_ternary(checker, node);
-    case NODE_CALL:
+    case NODE_CALL: {
+      Node* callee = node->f.name;
+      if (callee && callee->kind == NODE_IDENT && callee->ident.name &&
+          callee->ident.name->spelling &&
+          strcmp(callee->ident.name->spelling, "__builtin_va_arg") == 0) {
+        Type* target = node->operand_type;
+        Type* ap;
+        if (!node->f.args || node->f.args->next) {
+          fail_node(checker, node, "va_arg expects a va_list and a type");
+          return NULL;
+        }
+        if (!target) {
+          fail_node(checker, node, "cannot resolve va_arg type");
+          return NULL;
+        }
+        if (adopt_decl_type(checker->unit, target) != 0) {
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
+        if (!base_type_supported(target) ||
+            (target->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION))) {
+          fail_node(checker, node,
+            "unsupported va_arg type '%s'", type_name(target));
+          return NULL;
+        }
+        ap = check_expr(checker, node->f.args);
+        if (checker->failed)
+          return NULL;
+        if (!ap) {
+          fail_node(checker, node, "invalid va_list operand to va_arg");
+          return NULL;
+        }
+        node->type = target;
+        node->sem_op = "va_arg";
+        return target;
+      }
       return check_call(checker, node);
+    }
     case NODE_SUBSCRIPT: {
       Type* arr = check_expr(checker, node->e.lhs);
       Type* idx;
@@ -2251,10 +2287,12 @@ static void adopt_expr_sizeof_types(Checker* checker, Node* node) {
 
   if (!node)
     return;
-  if (node->kind == NODE_SIZEOF && node->operand_type) {
+  if ((node->kind == NODE_SIZEOF || node->kind == NODE_CALL) &&
+      node->operand_type) {
     if (!unit_owns_type(checker->unit, node->operand_type))
       adopt_decl_type(checker->unit, node->operand_type);
-    return;
+    if (node->kind == NODE_SIZEOF)
+      return;
   }
   if (node->kind == NODE_TERNARY) {
     adopt_expr_sizeof_types(checker, node->c.cond);

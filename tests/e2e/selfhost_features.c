@@ -6,6 +6,17 @@ struct Pair {
   long b;
 };
 
+static long sum_values(int count, ...) {
+  va_list ap;
+  long total = 0;
+  int i;
+  va_start(ap, count);
+  for (i = 0; i < count; i++)
+    total += va_arg(ap, int);
+  va_end(ap);
+  return total;
+}
+
 static int format_buf(char *out, size_t n, const char *fmt, ...) {
   va_list ap;
   int result;
@@ -31,7 +42,8 @@ int main(void) {
   int local[] = {1, 2, 3};
   char line[64];
   int n = format_buf(line, sizeof line, "%s:%d:%ld", name, q.a, q.b);
-  printf("%d|%d|%ld|%ld|%ld|%ld|%ld|%d|%s\n",
+  printf("%ld|%d|%d|%ld|%ld|%ld|%ld|%ld|%d|%s\n",
+    sum_values(4, 3, 5, 7, 11),
     (int)(sizeof table / sizeof table[0]),
     (int)(sizeof local / sizeof local[0]),
     (long)(unsigned char)small, wide,

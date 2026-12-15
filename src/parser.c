@@ -1957,6 +1957,43 @@ static Node* parse_postfix_expression(Parser* parser) {
       NodeList arguments = { NULL, NULL };
 
       taken = parser_take(parser);
+      if (expression && expression->kind == NODE_IDENT &&
+          expression->ident.name && expression->ident.name->spelling &&
+          strcmp(expression->ident.name->spelling, "__builtin_va_arg") == 0) {
+        Node* argument = parse_assignment_expression(parser);
+        Type* vtype = NULL;
+        ParsedDecl decl;
+        const Token* spec;
+        if (parser->failed)
+          return NULL;
+        if (!parser_expect_punct(parser, ",",
+              "expected ',' before va_arg type"))
+          return NULL;
+        spec = parse_decl_spec(parser, &vtype, NULL, 0);
+        if (!spec) {
+          if (!parser->failed)
+            parser_fail(parser, parser_peek(parser),
+              "expected type name in va_arg");
+          return NULL;
+        }
+        if (parse_declarator(parser, vtype, 1, &decl) != 0)
+          return NULL;
+        if (decl.name) {
+          parser_fail(parser, decl.name, "expected ')'");
+          return NULL;
+        }
+        if (!parser_expect_punct(parser, ")", "expected ')'"))
+          return NULL;
+        node = parser_node(parser, NODE_CALL, taken);
+        if (!node)
+          return NULL;
+        node->f.name = expression;
+        node->f.args = argument;
+        node->operand_type = decl.type;
+        node_span_end(node, parser_last(parser));
+        expression = node;
+        continue;
+      }
       if (!tok_is_punct(parser_peek(parser), ")")) {
         for (;;) {
           Node* argument = parse_assignment_expression(parser);

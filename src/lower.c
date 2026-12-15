@@ -1794,6 +1794,30 @@ static IrValue lower_call(Lower *l, Node *node) {
     if (nm && nm->spelling)
       builtin = nm->spelling;
   }
+  if (builtin && !strcmp(builtin, "__builtin_va_arg")) {
+    Type *target = node->operand_type;
+    IrType it;
+    IrValue addr, dest;
+    if (!target || !node->f.args) {
+      fail_at(l, node, "invalid va_arg expression in IR lowering");
+      return ir_none();
+    }
+    it = ir_type_of(target);
+    if (it != IR_W && it != IR_L && it != IR_PTR && it != IR_S &&
+        it != IR_D) {
+      fail_at(l, node, "unsupported va_arg type in IR lowering");
+      return ir_none();
+    }
+    addr = lower_expr(l, node->f.args);
+    if (l->failed)
+      return ir_none();
+    dest = ir_temp(l->fn, it);
+    if (ir_vaarg(l->cur, dest, addr) != 0) {
+      fail_at(l, node, "cannot lower va_arg");
+      return ir_none();
+    }
+    return dest;
+  }
   if (builtin && !strcmp(builtin, "__builtin_va_start")) {
     if (!node->f.args) {
       fail_at(l, node, "missing va_list argument in IR lowering");
