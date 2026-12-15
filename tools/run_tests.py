@@ -134,10 +134,98 @@ class Frontend(unittest.TestCase):
         # Mutual recursion terminates: the name being replaced is disabled
         # while its replacement list is rescanned.
         self.check("#define A B\n#define B A\nA", mode="pp", out=("3:1 ident A",))
-        self.check("#define F(x) x\nF(1)", mode="pp",
-                   error="1:9: error: unsupported function macro")
+        self.check("#define F(x) x\nF(1)", mode="pp", out=("2:1 number 1",))
         self.check("#include \"x.h\"", mode="pp",
                    error="1:2: error: unsupported directive")
+
+    def test_fn(self):
+        # Function-like macro expansion (C99 6.10.3): arguments are
+        # collected between balanced parentheses, fully expanded before
+        # substitution unless they are operands of # or ##, and the
+        # substituted list is rescanned with the invoking name disabled.
+        self.check("#define G(x) x\n#define F(x) G(x)\nF(1)", mode="pp",
+                   out=("3:1 number 1",))
+        # Prescan: a plainly substituted argument is expanded first, a
+        # stringized one keeps its unexpanded spelling (6.10.3.1).
+        self.check("#define A 1\n#define G(x) x\n#define S(x) #x\nG(A)\nS(A)",
+                   mode="pp", out=("4:1 number 1", '5:1 string "A"'))
+        # Stringizing escapes inner quotes and backslashes, collapses each
+        # interior gap to one space and drops leading/trailing space
+        # (6.10.3.2).
+        self.check("#define S(x) #x\nS(a \"b\"  c)", mode="pp",
+                   out=('2:1 string "a \\"b\\" c"',))
+        self.check("#define S(x) #x\nS(\"a\\\"b\")", mode="pp",
+                   out=('2:1 string "\\"a\\\\\\"b\\""',))
+        # Paste: the last token of the left operand and the first token of
+        # the right operand become one token; an empty side is deleted; a
+        # paste that does not form one preprocessing token is diagnosed at
+        # the ## of the definition (6.10.3.3).
+        self.check("#define CAT(a,b) a##b\nCAT(x,1)", mode="pp",
+                   out=("2:1 ident x1",))
+        self.check("#define H(a,b) a##b\nH(1 2,3)", mode="pp",
+                   out=("2:1 number 1", "2:1 number 23"))
+        self.check("#define CAT(a,b) a##b\nCAT(,y)\nCAT(x,)", mode="pp",
+                   out=("2:1 ident y", "3:1 ident x"))
+        self.check("#define CAT(a,b) a##b\nCAT(x,+)", mode="pp",
+                   error="1:19: error: macro paste does not form a valid preprocessing token")
+        # Arguments are collected across logical lines, commas at depth one
+        # separate them and an argument may be empty (6.10.3p10).
+        self.check("#define F(a,b) a b\nF(1,\n2)", mode="pp",
+                   out=("2:1 number 1", "2:1 number 2"))
+        self.check("#define F(a,b) a b\nF(,)", mode="pp", out=())
+        self.check("#define F(a,b) a b\nF(1)", mode="pp",
+                   error="2:1: error: missing macro argument")
+        self.check("#define F(a,b) a b\nF(1,2,3)", mode="pp",
+                   error="2:1: error: surplus macro argument")
+        self.check("#define F(a,b) a b\nF(1", mode="pp",
+                   error="2:1: error: unterminated macro invocation")
+        self.check("#define Z() z\nZ()", mode="pp", out=("2:1 ident z",))
+        self.check("#define Z() z\nZ(x)", mode="pp",
+                   error="2:1: error: surplus macro argument")
+        # A recursive reference terminates: the invoked name is disabled
+        # while the substituted replacement is rescanned (6.10.3.4).
+        self.check("#define F(x) F(x)\nF(1)", mode="pp",
+                   out=("2:1 ident F", "2:1 punct (", "2:1 number 1",
+                        "2:1 punct )"))
+        self.check("#define F(x) x\nF(F(1))", mode="pp",
+                   out=("2:1 number 1",))
+        # An identical redefinition is allowed; any change to the parameter
+        # list or the replacement is diagnosed, and a malformed second
+        # definition is diagnosed even when a valid first one exists
+        # (6.10.3p2, 6.10.3p6).
+        self.check("#define F(x) x\n#define F(x) x\nF(1)", mode="pp",
+                   out=("3:1 number 1",))
+        self.check("#define F(x) x\n#define F(x) y", mode="pp",
+                   error="2:9: error: macro redefined with a different replacement list")
+        self.check("#define F(x) x\n#define F(y) x", mode="pp",
+                   error="2:9: error: macro redefined with a different replacement list")
+        self.check("#define M 1\n#define M(x) x", mode="pp",
+                   error="2:9: error: macro redefined with a different replacement list")
+        self.check("#define F(x) x\n#define F(x,x) x", mode="pp",
+                   error="2:13: error: duplicate macro parameter")
+        self.check("#define F(x) x\n#define F(...) x", mode="pp",
+                   error="2:11: error: unsupported variadic parameter list")
+        # A malformed definition is diagnosed on its own, too.
+        self.check("#define F(x,x) x", mode="pp",
+                   error="1:13: error: duplicate macro parameter")
+        self.check("#define F(x,...) x", mode="pp",
+                   error="1:13: error: unsupported variadic parameter list")
+        self.check("#define F(1) x", mode="pp",
+                   error="1:11: error: invalid macro parameter")
+        self.check("#define F(x) #y", mode="pp",
+                   error="1:14: error: '#' is not followed by a macro parameter")
+        self.check("#define F(x) x##", mode="pp",
+                   error="1:15: error: ## at the start or end of a replacement list")
+        # A chain of distinct macro names nests one frame each; crossing
+        # the cap is a located error instead of unbounded recursion.
+        chain = "\n".join("#define A%d A%d" % (k, k + 1)
+                         for k in range(1, 601)) + "\nA1"
+        self.check(chain, mode="pp",
+                   error="512:14: error: macro expansion too deep")
+        # An identifier produced by a function-like macro reports the use
+        # site.
+        self.check("#define BAD(x) x\nint f(void){return BAD(missing);}",
+                   error="2:20: error: undeclared")
 
 
     def test_file(self):

@@ -13,6 +13,8 @@ struct macro {
     MACRO_FUNCTION
   } kind;
   char* name;           /* owned NUL terminated macro name */
+  char** params;        /* owned NUL terminated parameter names, function-like only */
+  size_t param_count;   /* number of parameters, function-like only */
   Token** replacement;  /* owned array of owned replacement tokens */
   size_t count;         /* number of replacement tokens */
 };
@@ -46,6 +48,14 @@ Token* macro_token_clone(const Token* token);
  * Returns NULL when out of memory.
  */
 Macro* macro_create_object(const char* name, Token** replacement, size_t count);
+
+/*
+ * Build a function-like macro owning copies of the `param_count` parameter
+ * names in `params` and of `replacement[0..count)`.  Returns NULL when out
+ * of memory.
+ */
+Macro* macro_create_function(const char* name, char* const* params,
+  size_t param_count, Token** replacement, size_t count);
 void macro_destroy(Macro* macro);
 
 #endif // MACRO_H_

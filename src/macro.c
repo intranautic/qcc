@@ -40,6 +40,8 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count) 
     return NULL;
 
   macro->kind = MACRO_OBJECT;
+  macro->params = NULL;
+  macro->param_count = 0;
   macro->replacement = NULL;
   macro->count = 0;
 
@@ -74,12 +76,82 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count) 
   return macro;
 }
 
+Macro* macro_create_function(const char* name, char* const* params,
+  size_t param_count, Token** replacement, size_t count) {
+  if (!name)
+    return NULL;
+
+  Macro* macro = malloc(sizeof(Macro));
+  if (!macro)
+    return NULL;
+
+  macro->kind = MACRO_FUNCTION;
+  macro->name = NULL;
+  macro->params = NULL;
+  macro->param_count = 0;
+  macro->replacement = NULL;
+  macro->count = 0;
+
+  /* own copy of the name; strdup is avoided to stay inside C99 */
+  size_t size = strlen(name) + 1;
+  macro->name = malloc(size);
+  if (!macro->name) {
+    free(macro);
+    return NULL;
+  }
+  memcpy(macro->name, name, size);
+
+  if (param_count) {
+    macro->params = calloc(param_count, sizeof(char*));
+    if (!macro->params) {
+      macro_destroy(macro);
+      return NULL;
+    }
+    for (size_t i = 0; i < param_count; ++i) {
+      size_t param_size = strlen(params[i]) + 1;
+      macro->params[i] = malloc(param_size);
+      if (!macro->params[i]) {
+        macro->param_count = i;
+        macro_destroy(macro);
+        return NULL;
+      }
+      memcpy(macro->params[i], params[i], param_size);
+      macro->param_count = i + 1;
+    }
+  }
+
+  if (count) {
+    macro->replacement = calloc(count, sizeof(Token*));
+    if (!macro->replacement) {
+      macro_destroy(macro);
+      return NULL;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      Token* copy = macro_token_clone(replacement[i]);
+      if (!copy) {
+        macro->count = i;
+        macro_destroy(macro);
+        return NULL;
+      }
+      macro->replacement[i] = copy;
+      macro->count = i + 1;
+    }
+  }
+
+  return macro;
+}
+
 void macro_destroy(Macro* macro) {
   if (!macro)
     return;
   for (size_t i = 0; i < macro->count; ++i)
     token_destroy(macro->replacement[i]);
   free(macro->replacement);
+  if (macro->params) {
+    for (size_t i = 0; i < macro->param_count; ++i)
+      free(macro->params[i]);
+    free(macro->params);
+  }
   free(macro->name);
   free(macro);
 }
