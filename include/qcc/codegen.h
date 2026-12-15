@@ -92,6 +92,13 @@ typedef struct {
   const char* label;
   QbeVal val;
 } QbePhiArg;
+
+/* Operand constructors. */
+QbeVal qbe_temp(const QbeType* type, const char* name);
+QbeVal qbe_imm_w(int64_t value);
+QbeVal qbe_imm_l(int64_t value);
+QbeVal qbe_global(const char* name);
+
 /* Module lifecycle.  qbe_module_destroy frees every allocation made
    through the module; there is no other teardown call. */
 QbeModule* qbe_module_new(void);
@@ -117,6 +124,67 @@ int qbe_data_w(QbeModule* m, QbeData* d, int64_t value);
 int qbe_data_l(QbeModule* m, QbeData* d, int64_t value);
 int qbe_data_str(QbeModule* m, QbeData* d, const char* s, size_t len);
 int qbe_data_zero(QbeModule* m, QbeData* d, size_t nbytes);
+
+/* Functions.  `ret` is NULL for a function without a return value.
+   `export_` requests external (C) linkage. */
+QbeFunc* qbe_func(QbeModule* m, const char* name, const QbeType* ret,
+                  int export_);
+int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
+                   const char* name);
+/* Declare a local temp so it can be referenced by later operands.
+   Redefinition with the same type is allowed. */
+int qbe_local(QbeModule* m, QbeFunc* f, const QbeType* type,
+              const char* name);
+/* Blocks are emitted in creation order; the first one is the entry
+   block. */
+QbeBlock* qbe_block(QbeModule* m, QbeFunc* f, const char* name);
+
+/*
+ * Instructions.  Every call appends to the most recently created block
+ * of `f` and returns 0 on success, -1 on validation failure.
+ *
+ * Value-producing instructions define the temp `res`; its type is
+ * fixed by the instruction (shown per call) and must not conflict with
+ * an earlier declaration of the same name.
+ */
+
+/* res type = operand type (w or l). */
+int qbe_binop(QbeModule* m, QbeFunc* f, QbeOp op, const char* res,
+              QbeVal a, QbeVal b);
+/* res type = operand type (w or l). */
+int qbe_cmp(QbeModule* m, QbeFunc* f, QbeCmp cmp, const char* res,
+            QbeVal a, QbeVal b);
+/* res type = source type. */
+int qbe_copy(QbeModule* m, QbeFunc* f, const char* res, QbeVal src);
+/* res type = operand type. */
+int qbe_neg(QbeModule* m, QbeFunc* f, const char* res, QbeVal a);
+/* res type per QbeLoad; `addr` is an l temp or a global. */
+int qbe_load(QbeModule* m, QbeFunc* f, QbeLoad op, const char* res,
+             QbeVal addr);
+/* val type per QbeStore; `addr` is an l temp or a global. */
+int qbe_store(QbeModule* m, QbeFunc* f, QbeStore op, QbeVal val,
+              QbeVal addr);
+/* res type is l. */
+int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, const char* res);
+/* res type is l; operand is w or l. */
+int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a);
+/* `rtype`/`res` are both NULL for a call without a result.  When the
+   callee is defined in the same module, argument count, argument types
+   and the result type are checked against its signature. */
+int qbe_call(QbeModule* m, QbeFunc* f, const QbeType* rtype, const char* res,
+             const char* callee, size_t nargs, const QbeVal* args);
+/* Every block label must name a block of the same function. */
+int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
+            size_t nargs, const QbePhiArg* args);
+int qbe_jmp(QbeModule* m, QbeFunc* f, const char* label);
+/* Condition must be w or l. */
+int qbe_jnz(QbeModule* m, QbeFunc* f, QbeVal cond, const char* if_true,
+            const char* if_false);
+/* Terminators; a block accepts exactly one, as its last instruction. */
+int qbe_ret(QbeModule* m, QbeFunc* f);
+int qbe_ret_val(QbeModule* m, QbeFunc* f, QbeVal v);
+int qbe_hlt(QbeModule* m, QbeFunc* f);
+
 /* Validate and emit the module as textual IL.  Returns 0 and writes
    `out` on success; returns -1 and records an error otherwise, in
    which case nothing is written. */
