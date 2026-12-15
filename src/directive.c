@@ -622,6 +622,9 @@ bool pp_is_predefined_name(const char* name) {
   static const char* const names[] = {
     "__LINE__", "__FILE__", "__DATE__", "__TIME__",
     "__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__",
+    "__x86_64__", "__x86_64", "__amd64__", "__amd64",
+    "__linux__", "__linux", "__unix__", "__unix", "__ELF__",
+    "__LP64__", "_LP64",
   };
   for (size_t k = 0; k < sizeof names / sizeof names[0]; ++k)
     if (!strcmp(names[k], name))

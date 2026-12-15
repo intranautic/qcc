@@ -210,7 +210,7 @@ static int adopt_decl_type(Unit* unit, Type* type) {
   int status;
   size_t i;
 
-  if (!type)
+  if (!type || type->builtin)
     return 0;
   for (i = 0; i < unit->owned_count; i++)
     if (unit->owned_types[i] == type)
@@ -435,6 +435,63 @@ static Type* pred_for(TargetTypeId id) {
   }
 }
 
+static int digit_char(char c) { return c >= '0' && c <= '9'; }
+static int hex_char(char c) {
+  return digit_char(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+/* Returns 1 for a floating constant, 0 for an integer spelling, -1 when
+ * malformed.  *is_float receives the f/F suffix flag and *is_long the l/L
+ * suffix flag. */
+static int classify_float_spelling(const char* s, int* is_float, int* is_long) {
+  size_t i = 0;
+  int is_hex;
+  int dot = 0, exp = 0;
+  if (!s || !*s)
+    return -1;
+  is_hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+  if (is_hex) {
+    i = 2;
+    while (hex_char(s[i])) i++;
+    if (s[i] == '.') {
+      dot = 1;
+      i++;
+      while (hex_char(s[i])) i++;
+    }
+    if (s[i] == 'p' || s[i] == 'P') {
+      exp = 1;
+      i++;
+      if (s[i] == '+' || s[i] == '-') i++;
+      while (digit_char(s[i])) i++;
+    }
+  } else {
+    while (digit_char(s[i])) i++;
+    if (s[i] == '.') {
+      dot = 1;
+      i++;
+      while (digit_char(s[i])) i++;
+    }
+    if (s[i] == 'e' || s[i] == 'E') {
+      exp = 1;
+      i++;
+      if (s[i] == '+' || s[i] == '-') i++;
+      while (digit_char(s[i])) i++;
+    }
+  }
+  if (!dot && !exp)
+    return 0;
+  if (is_float) *is_float = 0;
+  if (is_long) *is_long = 0;
+  if (s[i] == 'f' || s[i] == 'F') {
+    if (is_float) *is_float = 1;
+    i++;
+  } else if (s[i] == 'l' || s[i] == 'L') {
+    if (is_long) *is_long = 1;
+    i++;
+  }
+  return s[i] == '\0' ? 1 : -1;
+}
+
 static int value_fits(const TargetTypeInfo* info, unsigned long long value) {
   if (!info || !info->is_integer)
     return 0;
@@ -472,20 +529,26 @@ static Type* check_constant(Checker* checker, Node* node) {
     return pred_int;
   }
 
-  if (strchr(spelling, '.')) {
-    fail_token(checker, token,
-      "unsupported floating constant '%s': this slice checks int expressions "
-      "only (unsupported is not invalid C)", spelling);
-    return NULL;
+  {
+    int isf = 0, islong = 0;
+    int kind = classify_float_spelling(spelling, &isf, &islong);
+    if (kind != 0) {
+      if (kind < 0) {
+        fail_token(checker, token, "malformed floating constant '%s'",
+          spelling);
+        return NULL;
+      }
+      if (islong) {
+        fail_token(checker, token,
+          "unsupported long double constant '%s'", spelling);
+        return NULL;
+      }
+      node->type = isf ? pred_float : pred_double;
+      return node->type;
+    }
   }
 
   is_hex = (spelling[0] == '0' && (spelling[1] == 'x' || spelling[1] == 'X'));
-  if (!is_hex && (strchr(spelling, 'e') || strchr(spelling, 'E'))) {
-    fail_token(checker, token,
-      "unsupported floating constant '%s': this slice checks int expressions "
-      "only (unsupported is not invalid C)", spelling);
-    return NULL;
-  }
 
   errno = 0;
   value = strtoull(spelling, (char**)&end, 0);
@@ -901,7 +964,8 @@ static Type* check_postfix(Checker* checker, Node* node) {
   }
 
   if (!operand ||
-      (!TYPE_IS_INTEGER(operand) && !(operand->kind & TYPE_POINTER))) {
+      (!TYPE_IS_INTEGER(operand) && !TYPE_IS_FLOATING(operand) &&
+       !(operand->kind & TYPE_POINTER))) {
     fail_token(checker, node->e.op,
       "unsupported operand for postfix '%s': this slice checks int "
       "expressions only (unsupported is not invalid C)", op);
@@ -987,7 +1051,8 @@ static Type* check_ternary(Checker* checker, Node* node) {
   if (checker->failed)
     return NULL;
 
-  if (!cond || (!TYPE_IS_INTEGER(cond) && !(cond->kind & TYPE_POINTER))) {
+  if (!cond || (!TYPE_IS_INTEGER(cond) && !TYPE_IS_FLOATING(cond) &&
+                !(cond->kind & TYPE_POINTER))) {
     fail_token(checker, node_token(node->c.cond),
       "unsupported condition type: this slice checks int expressions only "
       "(unsupported is not invalid C)");
@@ -1258,8 +1323,44 @@ static Type* check_expr(Checker* checker, Node* node) {
       return check_assign(checker, node);
     case NODE_TERNARY:
       return check_ternary(checker, node);
-    case NODE_CALL:
+    case NODE_CALL: {
+      Node* callee = node->f.name;
+      if (callee && callee->kind == NODE_IDENT && callee->ident.name &&
+          callee->ident.name->spelling &&
+          strcmp(callee->ident.name->spelling, "__builtin_va_arg") == 0) {
+        Type* target = node->operand_type;
+        Type* ap;
+        if (!node->f.args || node->f.args->next) {
+          fail_node(checker, node, "va_arg expects a va_list and a type");
+          return NULL;
+        }
+        if (!target) {
+          fail_node(checker, node, "cannot resolve va_arg type");
+          return NULL;
+        }
+        if (adopt_decl_type(checker->unit, target) != 0) {
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
+        if (!base_type_supported(target) ||
+            (target->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION))) {
+          fail_node(checker, node,
+            "unsupported va_arg type '%s'", type_name(target));
+          return NULL;
+        }
+        ap = check_expr(checker, node->f.args);
+        if (checker->failed)
+          return NULL;
+        if (!ap) {
+          fail_node(checker, node, "invalid va_list operand to va_arg");
+          return NULL;
+        }
+        node->type = target;
+        node->sem_op = "va_arg";
+        return target;
+      }
       return check_call(checker, node);
+    }
     case NODE_SUBSCRIPT: {
       Type* arr = check_expr(checker, node->e.lhs);
       Type* idx;
@@ -1385,7 +1486,8 @@ static Type* check_expr(Checker* checker, Node* node) {
         return NULL;
       if (!source ||
           (!(target->kind & TYPE_VOID) &&
-           !((TYPE_IS_INTEGER(target) && TYPE_IS_INTEGER(source)) ||
+           !(((TYPE_IS_INTEGER(target) || TYPE_IS_FLOATING(target)) &&
+              (TYPE_IS_INTEGER(source) || TYPE_IS_FLOATING(source))) ||
             ((target->kind & TYPE_POINTER) && (source->kind & TYPE_POINTER)) ||
             ((target->kind & TYPE_POINTER) && TYPE_IS_INTEGER(source)) ||
             (TYPE_IS_INTEGER(target) && (source->kind & TYPE_POINTER))))) {
@@ -2043,7 +2145,10 @@ static void check_statement(Checker* checker, Node* node) {
 
       if (checker->failed)
         return;
-      if (!type || (!TYPE_IS_INTEGER(type) && !(type->kind & TYPE_POINTER))) {
+      if (!type || (!TYPE_IS_INTEGER(type) && !TYPE_IS_FLOATING(type) &&
+                    !(type->kind & TYPE_POINTER)) ||
+          (node->kind == NODE_SWITCH &&
+           !TYPE_IS_INTEGER(type))) {
         fail_token(checker, node_token(node->c.cond),
           "unsupported condition type: this slice checks int expressions "
           "only (unsupported is not invalid C)");
@@ -2251,10 +2356,12 @@ static void adopt_expr_sizeof_types(Checker* checker, Node* node) {
 
   if (!node)
     return;
-  if (node->kind == NODE_SIZEOF && node->operand_type) {
+  if ((node->kind == NODE_SIZEOF || node->kind == NODE_CALL) &&
+      node->operand_type) {
     if (!unit_owns_type(checker->unit, node->operand_type))
       adopt_decl_type(checker->unit, node->operand_type);
-    return;
+    if (node->kind == NODE_SIZEOF)
+      return;
   }
   if (node->kind == NODE_TERNARY) {
     adopt_expr_sizeof_types(checker, node->c.cond);

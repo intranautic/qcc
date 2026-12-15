@@ -47,7 +47,8 @@ typedef enum {
 typedef enum {
   QBE_CEQ, QBE_CNE,
   QBE_CSLT, QBE_CSLE, QBE_CSGT, QBE_CSGE,
-  QBE_CULT, QBE_CULE, QBE_CUGT, QBE_CUGE
+  QBE_CULT, QBE_CULE, QBE_CUGT, QBE_CUGE,
+  QBE_FEQ, QBE_FNE, QBE_FLT, QBE_FLE, QBE_FGT, QBE_FGE
 } QbeCmp;
 
 /* Loads.  Extending forms produce a w. */
@@ -72,6 +73,13 @@ typedef enum {
 typedef enum {
   QBE_EXTSB, QBE_EXTUB, QBE_EXTSH, QBE_EXTUH, QBE_EXTSW, QBE_EXTUW
 } QbeExt;
+
+/* Numeric precision and integer/floating conversions. */
+typedef enum {
+  QBE_EXTS, QBE_TRUNCD,
+  QBE_STOSI, QBE_STOUI, QBE_DTOSI, QBE_DTOUI,
+  QBE_SWTOF, QBE_UWTOF, QBE_SLTOF, QBE_ULTOF
+} QbeConv;
 
 /* Operand kinds. */
 typedef enum {
@@ -120,10 +128,14 @@ int qbe_type_field(QbeModule* m, const QbeType* agg, const QbeType* type,
 /* Data definitions.  Items are appended in order; `align` is 0 for the
    default or a power of two. */
 QbeData* qbe_data(QbeModule* m, const char* name, int align);
+int qbe_data_export(QbeModule* m, QbeData* d);
 int qbe_data_w(QbeModule* m, QbeData* d, int64_t value);
 int qbe_data_l(QbeModule* m, QbeData* d, int64_t value);
 int qbe_data_str(QbeModule* m, QbeData* d, const char* s, size_t len);
 int qbe_data_zero(QbeModule* m, QbeData* d, size_t nbytes);
+int qbe_data_b(QbeModule* m, QbeData* d, int64_t value);
+int qbe_data_sym(QbeModule* m, QbeData* d, const char* symbol,
+                 int64_t addend);
 
 /* Functions.  `ret` is NULL for a function without a return value.
    `export_` requests external (C) linkage. */
@@ -131,6 +143,7 @@ QbeFunc* qbe_func(QbeModule* m, const char* name, const QbeType* ret,
                   int export_);
 int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
                    const char* name);
+int qbe_func_variadic(QbeModule* m, QbeFunc* f);
 /* Declare a local temp so it can be referenced by later operands.
    Redefinition with the same type is allowed. */
 int qbe_local(QbeModule* m, QbeFunc* f, const QbeType* type,
@@ -171,11 +184,19 @@ int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
               const char* res);
 /* res type is l; operand is w or l. */
 int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a);
+int qbe_conv(QbeModule* m, QbeFunc* f, QbeConv op, const QbeType* rtype,
+             const char* res, QbeVal a);
 /* `rtype`/`res` are both NULL for a call without a result.  When the
    callee is defined in the same module, argument count, argument types
    and the result type are checked against its signature. */
 int qbe_call(QbeModule* m, QbeFunc* f, const QbeType* rtype, const char* res,
              const char* callee, size_t nargs, const QbeVal* args);
+int qbe_call_val(QbeModule* m, QbeFunc* f, const QbeType* rtype,
+                 const char* res, QbeVal callee, size_t nargs,
+                 const QbeVal* args, int variadic, size_t named_args);
+int qbe_vastart(QbeModule* m, QbeFunc* f, QbeVal addr);
+int qbe_vaarg(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
+              QbeVal addr);
 /* Every block label must name a block of the same function. */
 int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
             size_t nargs, const QbePhiArg* args);

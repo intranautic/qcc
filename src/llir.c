@@ -32,9 +32,24 @@ IrFunction *ir_function(IrModule *m, const char *name, IrType result) {
   if (!f) return NULL;
   if (!(f->name = strdup(name))) { free(f); return NULL; }
   f->result = result;
+  f->exported = 1;
   if (m->last) m->last->next = f;
   else m->first = f;
   return m->last = f;
+}
+
+int ir_set_variadic(IrFunction *f, int variadic) {
+  if (!f)
+    return -1;
+  f->variadic = variadic ? 1 : 0;
+  return 0;
+}
+
+int ir_set_export(IrFunction *f, int exported) {
+  if (!f)
+    return -1;
+  f->exported = exported ? 1 : 0;
+  return 0;
 }
 
 IrBlock *ir_block(IrFunction *f, const char *name) {
@@ -55,7 +70,8 @@ IrValue ir_none(void) { return (IrValue){IR_VOID, NULL, 0, NULL}; }
 static IrValue invalid_value(void) { return (IrValue){IR_INVALID, NULL, 0, NULL}; }
 
 IrValue ir_imm(IrType type, int64_t imm) {
-  if (type != IR_W && type != IR_L && type != IR_PTR) return invalid_value();
+  if (type != IR_W && type != IR_L && type != IR_PTR && type != IR_S &&
+      type != IR_D) return invalid_value();
   return (IrValue){type, NULL, imm, NULL};
 }
 
@@ -108,6 +124,65 @@ int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init) {
   return 0;
 }
 
+int ir_data_blob(IrModule *m, const char *name, int align,
+                 const char *bytes, size_t length) {
+  IrData *d;
+  if (!m || !name || !valid_name(name) || !bytes || length == 0)
+    return -1;
+  for (d = m->data_first; d; d = d->next)
+    if (!strcmp(d->name, name)) return -1;
+  d = calloc(1, sizeof(*d));
+  if (!d) return -1;
+  d->name = strdup(name);
+  d->bytes = malloc(length);
+  if (!d->name || !d->bytes) {
+    free(d->name); free(d->bytes); free(d);
+    return -1;
+  }
+  memcpy(d->bytes, bytes, length);
+  d->length = length;
+  d->is_blob = 1;
+  d->align = align;
+  if (m->data_last) m->data_last->next = d;
+  else m->data_first = d;
+  m->data_last = d;
+  m->data_count++;
+  return 0;
+}
+
+int ir_data_export(IrModule *m, const char *name) {
+  IrData *d;
+  if (!m || !name)
+    return -1;
+  for (d = m->data_first; d; d = d->next)
+    if (!strcmp(d->name, name)) {
+      d->exported = 1;
+      return 0;
+    }
+  return -1;
+}
+
+int ir_data_patch(IrModule *m, const char *name, size_t offset,
+                  const char *symbol, int64_t addend) {
+  IrData *d = NULL;
+  IrDataPatch *p;
+  if (!m || !name || !symbol || !*symbol)
+    return -1;
+  for (d = m->data_first; d; d = d->next)
+    if (!strcmp(d->name, name)) break;
+  if (!d || !d->is_blob || offset + 8 > d->length)
+    return -1;
+  p = calloc(1, sizeof(*p));
+  if (!p) return -1;
+  p->symbol = strdup(symbol);
+  if (!p->symbol) { free(p); return -1; }
+  p->offset = offset;
+  p->addend = addend;
+  p->next = d->patches;
+  d->patches = p;
+  return 0;
+}
+
 const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
   IrData *d;
   char name[32];
@@ -155,7 +230,7 @@ int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out) {
 static int usable(IrBlock *b, IrValue v) {
   if (v.temp) return v.temp->owner == b->function && v.type == v.temp->type;
   if (v.global) return v.type == IR_PTR || v.type == IR_L;
-  return v.type == IR_W || v.type == IR_L || v.type == IR_PTR;
+  return scalar(v.type);
 }
 
 static int is_binary_arith(IrOp op) {
@@ -173,13 +248,17 @@ int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs) {
        (dest.type == IR_L || dest.type == IR_PTR));
     if (!same || rhs.type != IR_VOID || rhs.temp || rhs.global) return -1;
   } else if (is_binary_arith(op)) {
-    if (a.type != dest.type || !integer_type(a.type) || rhs.type != a.type ||
+    int ok_type = integer_type(a.type) || a.type == IR_S || a.type == IR_D;
+    if (a.type != dest.type || !ok_type || rhs.type != a.type ||
         !usable(b, rhs)) return -1;
+    if ((a.type == IR_S || a.type == IR_D) && op > IR_DIV) return -1;
   } else if (op == IR_NEG) {
-    if (a.type != dest.type || !integer_type(a.type)) return -1;
+    if (a.type != dest.type ||
+        !(integer_type(a.type) || a.type == IR_S || a.type == IR_D))
+      return -1;
   } else if (is_compare(op)) {
-    if (dest.type != IR_W || !integer_type(a.type) || rhs.type != a.type ||
-        !usable(b, rhs)) return -1;
+    if (dest.type != IR_W || !scalar(a.type) || a.type == IR_VOID ||
+        rhs.type != a.type || !usable(b, rhs)) return -1;
   } else {
     return -1;
   }
@@ -194,7 +273,8 @@ int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs) {
 
 int ir_neg(IrBlock *b, IrValue dest, IrValue a) {
   if (!b || b->term || !dest.temp || !usable(b, dest) || !usable(b, a) ||
-      a.type != dest.type || !integer_type(a.type)) return -1;
+      a.type != dest.type ||
+      !(integer_type(a.type) || a.type == IR_S || a.type == IR_D)) return -1;
   IrInst *i = calloc(1, sizeof(*i));
   if (!i) return -1;
   *i = (IrInst){IR_NEG, dest, a, ir_none(), NULL, NULL, 0, NULL, 0, NULL};
@@ -231,6 +311,41 @@ int ir_trunc(IrBlock *b, IrValue dest, IrValue a) {
   return 0;
 }
 
+static int append_conv(IrBlock *b, IrOp op, IrValue dest, IrValue a) {
+  IrInst *i;
+  if (!b || b->term || !dest.temp || !usable(b, dest) || !usable(b, a))
+    return -1;
+  i = calloc(1, sizeof(*i));
+  if (!i) return -1;
+  *i = (IrInst){op, dest, a, ir_none(), NULL, NULL, 0, NULL, 0, NULL};
+  if (b->last) b->last->next = i;
+  else b->first = i;
+  b->last = i;
+  return 0;
+}
+
+int ir_fext(IrBlock *b, IrValue dest, IrValue a) {
+  if (dest.type != IR_D || a.type != IR_S) return -1;
+  return append_conv(b, IR_FEXT, dest, a);
+}
+
+int ir_ftrunc(IrBlock *b, IrValue dest, IrValue a) {
+  if (dest.type != IR_S || a.type != IR_D) return -1;
+  return append_conv(b, IR_FTRUNC, dest, a);
+}
+
+int ir_f2i(IrBlock *b, IrValue dest, IrValue a, int is_unsigned) {
+  if ((dest.type != IR_W && dest.type != IR_L) ||
+      (a.type != IR_S && a.type != IR_D)) return -1;
+  return append_conv(b, is_unsigned ? IR_F2UI : IR_F2I, dest, a);
+}
+
+int ir_i2f(IrBlock *b, IrValue dest, IrValue a, int is_unsigned) {
+  if ((dest.type != IR_S && dest.type != IR_D) ||
+      (a.type != IR_W && a.type != IR_L)) return -1;
+  return append_conv(b, is_unsigned ? IR_I2FUI : IR_I2F, dest, a);
+}
+
 int ir_alloc(IrBlock *b, IrValue dest, int size) {
   if (!b || b->term || !dest.temp || !usable(b, dest) || dest.type != IR_PTR ||
       size <= 0) return -1;
@@ -244,13 +359,49 @@ int ir_alloc(IrBlock *b, IrValue dest, int size) {
   return 0;
 }
 
-int ir_load(IrBlock *b, IrValue dest, IrValue addr) {
+int ir_load_ext(IrBlock *b, IrValue dest, IrValue addr, int width,
+                int is_signed) {
+  IrInst *i;
   if (!b || b->term || !dest.temp || !usable(b, dest) ||
-      !integer_type(dest.type) || !usable(b, addr) ||
+      !scalar(dest.type) || !usable(b, addr) ||
       (addr.type != IR_PTR && addr.type != IR_L)) return -1;
-  IrInst *i = calloc(1, sizeof(*i));
+  if (width != 1 && width != 2 && width != 4 && width != 8) return -1;
+  if (width <= 4 && dest.type != IR_W && dest.type != IR_S) return -1;
+  if (width == 8 && dest.type != IR_L && dest.type != IR_PTR &&
+      dest.type != IR_D) return -1;
+  i = calloc(1, sizeof(*i));
   if (!i) return -1;
   *i = (IrInst){IR_LOAD, dest, addr, ir_none(), NULL, NULL, 0, NULL, 0, NULL};
+  i->mem_width = width;
+  i->mem_signed = is_signed ? 1 : 0;
+  if (b->last) b->last->next = i;
+  else b->first = i;
+  b->last = i;
+  return 0;
+}
+
+int ir_load(IrBlock *b, IrValue dest, IrValue addr) {
+  int width = 4, sgn = 1;
+  if (dest.type == IR_L || dest.type == IR_PTR || dest.type == IR_D)
+    width = 8;
+  else if (dest.type == IR_S)
+    width = 4;
+  return ir_load_ext(b, dest, addr, width, sgn);
+}
+
+int ir_store_width(IrBlock *b, IrValue val, IrValue addr, int width) {
+  IrInst *i;
+  if (!b || b->term || !usable(b, val) || !usable(b, addr) ||
+      !scalar(val.type) ||
+      (addr.type != IR_PTR && addr.type != IR_L)) return -1;
+  if (width != 1 && width != 2 && width != 4 && width != 8) return -1;
+  if (width <= 4 && val.type != IR_W && val.type != IR_S) return -1;
+  if (width == 8 && val.type != IR_L && val.type != IR_PTR &&
+      val.type != IR_D) return -1;
+  i = calloc(1, sizeof(*i));
+  if (!i) return -1;
+  *i = (IrInst){IR_STORE, ir_none(), val, addr, NULL, NULL, 0, NULL, 0, NULL};
+  i->mem_width = width;
   if (b->last) b->last->next = i;
   else b->first = i;
   b->last = i;
@@ -258,29 +409,35 @@ int ir_load(IrBlock *b, IrValue dest, IrValue addr) {
 }
 
 int ir_store(IrBlock *b, IrValue val, IrValue addr) {
-  if (!b || b->term || !usable(b, val) || !usable(b, addr) ||
-      !integer_type(val.type) ||
-      (addr.type != IR_PTR && addr.type != IR_L)) return -1;
-  IrInst *i = calloc(1, sizeof(*i));
-  if (!i) return -1;
-  *i = (IrInst){IR_STORE, ir_none(), val, addr, NULL, NULL, 0, NULL, 0, NULL};
-  if (b->last) b->last->next = i;
-  else b->first = i;
-  b->last = i;
-  return 0;
+  int width = 4;
+  if (val.type == IR_L || val.type == IR_PTR || val.type == IR_D)
+    width = 8;
+  else if (val.type == IR_S)
+    width = 4;
+  return ir_store_width(b, val, addr, width);
 }
 
-int ir_call(IrBlock *b, IrValue dest, const char *callee,
-            size_t nargs, const IrValue *args) {
+static int call_build(IrBlock *b, IrValue dest, const char *callee,
+                      IrValue callee_val, int indirect, size_t named,
+                      size_t nargs, const IrValue *args) {
   IrValue *copy = NULL;
   IrInst *i;
-  if (!b || b->term || !callee || !valid_name(callee)) return -1;
-  if (dest.type != IR_VOID) {
+  if (!b || b->term) return -1;
+  if (indirect) {
+    if (!usable(b, callee_val) ||
+        !(callee_val.type == IR_PTR || callee_val.type == IR_L)) return -1;
+  } else {
+    if (!callee || !valid_name(callee)) return -1;
+  }
+  if (dest.type == IR_VOID) {
+    if (dest.temp) return -1;
+  } else {
     if (!dest.temp || !usable(b, dest) || !scalar(dest.type)) return -1;
-  } else if (dest.temp) return -1;
+  }
   if (nargs && !args) return -1;
+  if (named > nargs) return -1;
   for (size_t k = 0; k < nargs; k++)
-    if (!usable(b, args[k]) || !integer_type(args[k].type)) return -1;
+    if (!usable(b, args[k]) || !scalar(args[k].type)) return -1;
   if (nargs) {
     copy = malloc(nargs * sizeof(*copy));
     if (!copy) return -1;
@@ -292,10 +449,77 @@ int ir_call(IrBlock *b, IrValue dest, const char *callee,
   i->dest = dest;
   i->a = ir_none();
   i->b = ir_none();
-  i->callee = strdup(callee);
+  i->callee = indirect ? NULL : strdup(callee);
   i->args = copy;
   i->nargs = nargs;
-  if (!i->callee) { free(copy); free(i); return -1; }
+  i->callee_val = indirect ? callee_val : ir_none();
+  i->named_nargs = named;
+  i->indirect = indirect;
+  if (!indirect && !i->callee) { free(copy); free(i); return -1; }
+  if (b->last) b->last->next = i;
+  else b->first = i;
+  b->last = i;
+  return 0;
+}
+
+int ir_call(IrBlock *b, IrValue dest, const char *callee,
+            size_t nargs, const IrValue *args) {
+  return call_build(b, dest, callee, ir_none(), 0, nargs, nargs, args);
+}
+
+int ir_call_indirect(IrBlock *b, IrValue dest, IrValue callee,
+                     size_t nargs, const IrValue *args) {
+  return call_build(b, dest, NULL, callee, 1, nargs, nargs, args);
+}
+
+int ir_call_variadic(IrBlock *b, IrValue dest, const char *callee,
+                     size_t named, size_t nargs, const IrValue *args) {
+  return call_build(b, dest, callee, ir_none(), 0, named, nargs, args);
+}
+
+int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
+                              size_t named, size_t nargs,
+                              const IrValue *args) {
+  return call_build(b, dest, NULL, callee, 1, named, nargs, args);
+}
+
+int ir_vastart(IrBlock *b, IrValue addr) {
+  IrInst *i;
+  if (!b || b->term || !usable(b, addr) ||
+      !(addr.type == IR_PTR || addr.type == IR_L)) return -1;
+  i = calloc(1, sizeof(*i));
+  if (!i) return -1;
+  *i = (IrInst){IR_VASTART, ir_none(), addr, ir_none(), NULL, NULL, 0,
+    NULL, 0, NULL};
+  if (b->last) b->last->next = i;
+  else b->first = i;
+  b->last = i;
+  return 0;
+}
+
+int ir_vaend(IrBlock *b, IrValue addr) {
+  IrInst *i;
+  if (!b || b->term || !usable(b, addr) ||
+      !(addr.type == IR_PTR || addr.type == IR_L)) return -1;
+  i = calloc(1, sizeof(*i));
+  if (!i) return -1;
+  *i = (IrInst){IR_VAEND, ir_none(), addr, ir_none(), NULL, NULL, 0,
+    NULL, 0, NULL};
+  if (b->last) b->last->next = i;
+  else b->first = i;
+  b->last = i;
+  return 0;
+}
+
+int ir_vaarg(IrBlock *b, IrValue dest, IrValue addr) {
+  IrInst *i;
+  if (!b || b->term || !dest.temp || !usable(b, dest) ||
+      !scalar(dest.type) || !usable(b, addr) ||
+      !(addr.type == IR_PTR || addr.type == IR_L)) return -1;
+  i = calloc(1, sizeof(*i));
+  if (!i) return -1;
+  *i = (IrInst){IR_VAARG, dest, addr, ir_none(), NULL, NULL, 0,
+    NULL, 0, NULL};
   if (b->last) b->last->next = i;
   else b->first = i;
   b->last = i;
@@ -476,6 +700,8 @@ int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with) {
         for (size_t k = 0; k < i->nargs; k++)
           if (i->args[k].temp == from)
             i->args[k] = with;
+        if (i->indirect && i->callee_val.temp == from)
+          i->callee_val = with;
         continue;
       }
       if (i->a.temp == from)
@@ -536,6 +762,42 @@ int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no) {
   return 0;
 }
 
+int ir_materialize_phi_globals(IrModule *m) {
+  if (!m)
+    return -1;
+  for (IrFunction *f = m->first; f; f = f->next) {
+    for (IrBlock *b = f->first; b; b = b->next) {
+      for (IrInst *in = b->first; in; in = in->next) {
+        if (in->op != IR_PHI)
+          continue;
+        for (size_t k = 0; k < in->nphi; k++) {
+          IrValue v = in->phi[k].value;
+          IrBlock *pred = in->phi[k].block;
+          IrValue temp;
+          IrInst *copy;
+          if (!v.global)
+            continue;
+          if (!pred || pred->function != f)
+            return -1;
+          temp = ir_temp(f, v.type);
+          if (temp.type == IR_INVALID)
+            return -1;
+          copy = calloc(1, sizeof(*copy));
+          if (!copy)
+            return -1;
+          *copy = (IrInst){IR_COPY, temp, v, ir_none(), NULL, NULL, 0,
+            NULL, 0, NULL};
+          if (pred->last) pred->last->next = copy;
+          else pred->first = copy;
+          pred->last = copy;
+          in->phi[k].value = temp;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 static void print_value(FILE *out, IrValue v) {
   if (v.temp) fprintf(out, "%%t%zu", v.temp->id);
   else if (v.global) fprintf(out, "$%s", v.global);
@@ -547,7 +809,10 @@ static void print_block(FILE *out, const IrBlock *b) {
     "copy", "add", "sub", "mul", "div", "rem", "udiv", "urem",
     "and", "or", "xor", "shl", "shr", "sar", "neg", "eq", "ne",
     "lt", "le", "gt", "ge", "ult", "ule", "ugt", "uge",
-    "ext", "extu", "trunc", "alloc", "load", "store", "call", "phi"
+    "ext", "extu", "trunc",
+    "fext", "ftrunc", "f2i", "f2ui", "i2f", "i2fui",
+    "alloc", "load", "store", "call", "phi",
+    "vastart", "vaend", "vaarg"
   };
   fprintf(out, "@%s\n", b->name);
   for (const IrInst *i = b->first; i; i = i->next) {
@@ -560,7 +825,10 @@ static void print_block(FILE *out, const IrBlock *b) {
     }
     if (i->op == IR_EXT || i->op == IR_EXTU) {
       print_value(out, i->a);
-    } else if (i->op == IR_TRUNC) {
+    } else if (i->op == IR_TRUNC || i->op == IR_FEXT ||
+               i->op == IR_FTRUNC || i->op == IR_F2I ||
+               i->op == IR_F2UI || i->op == IR_I2F ||
+               i->op == IR_I2FUI) {
       print_value(out, i->a);
     } else if (i->op == IR_ALLOC) {
       print_value(out, i->b);
@@ -569,12 +837,31 @@ static void print_block(FILE *out, const IrBlock *b) {
     } else if (i->op == IR_STORE) {
       print_value(out, i->a); fputs(", ", out); print_value(out, i->b);
     } else if (i->op == IR_CALL) {
-      fprintf(out, "$%s(", i->callee);
-      for (size_t k = 0; k < i->nargs; k++) {
-        if (k) fputs(", ", out);
-        print_value(out, i->args[k]);
+      if (i->indirect) print_value(out, i->callee_val);
+      else fprintf(out, "$%s", i->callee);
+      fputc('(', out);
+      {
+        int first = 1;
+        for (size_t k = 0; k < i->nargs; k++) {
+          if (i->variadic && k == i->named_nargs) {
+            if (!first) fputs(", ", out);
+            fputs("...", out);
+            first = 0;
+          }
+          if (!first) fputs(", ", out);
+          print_value(out, i->args[k]);
+          first = 0;
+        }
+        if (i->variadic && i->named_nargs == i->nargs) {
+          if (!first) fputs(", ", out);
+          fputs("...", out);
+        }
       }
       fputc(')', out);
+    } else if (i->op == IR_VASTART || i->op == IR_VAEND) {
+      print_value(out, i->a);
+    } else if (i->op == IR_VAARG) {
+      print_value(out, i->a);
     } else if (i->op == IR_PHI) {
       for (size_t k = 0; k < i->nphi; k++) {
         if (k) fputs(", ", out);
@@ -616,6 +903,8 @@ int ir_dump(const IrModule *m, FILE *out) {
     for (const IrParam *p = f->params; p; p = p->next)
       fprintf(out, "%s%c %s", p == f->params ? "" : ", ",
         " wllsd"[p->type], p->name);
+    if (f->variadic)
+      fprintf(out, "%s...", f->params ? ", " : "");
     fputs(") {\n", out);
     for (const IrBlock *b = f->first; b; b = b->next) print_block(out, b);
     fputs("}\n", out);
@@ -655,7 +944,15 @@ void ir_module_destroy(IrModule *m) {
   }
   while (m->data_first) {
     IrData *d = m->data_first;
+    IrDataPatch *p;
     m->data_first = d->next;
+    p = d->patches;
+    while (p) {
+      IrDataPatch *next = p->next;
+      free(p->symbol);
+      free(p);
+      p = next;
+    }
     free(d->name);
     free(d->bytes);
     free(d);

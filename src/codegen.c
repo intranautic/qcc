@@ -24,26 +24,27 @@ struct QbeType {
   size_t nfields, fieldcap;
 };
 
-enum { QBE_ITEM_STR, QBE_ITEM_W, QBE_ITEM_L, QBE_ITEM_Z };
+enum { QBE_ITEM_STR, QBE_ITEM_W, QBE_ITEM_L, QBE_ITEM_Z, QBE_ITEM_B, QBE_ITEM_SYM };
 
 typedef struct QbeItem {
   int kind;
-  char* str;   /* QBE_ITEM_STR */
+  char* str;   /* QBE_ITEM_STR or QBE_ITEM_SYM symbol name */
   size_t len;
-  int64_t num; /* w/l value or z byte count */
+  int64_t num; /* w/l value, z byte count, b value, or symbol addend */
 } QbeItem;
 
 struct QbeData {
   char* name;
   int align;
+  int export_;
   QbeItem* items;
   size_t nitems, itemcap;
 };
 
 typedef enum {
   QBE_I_BINOP, QBE_I_CMP, QBE_I_COPY, QBE_I_NEG,
-  QBE_I_LOAD, QBE_I_STORE, QBE_I_ALLOC, QBE_I_EXT,
-  QBE_I_CALL, QBE_I_PHI,
+  QBE_I_LOAD, QBE_I_STORE, QBE_I_ALLOC, QBE_I_EXT, QBE_I_CONV,
+  QBE_I_CALL, QBE_I_PHI, QBE_I_VASTART, QBE_I_VAARG,
   QBE_I_JMP, QBE_I_JNZ, QBE_I_RET, QBE_I_HLT
 } QbeInstrKind;
 
@@ -60,6 +61,10 @@ struct QbeInstr {
   int has_val;        /* ret carries a value */
   QbeVal retval;
   const char* callee;
+  QbeVal callee_val;
+  int indirect;
+  int variadic;
+  size_t named_args;
   QbeVal* args;       /* call arguments */
   size_t nargs;
   QbePhiArg* phi;     /* phi arguments */
@@ -82,6 +87,7 @@ struct QbeFunc {
   char* name;
   const QbeType* ret; /* NULL = no return value */
   int export_;
+  int variadic;
   QbeTemp* params;
   size_t nparams, paramcap;
   QbeTemp* temps;
@@ -108,7 +114,8 @@ static const char* const op_names[] = {
 
 static const char* const cmp_names[] = {
   "ceq", "cne", "cslt", "csle", "csgt", "csge",
-  "cult", "cule", "cugt", "cuge"
+  "cult", "cule", "cugt", "cuge",
+  "ceq", "cne", "clt", "cle", "cgt", "cge"
 };
 
 static const char* const load_names[] = {
@@ -126,6 +133,12 @@ static const char* const alloc_names[] = {
 
 static const char* const ext_names[] = {
   "extsb", "extub", "extsh", "extuh", "extsw", "extuw"
+};
+
+static const char* const conv_names[] = {
+  "exts", "truncd",
+  "stosi", "stoui", "dtosi", "dtoui",
+  "swtof", "uwtof", "sltof", "ultof"
 };
 
 /* Base type singletons; aggregates are heap allocated. */
@@ -305,6 +318,7 @@ static void instr_free(QbeInstr* i) {
   free((void*)i->tlabel);
   free((void*)i->flabel);
   free((void*)i->callee);
+  free((void*)i->callee_val.name);
   for (k = 0; k < i->nargs; k++)
     free((void*)i->args[k].name);
   free(i->args);
@@ -476,6 +490,13 @@ static int data_append(QbeModule* m, QbeData* d, QbeItem it) {
   return 0;
 }
 
+int qbe_data_export(QbeModule* m, QbeData* d) {
+  if (data_check(m, d) != 0)
+    return -1;
+  d->export_ = 1;
+  return 0;
+}
+
 int qbe_data_w(QbeModule* m, QbeData* d, int64_t value) {
   QbeItem it;
   if (value < INT32_MIN || value > (int64_t)UINT32_MAX)
@@ -518,6 +539,33 @@ int qbe_data_zero(QbeModule* m, QbeData* d, size_t nbytes) {
   it.str = NULL;
   it.len = 0;
   it.num = (int64_t)nbytes;
+  return data_append(m, d, it);
+}
+
+int qbe_data_b(QbeModule* m, QbeData* d, int64_t value) {
+  QbeItem it;
+  if (value < 0 || value > 255)
+    return fail(m, "byte data item %lld out of range", (long long)value);
+  it.kind = QBE_ITEM_B;
+  it.str = NULL;
+  it.len = 0;
+  it.num = value;
+  return data_append(m, d, it);
+}
+
+int qbe_data_sym(QbeModule* m, QbeData* d, const char* symbol,
+                 int64_t addend) {
+  QbeItem it;
+  if (data_check(m, d) != 0)
+    return -1;
+  if (!symbol || !name_ok(symbol))
+    return fail(m, "invalid symbol '%s' in data item", symbol ? symbol : "");
+  it.kind = QBE_ITEM_SYM;
+  it.str = xstrdup(symbol);
+  if (it.str == NULL)
+    return fail(m, "out of memory");
+  it.len = 0;
+  it.num = addend;
   return data_append(m, d, it);
 }
 
@@ -696,9 +744,10 @@ static int val_check(QbeModule* m, QbeFunc* f, QbeVal v, const QbeType* want,
       if (v.imm < INT32_MIN || v.imm > (int64_t)UINT32_MAX)
         return fail(m, "immediate %lld out of range for w in %s",
                     (long long)v.imm, what);
-    } else if (v.type != &base_types[QBE_L]) {
-      return fail(m, "floating-point immediates are not supported in %s",
-                  what);
+    } else if (v.type != &base_types[QBE_L] &&
+               v.type != &base_types[QBE_S] &&
+               v.type != &base_types[QBE_D]) {
+      return fail(m, "immediate has no base type in %s", what);
     }
     break;
   case QBE_VAL_GLOBAL:
@@ -766,8 +815,14 @@ int qbe_binop(QbeModule* m, QbeFunc* f, QbeOp op, const char* res, QbeVal a,
   if ((unsigned)op > QBE_SHR)
     return fail(m, "invalid arithmetic opcode");
   nm = op_names[op];
-  if (a.type != b.type || (a.type != base(QBE_W) && a.type != base(QBE_L)))
-    return fail(m, "%s requires two w or l operands of the same type", nm);
+  {
+    int is_int = a.type == base(QBE_W) || a.type == base(QBE_L);
+    int is_flt = a.type == base(QBE_S) || a.type == base(QBE_D);
+    if (a.type != b.type || (!is_int && !is_flt))
+      return fail(m, "%s requires operands of the same base type", nm);
+    if (is_flt && (unsigned)op > QBE_DIV)
+      return fail(m, "%s is not available for floating operands", nm);
+  }
   if (val_check(m, f, a, a.type, 0, nm) != 0)
     return -1;
   if (val_check(m, f, b, a.type, 0, nm) != 0)
@@ -790,22 +845,30 @@ int qbe_cmp(QbeModule* m, QbeFunc* f, QbeCmp cmp, const char* res, QbeVal a,
   QbeInstr* i;
   if (func_check(m, f) != 0)
     return -1;
-  if ((unsigned)cmp > QBE_CUGE)
+  if ((unsigned)cmp > QBE_FGE)
     return fail(m, "invalid comparison opcode");
   nm = cmp_names[cmp];
-  if (a.type != b.type || (a.type != base(QBE_W) && a.type != base(QBE_L)))
+  if (cmp >= QBE_FEQ) {
+    if (a.type != b.type || (a.type != base(QBE_S) && a.type != base(QBE_D)))
+      return fail(m, "%s requires two s or d operands of the same type", nm);
+  } else if (a.type != b.type ||
+             (a.type != base(QBE_W) && a.type != base(QBE_L))) {
     return fail(m, "%s requires two w or l operands of the same type", nm);
+  }
   if (val_check(m, f, a, a.type, 0, nm) != 0)
     return -1;
   if (val_check(m, f, b, a.type, 0, nm) != 0)
     return -1;
-  if (define_temp(m, f, res, a.type) != 0)
-    return -1;
-  i = instr_new(m, f, QBE_I_CMP);
-  if (i == NULL)
-    return -1;
-  i->op = cmp;
-  i->res = mkres(res, a.type);
+  {
+    const QbeType* rt = cmp >= QBE_FEQ ? base(QBE_W) : a.type;
+    if (define_temp(m, f, res, rt) != 0)
+      return -1;
+    i = instr_new(m, f, QBE_I_CMP);
+    if (i == NULL)
+      return -1;
+    i->op = cmp;
+    i->res = mkres(res, rt);
+  }
   i->a = dupval(a);
   i->b = dupval(b);
   return 0;
@@ -910,6 +973,13 @@ int qbe_store(QbeModule* m, QbeFunc* f, QbeStore op, QbeVal val, QbeVal addr) {
   return 0;
 }
 
+int qbe_func_variadic(QbeModule* m, QbeFunc* f) {
+  if (func_check(m, f) != 0)
+    return -1;
+  f->variadic = 1;
+  return 0;
+}
+
 int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
               const char* res) {
   QbeInstr* i;
@@ -955,43 +1025,59 @@ int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a) {
   return 0;
 }
 
-int qbe_call(QbeModule* m, QbeFunc* f, const QbeType* rtype, const char* res,
-             const char* callee, size_t nargs, const QbeVal* args) {
-  QbeFunc* g;
+int qbe_call_val(QbeModule* m, QbeFunc* f, const QbeType* rtype,
+                 const char* res, QbeVal callee, size_t nargs,
+                 const QbeVal* args, int variadic, size_t named_args) {
+  QbeFunc* g = NULL;
   QbeInstr* i;
   size_t k;
+  const char* cname = NULL;
   if (func_check(m, f) != 0)
     return -1;
-  if (!name_ok(callee))
-    return fail(m, "invalid callee name '$%s'", callee ? callee : "");
+  if (callee.kind != QBE_VAL_TEMP && callee.kind != QBE_VAL_GLOBAL)
+    return fail(m, "call callee must be a function name or pointer");
+  if (callee.kind == QBE_VAL_GLOBAL) {
+    if (!name_ok(callee.name))
+      return fail(m, "invalid callee name '$%s'", callee.name ? callee.name : "");
+    cname = callee.name;
+  } else if (val_check(m, f, callee, NULL, 0, "call callee") != 0) {
+    return -1;
+  }
+  if (variadic && named_args > nargs)
+    return fail(m, "variadic call named argument count exceeds argument count");
   if (rtype != NULL) {
     if (res == NULL)
-      return fail(m, "call of $%s has a result type but no result temp",
-                  callee);
+      return fail(m, "call has a result type but no result temp");
     if (!is_base(rtype))
-      return fail(m, "call result of $%s must have a base type", callee);
+      return fail(m, "call result must have a base type");
   } else if (res != NULL) {
     return fail(m, "call result %%%s without a result type", res);
   }
-  g = find_func(m, callee);
+  if (cname != NULL)
+    g = find_func(m, cname);
   if (g != NULL) {
     if (g->ret != rtype) {
       if (g->ret == NULL)
-        return fail(m, "function $%s returns no value", callee);
+        return fail(m, "function $%s returns no value", cname);
       if (rtype == NULL)
-        return fail(m, "function $%s returns a value", callee);
-      return fail(m, "call result type mismatch for $%s", callee);
+        return fail(m, "function $%s returns a value", cname);
+      return fail(m, "call result type mismatch for $%s", cname);
     }
-    if (nargs != g->nparams)
-      return fail(m, "function $%s expects %d arguments, got %d", callee,
+    if (g->variadic) {
+      if (nargs < g->nparams || named_args != g->nparams)
+        return fail(m, "function $%s expects at least %d named arguments",
+                    cname, (int)g->nparams);
+    } else if (nargs != g->nparams || named_args != nargs) {
+      return fail(m, "function $%s expects %d arguments, got %d", cname,
                   (int)g->nparams, (int)nargs);
+    }
   }
   for (k = 0; k < nargs; k++) {
     if (val_check(m, f, args[k], NULL, 1, "call argument") != 0)
       return -1;
-    if (g != NULL && args[k].type != g->params[k].type)
+    if (g != NULL && k < g->nparams && args[k].type != g->params[k].type)
       return fail(m, "argument %d of $%s has type %c, expected %c",
-                  (int)(k + 1), callee, kind_char(args[k].type->kind),
+                  (int)(k + 1), cname, kind_char(args[k].type->kind),
                   kind_char(g->params[k].type->kind));
   }
   if (rtype != NULL && define_temp(m, f, res, rtype) != 0)
@@ -999,15 +1085,107 @@ int qbe_call(QbeModule* m, QbeFunc* f, const QbeType* rtype, const char* res,
   i = instr_new(m, f, QBE_I_CALL);
   if (i == NULL)
     return -1;
-  i->callee = xstrdup(callee);
+  i->indirect = callee.kind != QBE_VAL_GLOBAL;
+  if (cname != NULL)
+    i->callee = xstrdup(cname);
+  else
+    i->callee_val = dupval(callee);
+  i->variadic = variadic ? 1 : 0;
+  i->named_args = named_args;
   if (rtype != NULL)
     i->res = mkres(res, rtype);
   i->nargs = nargs;
   if (nargs > 0) {
     i->args = malloc(nargs * sizeof *i->args);
+    if (!i->args)
+      return fail(m, "out of memory");
     for (k = 0; k < nargs; k++)
       i->args[k] = dupval(args[k]);
   }
+  return 0;
+}
+
+int qbe_conv(QbeModule* m, QbeFunc* f, QbeConv op, const QbeType* rtype,
+             const char* res, QbeVal a) {
+  QbeInstr* i;
+  const QbeType* at;
+  int ok = 0;
+  if (func_check(m, f) != 0)
+    return -1;
+  if ((unsigned)op > QBE_ULTOF)
+    return fail(m, "invalid conversion opcode");
+  switch (op) {
+  case QBE_EXTS:
+    at = base(QBE_S); ok = rtype == base(QBE_D); break;
+  case QBE_TRUNCD:
+    at = base(QBE_D); ok = rtype == base(QBE_S); break;
+  case QBE_STOSI:
+  case QBE_STOUI:
+    at = base(QBE_S);
+    ok = rtype == base(QBE_W) || rtype == base(QBE_L); break;
+  case QBE_DTOSI:
+  case QBE_DTOUI:
+    at = base(QBE_D);
+    ok = rtype == base(QBE_W) || rtype == base(QBE_L); break;
+  case QBE_SWTOF:
+  case QBE_UWTOF:
+    at = base(QBE_W);
+    ok = rtype == base(QBE_S) || rtype == base(QBE_D); break;
+  default:
+    at = base(QBE_L);
+    ok = rtype == base(QBE_S) || rtype == base(QBE_D); break;
+  }
+  if (!ok)
+    return fail(m, "%s has incompatible operand and result types",
+                conv_names[op]);
+  if (val_check(m, f, a, at, 0, conv_names[op]) != 0)
+    return -1;
+  if (define_temp(m, f, res, rtype) != 0)
+    return -1;
+  i = instr_new(m, f, QBE_I_CONV);
+  if (i == NULL)
+    return -1;
+  i->op = op;
+  i->res = mkres(res, rtype);
+  i->a = dupval(a);
+  return 0;
+}
+
+int qbe_call(QbeModule* m, QbeFunc* f, const QbeType* rtype, const char* res,
+             const char* callee, size_t nargs, const QbeVal* args) {
+  return qbe_call_val(m, f, rtype, res, qbe_global(callee), nargs, args, 0,
+    nargs);
+}
+
+int qbe_vastart(QbeModule* m, QbeFunc* f, QbeVal addr) {
+  QbeInstr* i;
+  if (func_check(m, f) != 0)
+    return -1;
+  if (val_check(m, f, addr, NULL, 0, "vastart") != 0)
+    return -1;
+  i = instr_new(m, f, QBE_I_VASTART);
+  if (i == NULL)
+    return -1;
+  i->a = dupval(addr);
+  return 0;
+}
+
+int qbe_vaarg(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
+              QbeVal addr) {
+  QbeInstr* i;
+  if (func_check(m, f) != 0)
+    return -1;
+  if (type == NULL || !is_base(type))
+    return fail(m, "vaarg result must have a base type");
+  if (val_check(m, f, addr, NULL, 0, "vaarg") != 0)
+    return -1;
+  if (define_temp(m, f, res, type) != 0)
+    return -1;
+  i = instr_new(m, f, QBE_I_VAARG);
+  if (i == NULL)
+    return -1;
+  i->res = mkres(res, type);
+  i->a = dupval(addr);
   return 0;
 }
 
@@ -1238,6 +1416,8 @@ static void print_typedef(FILE* out, QbeType* t) {
 
 static void print_datadef(FILE* out, QbeData* d) {
   size_t j;
+  if (d->export_)
+    fputs("export ", out);
   fprintf(out, "data $%s =", d->name);
   if (d->align != 0)
     fprintf(out, " align %d", d->align);
@@ -1258,6 +1438,17 @@ static void print_datadef(FILE* out, QbeData* d) {
       break;
     case QBE_ITEM_Z:
       fprintf(out, "z %lu,\n", (unsigned long)it->num);
+      break;
+    case QBE_ITEM_B:
+      fprintf(out, "b %lld,\n", (long long)it->num);
+      break;
+    case QBE_ITEM_SYM:
+      fprintf(out, "l $%s", it->str);
+      if (it->num > 0)
+        fprintf(out, "+%lld", (long long)it->num);
+      else if (it->num < 0)
+        fprintf(out, "%lld", (long long)it->num);
+      fputs(",\n", out);
       break;
     case QBE_ITEM_STR:
       fputs("b ", out);
@@ -1316,20 +1507,52 @@ static void print_instr(FILE* out, QbeInstr* i) {
     fprintf(out, "%%%s =l %s ", i->res.name, ext_names[i->op]);
     print_val(out, i->a);
     break;
-  case QBE_I_CALL:
+  case QBE_I_CONV:
+    fprintf(out, "%%%s =%c %s ", i->res.name,
+            kind_char(i->res.type->kind), conv_names[i->op]);
+    print_val(out, i->a);
+    break;
+  case QBE_I_CALL: {
+    int first = 1;
     if (i->res.name != NULL) {
       fprintf(out, "%%%s =%c ", i->res.name,
               kind_char(i->res.type->kind));
     }
-    fprintf(out, "call $%s(", i->callee);
+    fputs("call ", out);
+    if (i->indirect) {
+      print_val(out, i->callee_val);
+    } else {
+      fprintf(out, "$%s", i->callee);
+    }
+    fputc('(', out);
     for (k = 0; k < i->nargs; k++) {
-      if (k > 0)
+      if (i->variadic && k == i->named_args) {
+        if (!first) fputs(", ", out);
+        fputs("...", out);
+        first = 0;
+      }
+      if (!first)
         fputs(", ", out);
       fputc(kind_char(i->args[k].type->kind), out);
       fputc(' ', out);
       print_val(out, i->args[k]);
+      first = 0;
+    }
+    if (i->variadic && i->named_args == i->nargs) {
+      if (!first) fputs(", ", out);
+      fputs("...", out);
     }
     fputc(')', out);
+    break;
+  }
+  case QBE_I_VASTART:
+    fputs("vastart ", out);
+    print_val(out, i->a);
+    break;
+  case QBE_I_VAARG:
+    fprintf(out, "%%%s =%c vaarg ", i->res.name,
+            kind_char(i->res.type->kind));
+    print_val(out, i->a);
     break;
   case QBE_I_PHI:
     fprintf(out, "%%%s =%c phi ", i->res.name,
@@ -1426,6 +1649,11 @@ static void print_func(FILE* out, QbeFunc* f) {
       fputs(", ", out);
     print_type(out, f->params[j].type);
     fprintf(out, " %%%s", f->params[j].name);
+  }
+  if (f->variadic) {
+    if (f->nparams > 0)
+      fputs(", ", out);
+    fputs("...", out);
   }
   fputs(") {\n", out);
   for (j = 0; j < f->nblocks; j++) {

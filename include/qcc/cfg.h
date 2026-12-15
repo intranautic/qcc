@@ -34,5 +34,6 @@ size_t cfg_node_index(const Cfg *cfg, const IrBlock *block);
 int cfg_dominators(const Cfg *cfg, size_t **idom_out);
 int cfg_dominates(const Cfg *cfg, const size_t *idom, IrBlock *a, IrBlock *b);
 int cfg_dump(const Cfg *cfg, FILE *out);
+int cfg_sort_blocks(IrFunction *f);
 
 #endif /* CFG_H_ */

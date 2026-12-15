@@ -277,6 +277,8 @@ static int fold_inst(const IrInst *in, IrValue *out) {
   }
   if (!is_imm(a))
     return -1;
+  if (a.type == IR_S || a.type == IR_D)
+    return -1;
   if (in->op == IR_NEG) {
     uint64_t v = (uint64_t)0 - (uint64_t)a.imm;
     *out = ir_imm(in->dest.type, norm_value(in->dest.type, v));
@@ -359,7 +361,8 @@ int opt_pass_instcombine(IrModule *m) {
           IrValue a = in->a, bv = in->b, repl;
           int have = 0;
           if (in->dest.temp) {
-            if (in->op >= IR_ADD && in->op <= IR_SAR &&
+            if (a.type != IR_S && a.type != IR_D &&
+                in->op >= IR_ADD && in->op <= IR_SAR &&
                 a.type == in->dest.type && bv.type == in->dest.type) {
               int a0 = is_imm(a) && a.imm == 0;
               int b0 = is_imm(bv) && bv.imm == 0;
@@ -419,7 +422,8 @@ int opt_pass_instcombine(IrModule *m) {
               default:
                 break;
               }
-            } else if (in->op >= IR_EQ && in->op <= IR_UGE &&
+            } else if (a.type != IR_S && a.type != IR_D &&
+                       in->op >= IR_EQ && in->op <= IR_UGE &&
                        in->dest.type == IR_W && value_same(a, bv)) {
               int truth = (in->op == IR_EQ || in->op == IR_LE ||
                            in->op == IR_GE || in->op == IR_ULE ||
@@ -500,6 +504,11 @@ int opt_pass_dce(IrModule *m) {
             continue;
           }
           if (in->op == IR_CALL) {
+            if (in->indirect && in->callee_val.temp) {
+              size_t id;
+              if (temp_id_of(in->callee_val, n, &id) == 0)
+                uses[id]++;
+            }
             for (size_t k = 0; k < in->nargs; k++) {
               size_t id;
               if (temp_id_of(in->args[k], n, &id) == 0)
@@ -518,7 +527,9 @@ int opt_pass_dce(IrModule *m) {
         IrInst *in = b->first;
         while (in) {
           IrInst *next = in->next;
-          int pure = in->op != IR_STORE && in->op != IR_CALL;
+          int pure = in->op != IR_STORE && in->op != IR_CALL &&
+            in->op != IR_VASTART && in->op != IR_VAEND &&
+            in->op != IR_VAARG;
           size_t id = 0;
           int unused = !in->dest.temp ||
             (temp_id_of(in->dest, n, &id) == 0 && uses[id] == 0);
@@ -668,6 +679,9 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
           s->promotable = 0;
         if (in->a.temp == addr) {
           s->used = 1;
+          if (in->mem_width == 1 || in->mem_width == 2 ||
+              in->mem_width == 8)
+            s->promotable = 0;
           slot_record_type(s, in->dest.type);
         }
         continue;
@@ -678,6 +692,9 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
         }
         if (in->b.temp == addr) {
           s->used = 1;
+          if (in->mem_width == 1 || in->mem_width == 2 ||
+              in->mem_width == 8)
+            s->promotable = 0;
           slot_record_type(s, in->a.type);
         }
         continue;
@@ -689,6 +706,8 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
         continue;
       }
       if (in->op == IR_CALL) {
+        if (in->indirect && in->callee_val.temp == addr)
+          s->promotable = 0;
         for (size_t k = 0; k < in->nargs; k++)
           if (in->args[k].temp == addr)
             s->promotable = 0;

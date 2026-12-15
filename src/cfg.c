@@ -273,6 +273,44 @@ int cfg_dominates(const Cfg *cfg, const size_t *idom, IrBlock *a,
   }
 }
 
+int cfg_sort_blocks(IrFunction *f) {
+  Cfg *cfg = NULL;
+  IrBlock **order;
+  size_t n = 0, k = 0;
+  if (!f)
+    return -1;
+  if (cfg_create(f, &cfg) != 0)
+    return -1;
+  for (IrBlock *b = f->first; b; b = b->next)
+    n++;
+  order = calloc(n ? n : 1, sizeof(*order));
+  if (!order) {
+    cfg_destroy(cfg);
+    return -1;
+  }
+  /* First place reachable blocks in RPO. */
+  for (int rpo = 0; rpo < (int)cfg->count; rpo++) {
+    for (size_t i = 0; i < cfg->count; i++) {
+      if (cfg->nodes[i].reachable && cfg->nodes[i].rpo_index == rpo) {
+        order[k++] = cfg->nodes[i].block;
+        break;
+      }
+    }
+  }
+  for (size_t i = 0; i < cfg->count; i++)
+    if (!cfg->nodes[i].reachable)
+      order[k++] = cfg->nodes[i].block;
+  f->first = k ? order[0] : NULL;
+  f->last = k ? order[k - 1] : NULL;
+  for (size_t i = 0; i < k; i++) {
+    order[i]->next = (i + 1 < k) ? order[i + 1] : NULL;
+    order[i]->function = f;
+  }
+  free(order);
+  cfg_destroy(cfg);
+  return 0;
+}
+
 int cfg_dump(const Cfg *cfg, FILE *out) {
   if (!cfg || !out)
     return -1;

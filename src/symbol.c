@@ -114,7 +114,7 @@ static void install_predicates(Scope* scope) {
   scope_typedef(scope, "long", pred_long);
   scope_typedef(scope, "float", pred_float);
   scope_typedef(scope, "double", pred_double);
-  scope_typedef(scope, "__builtin_va_list", pred_ulong);
+  scope_typedef(scope, "__builtin_va_list", pred_va_list);
   scope_typedef(scope, "__SIZE_TYPE__", pred_ulong);
   scope_typedef(scope, "__PTRDIFF_TYPE__", pred_long);
   scope_typedef(scope, "__WCHAR_TYPE__", pred_int);

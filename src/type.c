@@ -34,6 +34,17 @@ Type* pred_float = &(Type) {.kind = TYPE_FLOAT};
 Type* pred_double = &(Type) {.kind = TYPE_DOUBLE};
 Type* pred_ldouble = &(Type) {.kind = TYPE_LDOUBLE};
 
+/* SysV x86-64 va_list: array[1] of a 24-byte, 8-aligned element.  Declared
+   as an array so ordinary expression/parameter rules decay it to a pointer,
+   matching GCC's __builtin_va_list. */
+static Type va_list_struct = {
+  .kind = TYPE_STRUCT, .size = 24, .align = 8, .builtin = true
+};
+Type* pred_va_list = &(Type) {
+  .kind = TYPE_ARRAY, .size = 24, .align = 8, .builtin = true,
+  .ty_array = {.atype = &va_list_struct, .length = 1}
+};
+
 /* the profile every predicate type is sized from */
 static const Target* bound_target = NULL;
 
@@ -325,6 +336,12 @@ Type* type_conv(Type* t1, Type* t2) {
     return t1;
   if (!(TYPE_IS_ARITHMETIC(t1) && TYPE_IS_ARITHMETIC(t2)))
     return t1;
+
+  if (TYPE_IS_FLOATING(t1) || TYPE_IS_FLOATING(t2)) {
+    if (TYPE_IS_FLOATING(t1) && TYPE_IS_FLOATING(t2))
+      return t1->size >= t2->size ? t1 : t2;
+    return TYPE_IS_FLOATING(t1) ? t1 : t2;
+  }
 
   if (t1->sign == t2->sign)
     return type_rank(t1) >= type_rank(t2) ? t1 : t2;

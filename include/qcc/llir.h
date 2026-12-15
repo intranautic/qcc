@@ -18,7 +18,9 @@ typedef enum {
   IR_EQ, IR_NE, IR_LT, IR_LE, IR_GT, IR_GE,
   IR_ULT, IR_ULE, IR_UGT, IR_UGE,
   IR_EXT, IR_EXTU, IR_TRUNC,
-  IR_ALLOC, IR_LOAD, IR_STORE, IR_CALL, IR_PHI
+  IR_FEXT, IR_FTRUNC, IR_F2I, IR_F2UI, IR_I2F, IR_I2FUI,
+  IR_ALLOC, IR_LOAD, IR_STORE, IR_CALL, IR_PHI,
+  IR_VASTART, IR_VAEND, IR_VAARG
 } IrOp;
 typedef enum { IR_OPEN, IR_RET, IR_JMP, IR_JNZ } IrTerm;
 typedef struct {
@@ -33,6 +35,13 @@ typedef struct {
   IrValue value;
 } IrPhiArg;
 
+typedef struct IrDataPatch {
+  size_t offset;
+  char *symbol;
+  int64_t addend;
+  struct IrDataPatch *next;
+} IrDataPatch;
+
 /* Module owns all nodes and copies names. Handles remain stable until
  * ir_module_destroy. Functions, blocks and instructions can be traversed in insertion order;
  * use the builders (not direct field writes) to mutate the model. */
@@ -40,9 +49,13 @@ struct IrData {
   char *name;
   char *bytes;
   size_t length;
-  int scalar;   /* 1 for an integer object, 0 for string bytes */
+  int scalar;   /* 1 for an integer object, 0 for string/blob bytes */
   int width;    /* scalar width in bytes */
   int64_t init;
+  int is_blob;  /* 1 for an arbitrary initialized byte object */
+  int align;    /* explicit alignment, 0 when default */
+  int exported;
+  IrDataPatch *patches;
   IrData *next;
 };
 struct IrModule { IrFunction *first, *last; IrData *data_first, *data_last; size_t data_count; };
@@ -55,6 +68,8 @@ struct IrParam {
 struct IrFunction {
   char *name;
   IrType result;
+  int variadic;
+  int exported;
   IrFunction *next;
   IrBlock *first, *last;
   IrTemp *temps;
@@ -78,6 +93,12 @@ struct IrInst {
   IrPhiArg *phi;
   size_t nphi;
   IrInst *next;
+  IrValue callee_val;
+  size_t named_nargs;
+  int indirect;
+  int variadic;
+  int mem_width;
+  int mem_signed;
 };
 
 /* Pointer creators return NULL on failure. Failed value constructors return
@@ -97,17 +118,41 @@ IrType ir_temp_type(const IrTemp *t);
 size_t ir_temp_count(const IrFunction *f);
 const char *ir_data_string(IrModule *m, const char *bytes, size_t length);
 int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init);
+int ir_data_blob(IrModule *m, const char *name, int align,
+                 const char *bytes, size_t length);
+int ir_data_patch(IrModule *m, const char *name, size_t offset,
+                  const char *symbol, int64_t addend);
+int ir_data_export(IrModule *m, const char *name);
 const char *ir_data_lookup(IrModule *m, const char *name);
 int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out);
 int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs);
 int ir_neg(IrBlock *b, IrValue dest, IrValue a);
 int ir_ext(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
 int ir_trunc(IrBlock *b, IrValue dest, IrValue a);
+int ir_fext(IrBlock *b, IrValue dest, IrValue a);
+int ir_ftrunc(IrBlock *b, IrValue dest, IrValue a);
+int ir_f2i(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
+int ir_i2f(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
 int ir_alloc(IrBlock *b, IrValue dest, int size);
 int ir_load(IrBlock *b, IrValue dest, IrValue addr);
 int ir_store(IrBlock *b, IrValue val, IrValue addr);
+int ir_load_ext(IrBlock *b, IrValue dest, IrValue addr, int width,
+                int is_signed);
+int ir_store_width(IrBlock *b, IrValue val, IrValue addr, int width);
 int ir_call(IrBlock *b, IrValue dest, const char *callee,
             size_t nargs, const IrValue *args);
+int ir_call_indirect(IrBlock *b, IrValue dest, IrValue callee,
+                     size_t nargs, const IrValue *args);
+int ir_call_variadic(IrBlock *b, IrValue dest, const char *callee,
+                     size_t named, size_t nargs, const IrValue *args);
+int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
+                              size_t named, size_t nargs,
+                              const IrValue *args);
+int ir_set_variadic(IrFunction *f, int variadic);
+int ir_set_export(IrFunction *f, int exported);
+int ir_vastart(IrBlock *b, IrValue addr);
+int ir_vaend(IrBlock *b, IrValue addr);
+int ir_vaarg(IrBlock *b, IrValue dest, IrValue addr);
 int ir_phi(IrBlock *b, IrValue dest, size_t nargs, const IrPhiArg *args);
 IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
                      const IrPhiArg *args);
@@ -123,5 +168,6 @@ int ir_jmp(IrBlock *b, IrBlock *target);
 int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no);
 /* Preflight structural completeness before writing. Pointer values print
  * with the emitter's LP64 address width; the in-memory type stays distinct. */
+int ir_materialize_phi_globals(IrModule *m);
 int ir_dump(const IrModule *m, FILE *out);
 #endif
