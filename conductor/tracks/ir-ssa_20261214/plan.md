@@ -25,11 +25,11 @@ Confirm the declarator/type-model raise has landed before any lowering work.
 
 ### Tasks
 
-- [~] Task 0.1: Confirm `docs/superpowers/plans/2026-12-14-declarators.md` is
+- [x] Task 0.1: Confirm `docs/superpowers/plans/2026-12-14-declarators.md` is
       fully implemented on the working branch: multi-token specifiers with
       `long long`, pointer declarators, storage classes, `sizeof`,
       `has_prototype`, statement validation, recorded spec types on AST nodes.
-- [ ] Task 0.2: Record the green gate evidence for that plan (exact commands
+- [x] Task 0.2: Record the green gate evidence for that plan (exact commands
       and exit codes) in this track's notes; if it is not green, stop the
       track and report the gap instead of starting Phase 1.
 
@@ -83,9 +83,11 @@ or null-assigned. `expr-completeness_20261214` must therefore complete before
 the lowering phases that need calls and pointer values (Phase 2 onward); Phase 1
 (IR data model and printer) does not depend on it.
 
+
+Gate closure (2026-12-15): the declarator/type-model raise is complete at `7192975` (plan `[x] Complete`, metadata `status: complete`, phases 3/3, tasks 5/5) and its integration gate is closed — `make -B` 0, `make tests` 0 (14 tests), `./scripts/verify_frontend.sh` 0, `./qcc test.c` 494 bytes / md5 `88bebea0240e586be5d4a188ba99b9df` / 0 stderr bytes, and a 38-fixture four-family sweep at 35 agree / 3 deliberate divergences with zero stdout on every rejection; gate report `.superpowers/sdd/raise-gate-report.md`. The earlier "NOT green" evidence and the attempt-2 addendum above are superseded: recorded spec types and jump-statement validation are present, so this prerequisite gate is green and Phase 1 may start. `expr-completeness_20261214` must still complete before Phase 2 (lowering), because the checked AST has no calls, `&`, `*`, casts or character constants yet.
 ### Verification
 
-- [ ] Prerequisite gate evidence recorded; AST nodes expose recorded spec
+- [x] Prerequisite gate evidence recorded; AST nodes expose recorded spec
       types and jump-statement validation.
 
 ## Phase 1: IR Data Model and Printer
