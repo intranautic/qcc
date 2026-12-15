@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "qcc/lower.h"
+#include "qcc/charlit.h"
 
 typedef struct Slot {
   int id;
@@ -217,7 +218,9 @@ static int parse_int_literal(const char *s, int64_t *out) {
   unsigned long long u;
   if (!s || !*s)
     return -1;
-  if (s[0] == '\'' || s[0] == 'L')
+  if (s[0] == '\'' || (s[0] == 'L' && s[1] == '\''))
+    return char_literal_eval(s, out);
+  if (s[0] == 'L')
     return -1;
   u = strtoull(s, &end, 0);
   if (end == s)

@@ -144,6 +144,90 @@ static int parse_defined(PpEval* e, const Token* at, PpValue* out) {
   return 0;
 }
 
+static int hex_digit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+static int parse_character(PpEval* e, const Token* tok, PpValue* out) {
+  const char* s = tok->spelling;
+  size_t i = 0, n = strlen(s);
+  int wide = 0;
+  unsigned long value = 0;
+  size_t count = 0;
+  if (i < n && s[i] == 'L') { wide = 1; i++; }
+  if (i >= n || s[i] != '\'')
+    return pp_located_error(e->source, tok,
+      "invalid character constant in controlling expression");
+  i++;
+  if (i >= n || s[i] == '\'')
+    return pp_located_error(e->source, tok,
+      "empty character constant in controlling expression");
+  while (i < n && s[i] != '\'') {
+    unsigned long ch;
+    if (s[i] == '\\') {
+      i++;
+      if (i >= n)
+        return pp_located_error(e->source, tok,
+          "invalid escape in character constant");
+      char c = s[i++];
+      switch (c) {
+      case 'n': ch = '\n'; break;
+      case 't': ch = '\t'; break;
+      case 'r': ch = '\r'; break;
+      case 'v': ch = '\v'; break;
+      case 'f': ch = '\f'; break;
+      case 'a': ch = '\a'; break;
+      case 'b': ch = '\b'; break;
+      case '\\': ch = '\\'; break;
+      case '\'': ch = '\''; break;
+      case '"': ch = '"'; break;
+      case '?': ch = '?'; break;
+      case 'x': {
+        int d, any = 0;
+        ch = 0;
+        while (i < n && (d = hex_digit(s[i])) >= 0) {
+          ch = (ch << 4) | (unsigned long)d;
+          i++;
+          any = 1;
+        }
+        if (!any)
+          return pp_located_error(e->source, tok,
+            "invalid escape in character constant");
+        break;
+      }
+      default:
+        if (c >= '0' && c <= '7') {
+          int digits = 1;
+          ch = (unsigned long)(c - '0');
+          while (digits < 3 && i < n && s[i] >= '0' && s[i] <= '7') {
+            ch = (ch << 3) | (unsigned long)(s[i] - '0');
+            i++;
+            digits++;
+          }
+        } else {
+          return pp_located_error(e->source, tok,
+            "invalid escape in character constant");
+        }
+        break;
+      }
+    } else {
+      ch = (unsigned char)s[i++];
+    }
+    if (!wide && !count && ch > 127)
+      ch = (unsigned long)(long)(signed char)(unsigned char)ch;
+    value = (value << 8) | (ch & 0xffu);
+    count++;
+  }
+  if (i >= n || s[i] != '\'')
+    return pp_located_error(e->source, tok,
+      "unterminated character constant in controlling expression");
+  *out = make_value(value, false);
+  return 0;
+}
+
 static int parse_primary(PpEval* e, bool eval, PpValue* out) {
   (void)eval;
   if (e->pos >= e->count)
@@ -174,9 +258,10 @@ static int parse_primary(PpEval* e, bool eval, PpValue* out) {
     e->pos += 1;
     return 0;
   }
-  if (tok->kind == TOKEN_PP_CHARACTER)
-    return pp_located_error(e->source, tok,
-      "character constant in controlling expression");
+  if (tok->kind == TOKEN_PP_CHARACTER) {
+    e->pos += 1;
+    return parse_character(e, tok, out);
+  }
   return pp_located_error(e->source, tok,
     "invalid token in controlling expression");
 }
