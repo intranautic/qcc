@@ -33,12 +33,14 @@ static void scope_destroy(Scope* scope) {
 }
 
 static int scope_typedef(Scope* scope, const char* name, Type* type) {
-  return (scope)
-    ? hashmap_insert(scope->typeref, &(Entry) {
-      .key = name,
-      .value = (void *)type
-    })
-    : -1;
+  int result;
+  if (!scope)
+    return -1;
+  result = hashmap_insert(scope->typeref, &(Entry) {
+    .key = name,
+    .value = (void *)type
+  });
+  return result < 0 ? -1 : 0;
 }
 
 /*
@@ -56,7 +58,7 @@ static Entry* scope_entry(Hashmap* map, const char* key) {
     return NULL;
 
   index = hashmap_hash(key, map->capacity);
-  while (map->entries[index].key) {
+  for (size_t probes = 0; probes < map->capacity && map->entries[index].key; probes++) {
     if (map->entries[index].key != HASHMAP_TOMB &&
         strcmp(map->entries[index].key, key) == 0)
       return &map->entries[index];
@@ -112,6 +114,24 @@ static void install_predicates(Scope* scope) {
   scope_typedef(scope, "long", pred_long);
   scope_typedef(scope, "float", pred_float);
   scope_typedef(scope, "double", pred_double);
+  scope_typedef(scope, "__builtin_va_list", pred_ulong);
+  scope_typedef(scope, "__SIZE_TYPE__", pred_ulong);
+  scope_typedef(scope, "__PTRDIFF_TYPE__", pred_long);
+  scope_typedef(scope, "__WCHAR_TYPE__", pred_int);
+  scope_typedef(scope, "__WINT_TYPE__", pred_uint);
+  scope_typedef(scope, "__INTMAX_TYPE__", pred_long);
+  scope_typedef(scope, "__UINTMAX_TYPE__", pred_ulong);
+  scope_typedef(scope, "__INTPTR_TYPE__", pred_long);
+  scope_typedef(scope, "__UINTPTR_TYPE__", pred_ulong);
+  scope_typedef(scope, "__INT8_TYPE__", pred_char);
+  scope_typedef(scope, "__UINT8_TYPE__", pred_uchar);
+  scope_typedef(scope, "__INT16_TYPE__", pred_short);
+  scope_typedef(scope, "__UINT16_TYPE__", pred_ushort);
+  scope_typedef(scope, "__INT32_TYPE__", pred_int);
+  scope_typedef(scope, "__UINT32_TYPE__", pred_uint);
+  scope_typedef(scope, "__INT64_TYPE__", pred_long);
+  scope_typedef(scope, "__UINT64_TYPE__", pred_ulong);
+  scope_typedef(scope, "__SIG_ATOMIC_TYPE__", pred_int);
   return;
 }
 

@@ -114,6 +114,12 @@ struct node {
       Node* object;
       const Token* member;
     } access;
+    // initializer list / element
+    struct {
+      Node* elements;
+      Node* designators;
+      Node* value;
+    } init;
     // NODE_FOR
     struct {
       Node* init;

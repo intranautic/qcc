@@ -95,7 +95,7 @@ int hashmap_remove(Hashmap* hashmap, const char* key) {
   hash_t index;
   if (hashmap) {
     index = hashmap_hash(key, hashmap->capacity);
-    while (hashmap->entries[index].key) {
+    for (size_t probes = 0; probes < hashmap->capacity && hashmap->entries[index].key; probes++) {
       // if not tombstone and equal
       // tomb evicts entry slot, does not decrement size
       // required for correct dynamic resizing
@@ -122,7 +122,7 @@ Entry* hashmap_nretrieve(Hashmap* hashmap, const char* key, size_t length) {
   hash_t index;
   if (hashmap) {
     index = hashmap_nhash(key, hashmap->capacity, length);
-    while (hashmap->entries[index].key) {
+    for (size_t probes = 0; probes < hashmap->capacity && hashmap->entries[index].key; probes++) {
       if (!HASHMAP_DEAD(hashmap->entries[index].key)) {
         if (!strncmp(hashmap->entries[index].key, key, length))
           return &hashmap->entries[index];

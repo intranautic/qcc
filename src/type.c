@@ -161,6 +161,14 @@ void type_destroy(Type* type) {
 void type_free(Type* type) {
   if (!type)
     return;
+  if (type->kind & (TYPE_STRUCT | TYPE_UNION)) {
+    Field* f = type->ty_comp.fields;
+    while (f) {
+      Field* next = f->next;
+      free(f);
+      f = next;
+    }
+  }
   free(type->param_types);
   free(type);
 }

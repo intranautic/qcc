@@ -38,9 +38,10 @@ static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
 
 /* both the kind and the parameter list must agree on a redefinition */
 static bool same_definition(const Macro* macro, char* const* params,
-  size_t param_count, Token** toks, size_t count) {
+  size_t param_count, int is_variadic, Token** toks, size_t count) {
   if (params) {
-    if (macro->kind != MACRO_FUNCTION || macro->param_count != param_count)
+    if (macro->kind != MACRO_FUNCTION || macro->param_count != param_count ||
+        macro->is_variadic != (is_variadic ? 1 : 0))
       return false;
     for (size_t p = 0; p < param_count; ++p)
       if (strcmp(macro->params[p], params[p]))
@@ -52,9 +53,11 @@ static bool same_definition(const Macro* macro, char* const* params,
 }
 
 static bool is_parameter_name(char* const* params, size_t count,
-  const Token* tok) {
+  int is_variadic, const Token* tok) {
   if (tok->kind != TOKEN_PP_IDENTIFIER)
     return false;
+  if (is_variadic && !strcmp(tok->spelling, "__VA_ARGS__"))
+    return true;
   for (size_t p = 0; p < count; ++p)
     if (!strcmp(params[p], tok->spelling))
       return true;
@@ -97,11 +100,13 @@ static void params_destroy(char** params, size_t count) {
  * located diagnostic, -1 when out of memory.
  */
 static int parse_parameters(Source* source, Token** toks, size_t end,
-  size_t* i, char*** params_out, size_t* param_count_out) {
+  size_t* i, char*** params_out, size_t* param_count_out,
+  int* variadic_out) {
   char** params = NULL;
   size_t count = 0;
   size_t capacity = 0;
   int status = 0;
+  int variadic = 0;
 
   /* step past the '(' the caller stopped at */
   *i += 1;
@@ -112,6 +117,7 @@ static int parse_parameters(Source* source, Token** toks, size_t end,
     *i += 1;
     *params_out = NULL;
     *param_count_out = 0;
+    if (variadic_out) *variadic_out = 0;
     return 0;
   }
 
@@ -123,9 +129,21 @@ static int parse_parameters(Source* source, Token** toks, size_t end,
     }
     const Token* tok = toks[*i];
     if (tok->kind == TOKEN_PP_PUNCTUATOR && !strcmp(tok->spelling, "...")) {
-      status = pp_located_error(source, tok,
-        "unsupported variadic parameter list");
-      goto done;
+      variadic = 1;
+      *i += 1;
+      if (*i >= end) {
+        status = pp_located_error(source, tok,
+          "missing ')' in macro parameter list");
+        goto done;
+      }
+      if (!(toks[*i]->kind == TOKEN_PP_PUNCTUATOR
+        && !strcmp(toks[*i]->spelling, ")"))) {
+        status = pp_located_error(source, toks[*i],
+          "expected ')' in macro parameter list");
+        goto done;
+      }
+      *i += 1;
+      break;
     }
     if (tok->kind != TOKEN_PP_IDENTIFIER) {
       status = pp_located_error(source, tok, "invalid macro parameter");
@@ -169,6 +187,7 @@ done:
   }
   *params_out = params;
   *param_count_out = count;
+  if (variadic_out) *variadic_out = variadic;
   return 0;
 }
 
@@ -178,11 +197,12 @@ done:
  * tokens (6.10.3.3p1).  Returns 0, a positive status, never -1.
  */
 static int check_replacement(Source* source, char* const* params,
-  size_t param_count, Token** toks, size_t count) {
+  size_t param_count, int is_variadic, Token** toks, size_t count) {
   for (size_t k = 0; k < count; ++k) {
     const Token* t = toks[k];
     if (pp_is_hash_token(t)) {
-      if (k + 1 >= count || !is_parameter_name(params, param_count, toks[k + 1]))
+      if (k + 1 >= count ||
+          !is_parameter_name(params, param_count, is_variadic, toks[k + 1]))
         return pp_located_error(source, t,
           "'#' is not followed by a macro parameter");
       continue;
@@ -204,13 +224,15 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
   if (i < end && pp_is_lparen_token(toks[i]) && !toks[i]->leading_space) {
     char** params = NULL;
     size_t param_count = 0;
+    int variadic = 0;
     int status = parse_parameters(source, toks, end, &i, &params,
-      &param_count);
+      &param_count, &variadic);
     if (status != 0)
       return status;
 
     size_t count = end - i;
-    status = check_replacement(source, params, param_count, toks + i, count);
+    status = check_replacement(source, params, param_count, variadic,
+      toks + i, count);
     if (status != 0) {
       params_destroy(params, param_count);
       return status;
@@ -218,7 +240,8 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
 
     Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
     if (existing) {
-      if (!same_definition(existing, params, param_count, toks + i, count)) {
+      if (!same_definition(existing, params, param_count, variadic,
+            toks + i, count)) {
         params_destroy(params, param_count);
         return pp_located_error(source, name,
           "macro redefined with a different replacement list");
@@ -228,7 +251,7 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
     }
 
     Macro* macro = macro_create_function(name->spelling, params, param_count,
-      toks + i, count);
+      variadic, toks + i, count);
     params_destroy(params, param_count);
     if (!macro)
       return pp_located_error(source, name,
@@ -250,7 +273,7 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
         "## at the start or end of a replacement list");
   Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
   if (existing) {
-    if (!same_definition(existing, NULL, 0, toks + i, count))
+    if (!same_definition(existing, NULL, 0, 0, toks + i, count))
       return pp_located_error(source, name,
         "macro redefined with a different replacement list");
     return 0;
@@ -320,93 +343,86 @@ int conditional_finish(Source* source) {
  */
 static int eval_condition(Lexer* lexer, Source* source, Token** toks,
   size_t expr, size_t end, const Token* directive, long* result) {
-  /* first pass: collect the operands of `defined` on the unexpanded line */
-  const char** names = NULL;
-  size_t name_count = 0;
-  size_t name_capacity = 0;
-  PpHideSet* hidden = NULL;
   PpTokenList expanded = { NULL, 0, 0 };
+  Token **filtered = NULL;
+  Token *synthetic = NULL;
+  size_t filtered_count = 0;
+  size_t synth_count = 0;
+  size_t total = lexer->pp_count;
   int status = 0;
 
-  for (size_t i = expr; i < end;) {
-    const Token* tok = toks[i];
-    if (tok->kind != TOKEN_PP_IDENTIFIER
-      || strcmp(tok->spelling, "defined")) {
-      ++i;
-      continue;
-    }
-    const Token* operand = NULL;
-    size_t step = 1;
-    if (i + 1 < end && toks[i + 1]->kind == TOKEN_PP_IDENTIFIER) {
-      operand = toks[i + 1];
-      step = 2;
-    } else if (i + 3 < end && pp_is_lparen_token(toks[i + 1])
-      && toks[i + 2]->kind == TOKEN_PP_IDENTIFIER
-      && !strcmp(toks[i + 3]->spelling, ")")) {
-      operand = toks[i + 2];
-      step = 4;
-    } else {
-      status = pp_located_error(source, tok,
-        "operator 'defined' requires an identifier");
-      goto done;
-    }
-    if (name_count == name_capacity) {
-      size_t grown_capacity = name_capacity ? name_capacity * 2 : 4;
-      const char** grown = realloc(names,
-        grown_capacity * sizeof(const char*));
-      if (!grown) {
-        status = -1;
-        goto done;
-      }
-      names = grown;
-      name_capacity = grown_capacity;
-    }
-    names[name_count++] = operand->spelling;
-    i += step;
+  if (total < expr)
+    total = expr;
+  filtered = malloc((total - expr + 1) * sizeof(*filtered));
+  synthetic = calloc((end > expr ? end - expr : 1) + 1, sizeof(*synthetic));
+  if (!filtered || !synthetic) {
+    free(filtered);
+    free(synthetic);
+    return -1;
   }
 
-  /* chain the operands into one hide set, in a single allocation */
-  if (name_count) {
-    hidden = malloc(name_count * sizeof(PpHideSet));
-    if (!hidden) {
-      status = -1;
-      goto done;
+  for (size_t i = expr; i < total;) {
+    const Token* tok = toks[i];
+    if (i < end && tok->kind == TOKEN_PP_IDENTIFIER &&
+        !strcmp(tok->spelling, "defined")) {
+      const Token* operand = NULL;
+      size_t step = 1;
+      if (i + 1 < end && toks[i + 1]->kind == TOKEN_PP_IDENTIFIER) {
+        operand = toks[i + 1];
+        step = 2;
+      } else if (i + 3 < end && pp_is_lparen_token(toks[i + 1]) &&
+                 toks[i + 2]->kind == TOKEN_PP_IDENTIFIER &&
+                 !strcmp(toks[i + 3]->spelling, ")")) {
+        operand = toks[i + 2];
+        step = 4;
+      } else {
+        status = pp_located_error(source, tok,
+          "operator 'defined' requires an identifier");
+        goto done;
+      }
+      {
+        Token *syn = &synthetic[synth_count++];
+        *syn = *tok;
+        syn->kind = TOKEN_PP_NUMBER;
+        syn->cclass = TOKEN_CLASS_NUMBER;
+        syn->is_keyword = false;
+        syn->spelling = (char *)((macro_table_find(lexer->pp_macros,
+          operand->spelling) != NULL ||
+          pp_is_predefined_name(operand->spelling)) ? "1" : "0");
+        filtered[filtered_count++] = syn;
+      }
+      i += step;
+      continue;
     }
-    for (size_t k = 0; k < name_count; ++k) {
-      hidden[k].name = names[k];
-      hidden[k].next = k ? &hidden[k - 1] : NULL;
-    }
+    filtered[filtered_count++] = toks[i++];
   }
 
   {
-    /* the full token array is the bound: a function-like invocation
-       inside the expression may reach across the newline */
-    size_t next = expr;
-    int expanded_status = expand_range(lexer, toks, expr, lexer->pp_count,
-      name_count ? &hidden[name_count - 1] : NULL, &expanded, &next, 0,
-      NULL);
+    size_t next = 0;
+    int expanded_status = expand_range(lexer, filtered, 0, filtered_count,
+      NULL, &expanded, &next, 0, NULL);
     if (expanded_status != 0) {
       status = expanded_status;
       goto done;
     }
   }
 
-  /* the line's newline marker closes the expansion; drop it */
-  size_t eval_count = expanded.count;
-  while (eval_count && expanded.items[eval_count - 1]->kind
-    == TOKEN_PP_NEWLINE)
-    --eval_count;
-  if (eval_count == 0) {
-    status = pp_located_error(source, directive,
-      "missing controlling expression");
-    goto done;
+  {
+    size_t eval_count = expanded.count;
+    while (eval_count && expanded.items[eval_count - 1]->kind
+      == TOKEN_PP_NEWLINE)
+      --eval_count;
+    if (eval_count == 0) {
+      status = pp_located_error(source, directive,
+        "missing controlling expression");
+      goto done;
+    }
+    status = ppexpr_eval(lexer, expanded.items, eval_count, result);
   }
 
-  status = ppexpr_eval(lexer, expanded.items, eval_count, result);
-
 done:
-  free(names);
-  free(hidden);
+  free(filtered);
+  free(synthetic);
   pp_token_list_destroy(&expanded);
   return status;
 }

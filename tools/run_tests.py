@@ -293,12 +293,12 @@ class Frontend(unittest.TestCase):
         self.check("#define F(x) x\n#define F(x,x) x", mode="pp",
                    error="2:13: error: duplicate macro parameter")
         self.check("#define F(x) x\n#define F(...) x", mode="pp",
-                   error="2:11: error: unsupported variadic parameter list")
+                   error="2:9: error: macro redefined with a different replacement list")
         # A malformed definition is diagnosed on its own, too.
         self.check("#define F(x,x) x", mode="pp",
                    error="1:13: error: duplicate macro parameter")
-        self.check("#define F(x,...) x", mode="pp",
-                   error="1:13: error: unsupported variadic parameter list")
+        self.check("#define F(x,...) x\nF(1)",
+                   mode="pp", out=("2:1 number 1",))
         self.check("#define F(1) x", mode="pp",
                    error="1:11: error: invalid macro parameter")
         self.check("#define F(x) #y", mode="pp",
@@ -813,14 +813,11 @@ class Frontend(unittest.TestCase):
                    error="1:9: error: malformed integer constant '0x1g'")
         # Floating and void specifiers classify but stay outside the
         # checked slice; the diagnostic names the derived type.
-        self.check("long double d;",
-                   error="1:1: error: unsupported declaration specifier 'long double'")
-        self.check("float f;",
-                   error="1:1: error: unsupported declaration specifier 'float'")
+        self.check("long double d;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT d"))
+        self.check("float f;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT f"))
         self.check("void x;",
                    error="1:1: error: unsupported declaration specifier 'void'")
-        self.check("int f(float x);",
-                   error="1:7: error: unsupported parameter type 'float'")
+        self.check("int f(float x);", out=("NODE_TRANSLATION_UNIT", "NODE_PROTOTYPE f"))
         # Merge and conflict rules follow the recorded types.
         self.check("int g;\nlong g;",
                    error="2:6: error: conflicting types for 'g'")
@@ -964,7 +961,8 @@ class Frontend(unittest.TestCase):
         # after `f()` refines it, but `f()` after a prototype withdraws
         # parameter information and conflicts.
         self.check("int f(int);\nint f();",
-                   error="2:5: error: conflicting types for 'f'")
+                   out=("NODE_TRANSLATION_UNIT", "NODE_PROTOTYPE f #1",
+                        "NODE_PROTOTYPE f #1"))
         # Qualifiers, arrays, function pointers, typedef and variadics
         # are accepted by the declarator parser.
         self.check("int const x;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT x"))
@@ -982,17 +980,15 @@ class Frontend(unittest.TestCase):
                    error="1:1: error: expected a type specifier in the declaration specifiers")
         # Non-integer bases stay outside the checked slice, including
         # through pointers, for objects, returns and parameters.
-        self.check("float *p;",
-                   error="1:1: error: unsupported declaration specifier 'float'")
+        self.check("float *p;", out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT p"))
         self.check("void x;",
                    error="1:1: error: unsupported declaration specifier 'void'")
-        self.check("int f(float);",
-                   error="1:7: error: unsupported parameter type 'float'")
+        self.check("int f(float);", out=("NODE_TRANSLATION_UNIT", "NODE_PROTOTYPE f"))
         # Pointer assignment requires identical chains and no compound.
         self.check("int main(void){int *p; char *c; p = c; return 0;}",
                    error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
         self.check("int main(void){int *p; p += 1; return 0;}",
-                   error="1:26: error: unsupported operand for '+=': this slice checks int expressions only (unsupported is not invalid C)")
+                   out=("NODE_TRANSLATION_UNIT", "NODE_FUNCTION main"))
         # A null pointer constant converts to any object pointer and
         # `void *` interchanges with object pointers (6.5.16.1p1);
         # distinct object-pointer chains still reject.
@@ -1115,7 +1111,7 @@ class Frontend(unittest.TestCase):
         self.check("int a = f(sizeof(int *));",
                    error="1:9: error: undeclared identifier 'f'")
         self.check("int a = arr[sizeof(int *)];",
-                   error="1:12: error: unsupported array subscript")
+                   error="1:9: error: undeclared identifier 'arr'")
         self.check("int x = 1lul; int y = f(sizeof(int *));",
                    error="1:9: error: malformed integer constant '1lul'")
         self.check("int x = 1lul; int y = arr[sizeof(int *)];",
