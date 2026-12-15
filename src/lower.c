@@ -1854,37 +1854,13 @@ static IrValue lower_ternary(Lower *l, Node *node) {
 
 static IrValue lower_string(Lower *l, Node *node) {
   const Token *tok = node->v.value;
-  const char *s = (tok && tok->spelling) ? tok->spelling : "\"\"";
-  size_t n = strlen(s);
-  char *buf;
+  char *buf = NULL;
   size_t out = 0;
   const char *name;
 
-  if (n < 2 || s[0] != '"' || s[n - 1] != '"') {
+  if (decode_string_token(tok, &buf, &out) != 0) {
     fail_at(l, node, "invalid string literal in IR lowering");
     return ir_none();
-  }
-  buf = (char *)malloc(n + 1);
-  if (!buf) {
-    fail_at(l, node, "out of memory while lowering string");
-    return ir_none();
-  }
-  for (size_t k = 1; k + 1 < n; k++) {
-    char c = s[k];
-    if (c == '\\' && k + 2 < n) {
-      char e = s[++k];
-      switch (e) {
-      case 'n': c = '\n'; break;
-      case 't': c = '\t'; break;
-      case 'r': c = '\r'; break;
-      case '0': c = '\0'; break;
-      case '\\': c = '\\'; break;
-      case '"': c = '"'; break;
-      case '\'': c = '\''; break;
-      default: c = e; break;
-      }
-    }
-    buf[out++] = c;
   }
   buf[out++] = '\0';
   name = ir_data_string(l->module, buf, out);
