@@ -4,7 +4,7 @@
 **Spec:** [spec.md](./spec.md)
 **Binding detail:** [`docs/superpowers/plans/2026-12-14-declarators.md`](../../docs/superpowers/plans/2026-12-14-declarators.md)
 **Created:** 2026-12-14
-**Status:** [~] In Progress
+**Status:** [x] Complete
 
 ## Overview
 
@@ -145,9 +145,38 @@ Orchestrator verification at `2d1e23e` (detached worktree, removed afterwards):
 Gate closure is pending oracle attempt 3 of 3 (the last allowed re-review), scoped to the
 materially changed risks.
 
+### Gate review attempt 3 (2026-12-14) — BLOCKED; Lane O verified at 16194eb; gate CLOSED
+Oracle attempt 3 of 3 (session `ses_d867f8b9fffezppGsuTzur4vX8`) returned BLOCKED on one residual
+blocker: `adopt_expr_sizeof_types` never swept the failing declaration's own initializer and its
+traversal skipped `NODE_CALL`, `NODE_SUBSCRIPT` and `NODE_ACCESS`, so
+`int a = missing + sizeof(int *);` still leaked 72 bytes under ASAN+LSan. It confirmed every other
+attempt-1 and attempt-2 finding closed, ruled the `sizeof sizeof 1` parse-failure leak an
+acceptable recorded known issue, and listed later-pass items (unsigned shift folding not truncating
+to operand width, the block-`extern` mirror composite-prototype divergence, the broader
+parse-failure leak family, never-dispatched nested `if` blocks, pointer relational comparisons).
+Lane O (`ses_d867701c9ffeKNuAeZXaxh2atf`) fixed the blocker in commit `16194eb`
+(`src/semantics.c`, `tools/run_tests.py`; +62/-1): `check_items` sweeps the failing item's own
+`NODE_OBJECT` initializer, the traversal covers `NODE_CALL` / `NODE_SUBSCRIPT` / `NODE_ACCESS`,
+and a new `unit_owns_type()` identity guard keeps adoption idempotent.
+Orchestrator verification at `16194eb` (clean tree, no lane active):
+- Scope: `git show --name-only 16194eb` -> `src/semantics.c`, `tools/run_tests.py`.
+- `make -B` 0; `Frontend.test_spec` / `test_decl` / `test_sizeof` / `test_stmts` 0 each;
+  `make tests` 0 (14 tests); `./scripts/verify_frontend.sh` 0.
+- `./qcc test.c` 0, 494 bytes, 0 stderr bytes, md5 `88bebea0240e586be5d4a188ba99b9df`.
+- 38-fixture four-family sweep against `gcc -std=c99 -pedantic-errors -fsyntax-only`: 35 agree;
+  the only three divergences are the deliberate ones (`int const x;`, `float *p;`,
+  `sizeof sizeof 1`). Every qcc rejection has zero stdout and exactly one located error line.
+- ASAN+UBSAN+LSan (`detect_leaks=1`) over the same fixtures: all six attempt-3 reproducers, the
+  in-body variant and the mirror idempotency pin are clean. Two reports remain, both recorded
+  known issues: `sizeof sizeof 1` (parse-failure class) and the bare expression-statement variant
+  `missing + sizeof(int *);` (`src/semantics.c:1433-1438`).
+
+Oracle attempt 3 was the last allowed re-review, so Task 3.1 is closed on this orchestrator
+verification with the known issues recorded in `.superpowers/sdd/raise-gate-report.md`.
+
 ### Tasks
 
-- [ ] Task 3.1: Run the plan's integration gate — `./scripts/verify_frontend.sh`
+- [x] Task 3.1: Run the plan's integration gate — `./scripts/verify_frontend.sh`
       green; gcc comparison (`gcc -std=c99 -pedantic-errors -fsyntax-only`)
       over every new fixture of the four families; one integration program
       using `unsigned long long` constants, a pointer parameter with a static
@@ -159,17 +188,17 @@ materially changed risks.
 
 ### Verification
 
-- [ ] Every gate command exits 0 with its evidence recorded
-- [ ] No frontend regression: `make -B`, `make tests`, `./qcc test.c`
+- [x] Every gate command exits 0 with its evidence recorded
+- [x] No frontend regression: `make -B`, `make tests`, `./qcc test.c`
 
 ## Final Verification
 
-- [ ] All acceptance criteria in [spec.md](./spec.md) met
-- [ ] Tests passing (`make -B`, `make tests`, `./scripts/verify_frontend.sh`,
+- [x] All acceptance criteria in [spec.md](./spec.md) met
+- [x] Tests passing (`make -B`, `make tests`, `./scripts/verify_frontend.sh`,
       smoke)
-- [ ] `ir-ssa_20261214` Phase 0 gate can now be evaluated against recorded
+- [x] `ir-ssa_20261214` Phase 0 gate can now be evaluated against recorded
       spec types
-- [ ] Ready for review
+- [x] Ready for review
 
 ---
 

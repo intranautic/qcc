@@ -2,7 +2,7 @@
 
 | Status | Track ID | Title | Created | Updated |
 | ------ | -------- | ----- | ------- | ------- |
-| [~] | declarator-raise_20261214 | Declarator and Type-Model Raise | 2026-12-14 | 2026-12-14 |
+| [x] | declarator-raise_20261214 | Declarator and Type-Model Raise | 2026-12-14 | 2026-12-15 |
 | [ ] | arrays-typedef_20261214 | Arrays and Typedef | 2026-12-14 | 2026-12-14 |
 | [ ] | aggregates-enums_20261214 | Aggregates and Enums | 2026-12-14 | 2026-12-14 |
 | [ ] | pp-gaps_20261214 | Preprocessor Gaps | 2026-12-14 | 2026-12-14 |
