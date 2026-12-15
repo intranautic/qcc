@@ -24,6 +24,29 @@ PP_DUMP = os.path.join(REPO, "build", "pp_dump")
 TIMEOUT = 5
 CASE = "case.c"
 
+# A rejection must emit exactly one located diagnostic and nothing else on
+# stdout; sanitizer output means the driver is not clean even when its exit
+# status is positive.
+LOCATED_ERROR = re.compile(r"^\S+:\d+:\d+: error: ")
+SANITIZER_MARK = re.compile(
+    r"(AddressSanitizer|LeakSanitizer|ThreadSanitizer|MemorySanitizer"
+    r"|runtime error:|SUMMARY: UndefinedBehaviorSanitizer)")
+
+
+def _assert_clean_rejection(test, stdout, stderr):
+    test.assertEqual(
+        stdout, "",
+        "expected empty stdout on rejection\nstdout:\n%s\nstderr:\n%s"
+        % (stdout, stderr))
+    located = [ln for ln in stderr.splitlines() if LOCATED_ERROR.match(ln)]
+    test.assertEqual(
+        len(located), 1,
+        "expected exactly one located error line, got %d\nstderr:\n%s"
+        % (len(located), stderr))
+    test.assertNotRegex(
+        stderr, SANITIZER_MARK,
+        "sanitizer output on a rejection\nstderr:\n%s" % stderr)
+
 
 def _probe_sources():
     paths = glob.glob(os.path.join(REPO, "src", "*.c"))
@@ -98,6 +121,8 @@ class Frontend(unittest.TestCase):
                 self.assertEqual(
                     stdout, "",
                     "no successful output expected on stdout\nstderr:\n%s" % stderr)
+            else:
+                _assert_clean_rejection(self, stdout, stderr)
             return
 
         self.assertEqual(
@@ -361,6 +386,7 @@ class Frontend(unittest.TestCase):
                                   text=True, timeout=TIMEOUT)
         self.assertGreater(proc.returncode, 0)
         self.assertIn("renamed.c:5:5: error: expected identifier", proc.stderr)
+        _assert_clean_rejection(self, proc.stdout, proc.stderr)
         # The predefined names are reserved (6.10.8p3).
         self.check("#define __LINE__ 5",
                    error="1:9: error: cannot define or undef a predefined macro")
@@ -709,6 +735,10 @@ class Frontend(unittest.TestCase):
         # Merge and conflict rules follow the recorded types.
         self.check("int g;\nlong g;",
                    error="2:6: error: conflicting types for 'g'")
+        # Only the C99 6.4.4.1p5 suffix set parses; repeated letters or
+        # arbitrary orders are malformed constants.
+        self.check("int x = 1lul;",
+                   error="1:9: error: malformed integer constant '1lul'")
 
     def test_decl(self):
         # Task 10: pointer declarator chains, storage classes (6.2.2) and
@@ -765,6 +795,31 @@ class Frontend(unittest.TestCase):
         self.check("int main(void){extern int x; return 0;}",
                    out=("NODE_OBJECT x #2",
                         "int size=4 align=4 linkage=external duration=static"))
+        # A block-scope `extern` resolves against outer visible bindings
+        # (6.2.2p4): it reuses the file-scope symbol and inherits its
+        # linkage, and compatible repeats in one scope merge.
+        self.check("static int x;\nint main(void){ extern int x; x = 1; return x; }",
+                   out=("NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static",
+                        "NODE_FUNCTION main #2",
+                        "NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static"))
+        self.check("int x;\nint main(void){ extern int x; return x; }",
+                   out=("NODE_OBJECT x #1 int size=4 align=4 linkage=external duration=static",
+                        "NODE_FUNCTION main #2",
+                        "NODE_OBJECT x #1 int size=4 align=4 linkage=external duration=static"))
+        self.check("int main(void){ extern int x; extern int x; return 0; }",
+                   out=("NODE_OBJECT x #2 int size=4 align=4 linkage=external duration=static",
+                        "NODE_OBJECT x #2 int size=4 align=4 linkage=external duration=static"))
+        self.check("static int x;\nint main(void){ extern int x; extern int x; return x; }",
+                   out=("NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static",
+                        "NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static"))
+        # The same-scope clash stays a redeclaration, and the outer
+        # binding's type must stay compatible with the block `extern`.
+        self.check("int main(void){ int x; extern int x; return 0; }",
+                   error="1:35: error: redeclaration of 'x' in the same scope")
+        self.check("static int x;\nint main(void){ extern long x; return 0; }",
+                   error="2:29: error: conflicting types for 'x'")
+        self.check("int main(void){ extern int x; extern long x; return 0; }",
+                   error="1:43: error: conflicting types for 'x'")
         # has_prototype separates the empty parameter list `()` from a
         # prototype: a later prototype refines an earlier `f()` in one
         # direction only (6.7.5.3p14-like composite rule).
@@ -776,6 +831,16 @@ class Frontend(unittest.TestCase):
         self.check("int f();\nint f(void);",
                    out=("NODE_PROTOTYPE f #1 function int params=0 linkage=external duration=static",
                         "NODE_PROTOTYPE f #1 function int params=0 linkage=external duration=static"))
+        # One spec sequence may list several function declarators: each
+        # declarator gets its own prototype node.
+        self.check("int f(), g();",
+                   out=("NODE_PROTOTYPE f #1 function int params=0 linkage=external duration=static",
+                        "NODE_PROTOTYPE g #2 function int params=0 linkage=external duration=static"))
+        self.check("int f(void), g(void);",
+                   out=("NODE_PROTOTYPE f #1", "NODE_PROTOTYPE g #2"))
+        self.check("int f(), g(void), h, *i;",
+                   out=("NODE_PROTOTYPE f #1", "NODE_PROTOTYPE g #2",
+                        "NODE_OBJECT h #3", "NODE_OBJECT i #4"))
         # Mixing static with non-static linkage is an error in both orders
         # for objects; a function redeclared `static` after a visible
         # external declaration is the same 6.2.2p7 violation.
@@ -825,6 +890,21 @@ class Frontend(unittest.TestCase):
                    error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
         self.check("int main(void){int *p; p += 1; return 0;}",
                    error="1:26: error: unsupported operand for '+=': this slice checks int expressions only (unsupported is not invalid C)")
+        # A null pointer constant converts to any object pointer and
+        # `void *` interchanges with object pointers (6.5.16.1p1);
+        # distinct object-pointer chains still reject.
+        self.check("int main(void){int *p = 0; p = 0; return 0;}",
+                   out=("NODE_OBJECT p #2", "NODE_ASSIGN = assign pointer"))
+        self.check("int main(void){int *p; void *v; p = v; v = p; return 0;}",
+                   out=("NODE_OBJECT p #2", "NODE_OBJECT v #3",
+                        "NODE_ASSIGN = assign pointer",
+                        "NODE_ASSIGN = assign pointer"))
+        self.check("int main(void){int *p; void *v; if (p == v) return 1;"
+                   " if (p != v) return 2; if (p == 0) return 3; return 0;}",
+                   out=("NODE_BINARY == eq int", "NODE_BINARY != ne int",
+                        "NODE_BINARY == eq int"))
+        self.check("int main(void){int *p; long *q; p = q; return 0;}",
+                   error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
 
     def test_sizeof(self):
         # Task 11: `sizeof` is a reserved keyword (6.4.1), so it can no
@@ -915,6 +995,10 @@ class Frontend(unittest.TestCase):
                    error="1:47: error: case label is not an integer constant expression")
         self.check("int main(void) { switch (1) { case 1/0: ; } return 0; }",
                    error="1:37: error: case label is not an integer constant expression")
+        # A shift whose count reaches or exceeds the operand width is
+        # outside the constant range (6.5.7p3) and rejects.
+        self.check("int main(void) { switch (1) { case 1 << 100: return 2; } return 0; }",
+                   error="1:38: error: case label is not an integer constant expression")
         self.check("int main(void) { switch (1) { case 1: ; case 1: ; } return 0; }",
                    error="1:41: error: duplicate case value")
         self.check("int main(void) { switch (3) { case 1+2: return 5; case 7-2: return 6; default: return 9; } }",

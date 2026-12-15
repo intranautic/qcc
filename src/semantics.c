@@ -241,13 +241,35 @@ static int types_compatible(const Symbol* existing, Type* type) {
   return 0;
 }
 
-static int type_assignable(Type* dst, Type* src) {
+/* 6.3.2.3p3: an integer constant expression with value 0 converts to a
+ * pointer; casts are out of scope, so only plain constants qualify. */
+static int is_null_ptr_const(const Node* node) {
+  const Token* token;
+
+  if (!node || node->kind != NODE_CONST)
+    return 0;
+  token = node->v.value;
+  return (token && token->spelling && token->cclass != TOKEN_CLASS_CHAR &&
+          !strchr(token->spelling, '.') &&
+          strtoull(token->spelling, NULL, 0) == 0) ? 1 : 0;
+}
+
+static int type_assignable(Type* dst, Type* src, const Node* src_node) {
   if (!dst || !src)
     return 0;
   if (type_iseq(dst, src))
     return 1;
   /* both integer types: converted by the usual arithmetic conversions */
-  return TYPE_IS_INTEGER(dst) && TYPE_IS_INTEGER(src);
+  if (TYPE_IS_INTEGER(dst) && TYPE_IS_INTEGER(src))
+    return 1;
+  /* 6.5.16.1p1: 'void *' converts to and from any object pointer; a null
+   * pointer constant converts to any pointer.  Pointer-to-pointer keeps
+   * the exact chain otherwise. */
+  if ((dst->kind & TYPE_POINTER) && (src->kind & TYPE_POINTER))
+    return (type_isvoid(dst->ty_ptr) || type_isvoid(src->ty_ptr)) ? 1 : 0;
+  if ((dst->kind & TYPE_POINTER) && is_null_ptr_const(src_node))
+    return 1;
+  return 0;
 }
 
 static int is_modifiable(Checker* checker, Node* node) {
@@ -415,21 +437,34 @@ static Type* check_constant(Checker* checker, Node* node) {
     return NULL;
   }
 
-  /* 6.4.4.1p4: an optional unsigned suffix and one or two long suffixes,
-     in either order, follow the digits */
+  /* 6.4.4.1p5: the suffix is one of u, l, ll, ul, lu, ull or llu, with each
+     letter case-insensitive; anything else is a malformed spelling */
   {
-    const char* p;
+    const char* p = end;
+    int lcount = 0;
+    int ucount = 0;
 
-    for (p = end; *p == 'u' || *p == 'U' || *p == 'l' || *p == 'L'; p++) {
-      if (*p == 'u' || *p == 'U')
-        unsigned_suffix++;
-      else
-        longs++;
+    while (*p == 'u' || *p == 'U') {
+      ucount++;
+      p++;
     }
-    if (*p != '\0' || unsigned_suffix > 1 || longs > 2) {
+    while (*p == 'l' || *p == 'L') {
+      lcount++;
+      p++;
+    }
+    if (ucount == 0) {
+      /* l-first form: a single trailing u is also allowed */
+      while (*p == 'u' || *p == 'U') {
+        ucount++;
+        p++;
+      }
+    }
+    if (ucount > 1 || lcount > 2 || *p != '\0') {
       fail_token(checker, token, "malformed integer constant '%s'", spelling);
       return NULL;
     }
+    longs = lcount;
+    unsigned_suffix = ucount;
   }
 
   {
@@ -541,11 +576,32 @@ static Type* check_binary(Checker* checker, Node* node) {
   if (checker->failed)
     return NULL;
 
-  if (!lhs || !rhs || !TYPE_IS_INTEGER(lhs) || !TYPE_IS_INTEGER(rhs)) {
+  if (!lhs || !rhs) {
     fail_token(checker, node->e.op,
       "unsupported operand for '%s': this slice checks int expressions only "
       "(unsupported is not invalid C)", op);
     return NULL;
+  }
+
+  /* 6.5.9: pointers compare for equality with any compatible pointer or a
+   * null pointer constant; other pointer operands stay out of scope. */
+  if (!TYPE_IS_INTEGER(lhs) || !TYPE_IS_INTEGER(rhs)) {
+    int pointer_eq = 0;
+
+    if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0) {
+      int lptr = (lhs->kind & TYPE_POINTER) != 0;
+      int rptr = (rhs->kind & TYPE_POINTER) != 0;
+
+      pointer_eq = (lptr && rptr) ||
+                   (lptr && is_null_ptr_const(node->e.rhs)) ||
+                   (rptr && is_null_ptr_const(node->e.lhs));
+    }
+    if (!pointer_eq) {
+      fail_token(checker, node->e.op,
+        "unsupported operand for '%s': this slice checks int expressions only "
+        "(unsupported is not invalid C)", op);
+      return NULL;
+    }
   }
 
   node->sem_op = binary_opname(op);
@@ -697,17 +753,19 @@ static Type* check_assign(Checker* checker, Node* node) {
     return NULL;
 
   /* plain assignment also moves a pointer value between identical pointer
-   * types; compound operators stay in the integer slice */
+   * types and converts a null pointer constant or 'void *' (6.5.16.1p1);
+   * compound operators stay in the integer slice */
   if (!ltype || !rtype ||
       (!(TYPE_IS_INTEGER(ltype) && TYPE_IS_INTEGER(rtype)) &&
-       !(strcmp(op, "=") == 0 && (ltype->kind & TYPE_POINTER) && (rtype->kind & TYPE_POINTER)))) {
+       !(strcmp(op, "=") == 0 && (ltype->kind & TYPE_POINTER) &&
+         ((rtype->kind & TYPE_POINTER) || is_null_ptr_const(node->e.rhs))))) {
     fail_token(checker, node->e.op,
       "unsupported operand for '%s': this slice checks int expressions only "
       "(unsupported is not invalid C)", op);
     return NULL;
   }
 
-  if (!type_assignable(ltype, rtype)) {
+  if (!type_assignable(ltype, rtype, node->e.rhs)) {
     fail_token(checker, node_token(node->e.rhs),
       "incompatible type '%s' in an assignment to '%s'",
       type_name(rtype), type_name(ltype));
@@ -887,7 +945,8 @@ static int collect_param_types(Checker* checker, Node* params,
  * 'static' with non-static declarations of the same name is an error.
  * Tentative definitions merge into one binding and a second definition is
  * an error.  In a block scope a second declaration of the same name is a
- * redeclaration, except for a compatible function declaration.
+ * redeclaration, except for a compatible function declaration and except
+ * that 'extern' resolves against the prior visible declaration (6.2.2p4).
  */
 static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
                                int kind, int is_parameter, int has_definition,
@@ -949,9 +1008,44 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
       }
     }
 
+    /* 6.2.2p4: a block-scope 'extern' has the linkage of a prior visible
+     * declaration of the same identifier, so repeated compatible 'extern'
+     * declarations in one scope refer to that same binding. */
+    if (storage == 2 && existing->linkage != SYMBOL_LINKAGE_NONE) {
+      compatible = types_compatible(existing, type);
+      if (existing->kind != kind || !compatible) {
+        fail_token(checker, name, "conflicting types for '%s'",
+                   token_text(name));
+        return NULL;
+      }
+      if (compatible == 2)
+        existing->type = type;
+      return existing;
+    }
+
     fail_token(checker, name,
       "redeclaration of '%s' in the same scope", token_text(name));
     return NULL;
+  }
+
+  if (!file_scope && storage == 2) {
+    /* 6.2.2p4: resolve a block-scope 'extern' against the enclosing
+     * declarations and reuse the compatible binding; without one it is a
+     * fresh external binding (6.2.2p5). */
+    Symbol* outer = scope_lookup(scope, (Token *)name);
+
+    if (outer && outer->linkage != SYMBOL_LINKAGE_NONE) {
+      int compatible = types_compatible(outer, type);
+
+      if (outer->kind != kind || !compatible) {
+        fail_token(checker, name, "conflicting types for '%s'",
+                   token_text(name));
+        return NULL;
+      }
+      if (compatible == 2)
+        outer->type = type;
+      return outer;
+    }
   }
 
   symbol = symbol_create(
@@ -1011,10 +1105,14 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
 
   if (is_function) {
     if (type_isfunc(spec_type)) {
-      /* the parser built the function type: gate the return type and the
-         parameter chains on their base types, then adopt the whole type
-         tree into the unit exactly once */
+      /* the parser built the function type: adopt the whole type tree into
+         the unit first so a rejected declaration cannot leak it, then gate
+         the return type and the parameter chains on their base types */
       type = spec_type;
+      if (adopt_decl_type(checker->unit, type) != 0) {
+        fail_node(checker, node, "out of memory");
+        return;
+      }
       if (!base_type_supported(type->ty_func.rtype)) {
         fail_node(checker, node,
           "unsupported declaration specifier '%s': this slice checks int "
@@ -1030,10 +1128,6 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
             type_name(decl_base_type(param->type)));
           return;
         }
-      }
-      if (adopt_decl_type(checker->unit, type) != 0) {
-        fail_node(checker, node, "out of memory");
-        return;
       }
       /* the body checks returns against the return type, not the function */
       spec_type = type->ty_func.rtype;
@@ -1056,18 +1150,19 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       }
     }
   } else {
+    /* adopt the parser-built chain first so a rejected declaration cannot
+       leak it; parameter chains are adopted through the function type that
+       references them, never through the parameter node */
+    type = spec_type;
+    if (!is_parameter && adopt_decl_type(checker->unit, type) != 0) {
+      fail_node(checker, node, "out of memory");
+      return;
+    }
     if (!base_type_supported(spec_type)) {
       fail_node(checker, node,
         "unsupported declaration specifier '%s': this slice checks int "
         "declarations only (unsupported is not invalid C)",
         type_name(decl_base_type(spec_type)));
-      return;
-    }
-    type = spec_type;
-    /* parameter chains are adopted through the function type that
-       references them, never through the parameter node */
-    if (!is_parameter && adopt_decl_type(checker->unit, type) != 0) {
-      fail_node(checker, node, "out of memory");
       return;
     }
   }
@@ -1138,7 +1233,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
 
     if (checker->failed)
       return;
-    if (init && !type_assignable(type, init)) {
+    if (init && !type_assignable(type, init, node->decl.init)) {
       fail_token(checker, node_token(node->decl.init),
         "incompatible initializer type '%s' for '%s'",
         type_name(init), token_text(name));
@@ -1221,11 +1316,18 @@ static int eval_const_expr(Checker* checker, const Node* node,
         if (rhs == 0)
           return eval_const_not(checker, node);
         *out = lhs % rhs;
-      } else if (strcmp(spelling, "<<") == 0)
-        *out = lhs << rhs;
-      else if (strcmp(spelling, ">>") == 0)
+      } else if (strcmp(spelling, "<<") == 0) {
+        /* 6.5.7p3: the shift count must be non-negative and below the
+           width of the promoted left operand; folding a wider count is
+           undefined and not a constant expression */
+        if (rhs < 0 || rhs >= 64)
+          return eval_const_not(checker, node);
+        *out = (long long)((unsigned long long)lhs << rhs);
+      } else if (strcmp(spelling, ">>") == 0) {
+        if (rhs < 0 || rhs >= 64)
+          return eval_const_not(checker, node);
         *out = lhs >> rhs;
-      else if (strcmp(spelling, "&") == 0)
+      } else if (strcmp(spelling, "&") == 0)
         *out = lhs & rhs;
       else if (strcmp(spelling, "^") == 0)
         *out = lhs ^ rhs;
@@ -1308,7 +1410,7 @@ static void check_statement(Checker* checker, Node* node) {
             "return with a value in a function returning 'void'");
           return;
         }
-        if (!type || !type_assignable(checker->return_type, type)) {
+        if (!type || !type_assignable(checker->return_type, type, value)) {
           fail_token(checker, node_token(value),
             "incompatible return type '%s' for a function returning '%s'",
             type_name(type), type_name(checker->return_type));
@@ -1506,12 +1608,41 @@ static void check_statement(Checker* checker, Node* node) {
   }
 }
 
+/*
+ * The first diagnostic stops the walk, but the parser built types for the
+ * items the checker will never visit now.  Sweep those items and adopt
+ * their types, with the types of their nested bodies, so a rejected
+ * declaration earlier in the list cannot strand them (H1).
+ */
+static void adopt_item_types(Checker* checker, Node* node);
+
+static void adopt_chain_types(Checker* checker, Node* node) {
+  for (; node; node = node->next)
+    adopt_item_types(checker, node);
+}
+
+static void adopt_item_types(Checker* checker, Node* node) {
+  if (!node)
+    return;
+  if (node->kind == NODE_OBJECT || node->kind == NODE_PROTOTYPE ||
+      node->kind == NODE_FUNCTION) {
+    if (adopt_decl_type(checker->unit, node->type) == 0 &&
+        node->kind == NODE_FUNCTION && node->decl.body &&
+        node->decl.body->kind == NODE_BLOCK)
+      adopt_chain_types(checker, node->decl.body->c.ifnode);
+  } else if (node->kind == NODE_BLOCK && node->c.ifnode) {
+    adopt_chain_types(checker, node->c.ifnode);
+  }
+}
+
 static void check_items(Checker* checker, Node* items) {
   Node* node;
 
   for (node = items; node; node = node->next) {
-    if (checker->failed)
-      return;
+    if (checker->failed) {
+      adopt_item_types(checker, node);
+      continue;
+    }
 
     switch (node->kind) {
       case NODE_OBJECT:
