@@ -501,6 +501,8 @@ Lexer* lexer_create(void) {
   lexer->pp_count = 0;
   lexer->pp_capacity = 0;
   lexer->pp_index = 0;
+  lexer->pp_source = NULL;
+  lexer->pp_macros = NULL;
   return lexer;
 }
 
@@ -510,6 +512,9 @@ void lexer_destroy(Lexer* lexer) {
     if (lexer->cache)
       token_destroy(lexer->cache);
     lexer_pp_reset(lexer);
+    macro_table_destroy(lexer->pp_macros);
+    lexer->pp_macros = NULL;
+    lexer->pp_source = NULL;
     hashmap_destroy(lexer->keywords);
     hashmap_destroy(lexer->macros);
     list_destroy(lexer->expand);
@@ -705,6 +710,7 @@ int lexer_scan_pp(Lexer* lexer, Source* source) {
     return -1;
 
   lexer_pp_reset(lexer);
+  lexer->pp_source = source;
 
   if (!source->contents)
     source_fill(source);
@@ -846,5 +852,56 @@ const Token* lexer_next_pp(Lexer* lexer) {
   if (!lexer || lexer->pp_index >= lexer->pp_count)
     return NULL;
   return lexer->pp_tokens[lexer->pp_index++];
+}
+
+void lexer_pp_take(Lexer* lexer, Token** tokens, size_t count) {
+  if (!lexer)
+    return;
+
+  for (size_t i = 0; i < lexer->pp_count; ++i)
+    token_destroy(lexer->pp_tokens[i]);
+  free(lexer->pp_tokens);
+
+  lexer->pp_tokens = tokens;
+  lexer->pp_count = count;
+  lexer->pp_capacity = count;
+  lexer->pp_index = 0;
+  return;
+}
+
+int lexer_classify(Lexer* lexer) {
+  if (!lexer)
+    return -1;
+
+  for (size_t i = 0; i < lexer->pp_count; ++i) {
+    Token* tok = lexer->pp_tokens[i];
+    if (!tok)
+      return -1;
+
+    switch (tok->kind) {
+      case TOKEN_PP_IDENTIFIER: tok->cclass = TOKEN_CLASS_IDENT; break;
+      case TOKEN_PP_NUMBER: tok->cclass = TOKEN_CLASS_NUMBER; break;
+      case TOKEN_PP_CHARACTER: tok->cclass = TOKEN_CLASS_CHAR; break;
+      case TOKEN_PP_STRING: tok->cclass = TOKEN_CLASS_STRING; break;
+      case TOKEN_PP_PUNCTUATOR: tok->cclass = TOKEN_CLASS_PUNCT; break;
+      case TOKEN_PP_NEWLINE: tok->cclass = TOKEN_CLASS_NEWLINE; break;
+      default: tok->cclass = TOKEN_CLASS_OTHER; break;
+    }
+
+    /*
+     * Keyword recognition is recorded but does not change the class name:
+     * an identifier that happens to be a C99 keyword still classifies as an
+     * identifier token, which is what the preprocessing probe reports.
+     */
+    tok->is_keyword = false;
+    if (tok->cclass == TOKEN_CLASS_IDENT && lexer->keywords && tok->spelling) {
+      Entry* entry = hashmap_retrieve(lexer->keywords, tok->spelling);
+      /* hashmap_nretrieve compares a prefix, so the length is checked here */
+      if (entry && entry->key && strlen(entry->key) == strlen(tok->spelling))
+        tok->is_keyword = true;
+    }
+  }
+
+  return 0;
 }
 
