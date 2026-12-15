@@ -3,7 +3,7 @@
 **Track ID:** diagnostics_20261214
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-12-14
-**Status:** [ ] Not Started
+**Status:** [x] Complete
 
 ## Overview
 
@@ -16,54 +16,54 @@ its own files.
 
 ### Tasks
 
-- [~] Task 0.1: Read `src/error.c`, `include/qcc/error.h`, `src/logger.c`, `include/qcc/logger.h` and the read-only `src/source.c` / `include/qcc/source.h`, and record how a diagnostic reaches stderr, how the location is carried, and how source text can be obtained. Capture the exact default output as the baseline. No code changes.
+- [x] Task 0.1: Read `src/error.c`, `include/qcc/error.h`, `src/logger.c`, `include/qcc/logger.h` and the read-only `src/source.c` / `include/qcc/source.h`, and record how a diagnostic reaches stderr, how the location is carried, and how source text can be obtained. Capture the exact default output as the baseline. No code changes.
 
 ### Verification
 
-- [ ] Baseline diagnostic output and the extension points recorded in the lane report; no repository file changed.
+- [x] Baseline diagnostic output and the extension points recorded in the lane report; no repository file changed.
 
 ## Phase 1: Opt-in Rendering API
 
 ### Tasks
 
-- [ ] Task 1.1: Add the opt-in caret-rendering API to `include/qcc/error.h` and implement the source-line plus caret/span rendering in `src/error.c`, keeping the first line byte-identical and leaving default behavior unchanged.
-- [ ] Task 1.2: Implement terminal and environment detection (`NO_COLOR`, `TERM`, `isatty` on stderr) so color appears only when rendering is enabled and stderr is a terminal, and add `tests/test_error.c` covering default output, enabled rendering and color suppression.
+- [x] Task 1.1: Add the opt-in caret-rendering API to `include/qcc/error.h` and implement the source-line plus caret/span rendering in `src/error.c`, keeping the first line byte-identical and leaving default behavior unchanged.
+- [x] Task 1.2: Implement terminal and environment detection (`NO_COLOR`, `TERM`, `isatty` on stderr) so color appears only when rendering is enabled and stderr is a terminal, and add `tests/test_error.c` covering default output, enabled rendering and color suppression.
 
 ### Verification
 
-- [ ] Default diagnostic output is byte-identical to the baseline.
-- [ ] Enabled rendering prints the unchanged first line followed by the source line and caret line.
-- [ ] The new unit test builds and passes under the `tests/` convention.
+- [x] Default diagnostic output is byte-identical to the baseline.
+- [x] Enabled rendering prints the unchanged first line followed by the source line and caret line.
+- [x] The new unit test builds and passes under the `tests/` convention.
 
 ## Phase 2: Robustness
 
 ### Tasks
 
-- [ ] Task 2.1: Handle malformed positions (column past end of line, missing source text, unreadable file) by degrading to the unchanged single line with no crash and no partial output, and extend `tests/test_error.c` with those cases.
-- [ ] Task 2.2: Confirm no second diagnostic, no stdout output and no exit-code change occur in any rendering mode.
+- [x] Task 2.1: Handle malformed positions (column past end of line, missing source text, unreadable file) by degrading to the unchanged single line with no crash and no partial output, and extend `tests/test_error.c` with those cases.
+- [x] Task 2.2: Confirm no second diagnostic, no stdout output and no exit-code change occur in any rendering mode.
 
 ### Verification
 
-- [ ] Malformed-position cases produce the unchanged single line and no crash.
-- [ ] No mode writes to stdout or changes an exit code.
+- [x] Malformed-position cases produce the unchanged single line and no crash.
+- [x] No mode writes to stdout or changes an exit code.
 
 ## Phase 3: Gate
 
 ### Tasks
 
-- [ ] Task 3.1: Run the full gate and record evidence: `make -B`, `make tests`, `./qcc test.c` byte-identical, the new unit test, an ASAN+UBSAN build of the touched modules, and a diff check that no file outside the write scope changed.
+- [x] Task 3.1: Run the full gate and record evidence: `make -B`, `make tests`, `./qcc test.c` byte-identical, the new unit test, an ASAN+UBSAN build of the touched modules, and a diff check that no file outside the write scope changed.
 
 ### Verification
 
-- [ ] `make -B` and `make tests` exit 0; `./qcc test.c` output unchanged; in-flight stderr assertions still pass.
-- [ ] No out-of-scope file modified.
+- [x] `make -B` and `make tests` exit 0; `./qcc test.c` output unchanged; in-flight stderr assertions still pass.
+- [x] No out-of-scope file modified.
 
 ## Final Verification
 
-- [ ] All acceptance criteria in `spec.md` met
-- [ ] Tests passing
-- [ ] Documentation updated (if applicable)
-- [ ] Ready for review
+- [x] All acceptance criteria in `spec.md` met
+- [x] Tests passing
+- [x] Documentation updated (if applicable)
+- [x] Ready for review
 
 ---
 

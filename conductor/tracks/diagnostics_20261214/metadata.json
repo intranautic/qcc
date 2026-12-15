@@ -2,17 +2,23 @@
   "id": "diagnostics_20261214",
   "title": "Improved Diagnostics Rendering",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "created": "2026-12-14T00:00:00Z",
   "updated": "2026-12-14T00:00:00Z",
   "phases": {
     "total": 4,
-    "completed": 0
+    "completed": 4
   },
   "tasks": {
     "total": 6,
-    "completed": 0
+    "completed": 6
   },
-  "current_phase": 0,
-  "current_task": "0.1"
+  "current_phase": 3,
+  "current_task": null,
+  "commits": [
+    "596f7df: feat(error): opt-in source-line and caret rendering (diagnostics_20261214)",
+    "2f644d2: feat(error): color the caret line only on terminals (diagnostics_20261214)",
+    "cb6719b: test(error): malformed positions degrade to the single line (diagnostics_20261214)",
+    "5964703: test(error): rendering keeps the single-diagnostic contract (diagnostics_20261214)"
+  ]
 }
