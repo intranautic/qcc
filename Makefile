@@ -1,4 +1,4 @@
-CC         = gcc
+CC         ?= gcc
 MAIN       = qcc
 
 SRC_DIR    = src
