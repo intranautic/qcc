@@ -1,757 +1,1300 @@
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "qcc/parser.h"
-#include "qcc/logger.h"
-#include "qcc/initalloc.h"
+#include "qcc/error.h"
 
 /*
-   only declarations are allowed at a global level, all statements are
-   intraprocedural. parsing in order of decl -> stmt -> expr.
-   */
-/* --- declaration parser signatures --- */
-// declaration:
-//   declaration-specifiers init-declarator-list[opt] ;
-// declaration-specifiers:
-//   storage-class-specifier declaration-specifiers[opt]
-//   type-specifier declaration-specifiers[opt]
-//   type-qualifier declaration-specifiers[opt]
-//   function-specifier declaration-specifiers[opt]
-static Node* parse_decl(Parser* parser) {
-  Token* tok;
-  Node* node = NULL;
-  if (tok = lexer_peek(parser->lexer)) {
-    if (tok->kind == TOKEN_KEYWORD) {
-      switch (tok->value.keyword->kind) {
-        // Storage class specifiers
-        case KWRD_TYPEDEF:
-        case KWRD_EXTERN:
-        case KWRD_STATIC:
-        case KWRD_AUTO:
-        case KWRD_REGISTER:
-          // Type specifiers  
-        case KWRD_VOID:
-        case KWRD_CHAR:
-        case KWRD_SHORT:
-        case KWRD_INT:
-        case KWRD_LONG:
-        case KWRD_FLOAT:
-        case KWRD_DOUBLE:
-        case KWRD_SIGNED:
-        case KWRD_UNSIGNED:
-        case KWRD_STRUCT:
-        case KWRD_UNION:
-        case KWRD_ENUM:
-          lexer_eat(parser->lexer);
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_DECL,
-              .d.spec = tok,
-              .d.init = NULL  // TODO: Parse initializer list
-              });
+ * Recursive descent over the classified preprocessing token sequence held by
+ * the lexer (C99 6.9 translation unit, 6.7 declarations, 6.7.5.3 function
+ * declarators, 6.7.8 initializers, 6.8.2 blocks, 6.9.1 function definitions).
+ *
+ * Tokens stay owned by the lexer and are only borrowed by the nodes.  Every
+ * node is appended to the parser registry exactly once, at allocation, so a
+ * partially built tree is released completely by `parser_destroy`.
+ *
+ * Convention: a parse function returns NULL (or -1) after reporting a located
+ * diagnostic, and `parser->failed` is set; callers must check `parser->failed`
+ * before treating a NULL result as "nothing there".
+ */
 
-          // Expect semicolon
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected semicolon after declaration on line %d\n",
-                tok->line);
-          }
-          break;
-        default:
-          return NULL;
+typedef struct {
+  Node* head;
+  Node* tail;
+} NodeList;
+
+static void list_append(NodeList* list, Node* node) {
+  if (!node)
+    return;
+
+  node->next = NULL;
+  if (list->head)
+    list->tail->next = node;
+  else
+    list->head = node;
+  list->tail = node;
+  return;
+}
+
+/* ------------------------------------------------------------------ */
+/* diagnostics                                                         */
+/* ------------------------------------------------------------------ */
+
+static Source* parser_source(Parser* parser) {
+  return (parser && parser->lexer) ? parser->lexer->pp_source : NULL;
+}
+
+static void parser_fail(Parser* parser, const Token* token,
+                        const char* fmt, ...) {
+  char message[256];
+  va_list args;
+  Source* source = parser_source(parser);
+
+  /* the first diagnostic of a run is the one that matters */
+  if (parser->failed)
+    return;
+
+  va_start(args, fmt);
+  vsnprintf(message, sizeof message, fmt, args);
+  va_end(args);
+
+  if (token)
+    qcc_error_token(source, token, "%s", message);
+  else
+    qcc_error_eof(source, "%s", message);
+
+  parser->failed = 1;
+  return;
+}
+
+/* ------------------------------------------------------------------ */
+/* token cursor                                                        */
+/* ------------------------------------------------------------------ */
+
+static void parser_sync(Parser* parser) {
+  Lexer* lexer = parser->lexer;
+
+  while (parser->index < lexer->pp_count &&
+         lexer->pp_tokens[parser->index]->kind == TOKEN_PP_NEWLINE)
+    parser->index++;
+  return;
+}
+
+static const Token* parser_peek(Parser* parser) {
+  parser_sync(parser);
+  if (parser->index >= parser->lexer->pp_count)
+    return NULL;
+  return parser->lexer->pp_tokens[parser->index];
+}
+
+static const Token* parser_peek_next(Parser* parser) {
+  size_t saved = parser->index;
+  const Token* token;
+
+  parser_sync(parser);
+  if (parser->index >= parser->lexer->pp_count) {
+    parser->index = saved;
+    return NULL;
+  }
+
+  parser->index++;
+  token = parser_peek(parser);
+  parser->index = saved;
+  return token;
+}
+
+static const Token* parser_take(Parser* parser) {
+  const Token* token = parser_peek(parser);
+
+  if (token)
+    parser->index++;
+  return token;
+}
+
+/* last consumed token, newline tokens are ignored */
+static const Token* parser_last(Parser* parser) {
+  Lexer* lexer = parser->lexer;
+  size_t index = parser->index;
+
+  while (index > 0) {
+    index--;
+    if (lexer->pp_tokens[index]->kind != TOKEN_PP_NEWLINE)
+      return lexer->pp_tokens[index];
+  }
+  return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* token classification helpers                                        */
+/* ------------------------------------------------------------------ */
+
+static int tok_is_punct(const Token* token, const char* text) {
+  return token && token->cclass == TOKEN_CLASS_PUNCT && token->spelling &&
+         strcmp(token->spelling, text) == 0;
+}
+
+static int tok_is_keyword(const Token* token, const char* text) {
+  return token && token->is_keyword && token->spelling &&
+         strcmp(token->spelling, text) == 0;
+}
+
+/* an identifier that is not a keyword; identifiers are never assumed to be
+   type names, so this is the only spelling a declarator name may have */
+static int tok_is_ident(const Token* token) {
+  return token && token->cclass == TOKEN_CLASS_IDENT && !token->is_keyword;
+}
+
+static int tok_matches(const Token* token, const char* const* table) {
+  int i;
+
+  if (!token || token->cclass != TOKEN_CLASS_PUNCT || !token->spelling)
+    return 0;
+  for (i = 0; table[i]; i++)
+    if (strcmp(token->spelling, table[i]) == 0)
+      return 1;
+  return 0;
+}
+
+static const char* const decl_specifiers[] = {
+  "void", "char", "short", "int", "long", "float", "double",
+  "signed", "unsigned", "_Bool", NULL
+};
+
+static const char* const assignment_operators[] = {
+  "=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|=", NULL
+};
+
+static const char* const unary_operators[] = {
+  "+", "-", "!", "~", "*", "&", "++", "--", NULL
+};
+
+static int tok_starts_declaration(const Token* token) {
+  int i;
+
+  if (!token || !token->is_keyword || !token->spelling)
+    return 0;
+  for (i = 0; decl_specifiers[i]; i++)
+    if (strcmp(token->spelling, decl_specifiers[i]) == 0)
+      return 1;
+  return 0;
+}
+
+/* 6.7: the declaration specifiers of this slice are a single type specifier */
+static const Token* parse_decl_spec(Parser* parser) {
+  const Token* token = parser_peek(parser);
+
+  if (!tok_starts_declaration(token))
+    return NULL;
+  return parser_take(parser);
+}
+
+static int binary_precedence(const Token* token) {
+  const char* spelling;
+
+  if (!token || token->cclass != TOKEN_CLASS_PUNCT || !token->spelling)
+    return 0;
+
+  spelling = token->spelling;
+  if (strcmp(spelling, "||") == 0) return 1;
+  if (strcmp(spelling, "&&") == 0) return 2;
+  if (strcmp(spelling, "|") == 0) return 3;
+  if (strcmp(spelling, "^") == 0) return 4;
+  if (strcmp(spelling, "&") == 0) return 5;
+  if (strcmp(spelling, "==") == 0 || strcmp(spelling, "!=") == 0) return 6;
+  if (strcmp(spelling, "<") == 0 || strcmp(spelling, ">") == 0 ||
+      strcmp(spelling, "<=") == 0 || strcmp(spelling, ">=") == 0) return 7;
+  if (strcmp(spelling, "<<") == 0 || strcmp(spelling, ">>") == 0) return 8;
+  if (strcmp(spelling, "+") == 0 || strcmp(spelling, "-") == 0) return 9;
+  if (strcmp(spelling, "*") == 0 || strcmp(spelling, "/") == 0 ||
+      strcmp(spelling, "%") == 0) return 10;
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* node registry                                                       */
+/* ------------------------------------------------------------------ */
+
+static void parser_release_nodes(Parser* parser) {
+  ast_destroy_all(parser->nodes, parser->node_count);
+  parser->node_count = 0;
+  return;
+}
+
+static int parser_register(Parser* parser, Node* node) {
+  if (parser->node_count == parser->node_capacity) {
+    size_t capacity = parser->node_capacity ? parser->node_capacity * 2 : 64;
+    Node** nodes = (Node**)realloc(parser->nodes, capacity * sizeof(Node*));
+
+    if (!nodes)
+      return 0;
+    parser->nodes = nodes;
+    parser->node_capacity = capacity;
+  }
+
+  parser->nodes[parser->node_count++] = node;
+  return 1;
+}
+
+static void node_span_end(Node* node, const Token* end) {
+  if (node && end) {
+    node->end_line = end->end_line;
+    node->end_column = end->end_column;
+  }
+  return;
+}
+
+static Node* parser_node(Parser* parser, int kind, const Token* start) {
+  Node* node = (Node*)calloc(1, sizeof(Node));
+
+  if (!node) {
+    parser_fail(parser, start, "out of memory");
+    return NULL;
+  }
+
+  node->kind = kind;
+  if (start) {
+    node->line = start->line;
+    node->column = start->column;
+    node->end_line = start->end_line;
+    node->end_column = start->end_column;
+  }
+
+  if (!parser_register(parser, node)) {
+    free(node);
+    parser_fail(parser, start, "out of memory");
+    return NULL;
+  }
+  return node;
+}
+
+/* ------------------------------------------------------------------ */
+/* expectations                                                        */
+/* ------------------------------------------------------------------ */
+
+static const Token* parser_expect_punct(Parser* parser, const char* text,
+                                        const char* message) {
+  const Token* token = parser_peek(parser);
+
+  if (tok_is_punct(token, text))
+    return parser_take(parser);
+
+  parser_fail(parser, token, "%s", message);
+  return NULL;
+}
+
+static const Token* parser_expect_keyword(Parser* parser, const char* text,
+                                          const char* message) {
+  const Token* token = parser_peek(parser);
+
+  if (tok_is_keyword(token, text))
+    return parser_take(parser);
+
+  parser_fail(parser, token, "%s", message);
+  return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* grammar                                                             */
+/* ------------------------------------------------------------------ */
+
+static Node* parse_expression(Parser* parser);
+static Node* parse_assignment_expression(Parser* parser);
+static Node* parse_conditional_expression(Parser* parser);
+static Node* parse_binary_expression(Parser* parser, int min_precedence);
+static Node* parse_unary_expression(Parser* parser);
+static Node* parse_postfix_expression(Parser* parser);
+static Node* parse_primary_expression(Parser* parser);
+static Node* parse_statement(Parser* parser);
+static Node* parse_block(Parser* parser);
+static int parse_declaration(Parser* parser, const Token* spec, int external,
+                             NodeList* out);
+
+/* 6.7.5.3: the '(' has already been consumed */
+static Node* parse_parameter_list(Parser* parser) {
+  NodeList list = { NULL, NULL };
+  const Token* token = parser_peek(parser);
+
+  if (tok_is_punct(token, ")")) {
+    parser_take(parser);
+    return NULL;
+  }
+
+  /* `(void)` names no parameter at all */
+  if (tok_is_keyword(token, "void") &&
+      tok_is_punct(parser_peek_next(parser), ")")) {
+    parser_take(parser);
+    parser_take(parser);
+    return NULL;
+  }
+
+  for (;;) {
+    const Token* spec;
+    const Token* name;
+    Node* node;
+
+    token = parser_peek(parser);
+    if (!token) {
+      parser_fail(parser, NULL, "expected ')'");
+      return NULL;
+    }
+
+    if (tok_is_punct(token, ")")) {
+      parser_take(parser);
+      return list.head;
+    }
+
+    if (tok_is_punct(token, "...")) {
+      parser_take(parser);
+      continue;
+    }
+
+    spec = parse_decl_spec(parser);
+    if (!spec) {
+      parser_fail(parser, token, "expected parameter declaration");
+      return NULL;
+    }
+
+    name = NULL;
+    token = parser_peek(parser);
+    if (tok_is_ident(token))
+      name = parser_take(parser);
+
+    node = parser_node(parser, NODE_OBJECT, spec);
+    if (!node)
+      return NULL;
+    node->decl.name = name;
+    list_append(&list, node);
+
+    token = parser_peek(parser);
+    if (tok_is_punct(token, ",")) {
+      parser_take(parser);
+      continue;
+    }
+    if (tok_is_punct(token, ")")) {
+      parser_take(parser);
+      node_span_end(node, parser_last(parser));
+      return list.head;
+    }
+
+    if (!token) {
+      parser_fail(parser, NULL, "expected ')'");
+      return NULL;
+    }
+    parser_fail(parser, token, "expected ',' or ')'");
+    return NULL;
+  }
+}
+
+/*
+ * 6.7 / 6.7.8 / 6.9.1: the declaration specifiers have already been consumed
+ * and are passed in as `spec`.  Appends the declared entities to `out`.
+ * Returns 0 on success and -1 after a located diagnostic.
+ */
+static int parse_declaration(Parser* parser, const Token* spec, int external,
+                             NodeList* out) {
+  for (;;) {
+    const Token* name;
+    const Token* token;
+    Node* node;
+
+    token = parser_peek(parser);
+    if (!token) {
+      parser_fail(parser, NULL, "expected identifier");
+      return -1;
+    }
+    if (!tok_is_ident(token)) {
+      parser_fail(parser, token, "expected identifier");
+      return -1;
+    }
+    name = parser_take(parser);
+
+    token = parser_peek(parser);
+
+    /* function declarator: a prototype or, at file scope, a definition */
+    if (tok_is_punct(token, "(")) {
+      Node* params;
+
+      parser_take(parser);
+      params = parse_parameter_list(parser);
+      if (parser->failed)
+        return -1;
+
+      token = parser_peek(parser);
+      if (external && tok_is_punct(token, "{")) {
+        Node* body = parse_block(parser);
+
+        if (parser->failed)
+          return -1;
+
+        node = parser_node(parser, NODE_FUNCTION, spec);
+        if (!node)
+          return -1;
+        node->decl.name = name;
+        node->decl.params = params;
+        node->decl.body = body;
+        node_span_end(node, parser_last(parser));
+        list_append(out, node);
+        /* a definition ends the declaration */
+        return 0;
       }
+
+      if (!tok_is_punct(token, ";")) {
+        parser_fail(parser, token, "expected ';'");
+        return -1;
+      }
+      parser_take(parser);
+
+      node = parser_node(parser, NODE_PROTOTYPE, spec);
+      if (!node)
+        return -1;
+      node->decl.name = name;
+      node->decl.params = params;
+      node_span_end(node, parser_last(parser));
+      list_append(out, node);
+      return 0;
     }
-  }
-  return node;
-}
-/* --- statement parser signatures --- */
-static Node* parse_stmt(Parser* parser);
-/* --- expression parser signatures --- */
-static Node* parse_primary_expr(Parser* parser);
-static Node* parse_postfix_expr(Parser* parser);
-static Node* parse_unary_expr(Parser* parser);
-static Node* parse_binary_expr(Parser* parser);
-static Node* parse_cond_expr(Parser* parser);
-static Node* parse_assign_expr(Parser* parser);
-static Node* parse_expr(Parser* parser);
 
-/* --- parser implementation --- */
-static Node* parse_stmt(Parser* parser) {
-  Token* tok;
-  Node* node = NULL;
-  if (tok = lexer_peek(parser->lexer)) {
-    // Handle compound statement block
-    if (tok->kind == TOKEN_LBRACE) {
-      lexer_eat(parser->lexer); // consume {
+    /* object declarator with an optional scalar initializer */
+    {
+      Node* init = NULL;
 
-      // Create compound statement node
-      node = INIT_ALLOC(Node, {
-          .kind = NODE_BLOCK,
-          .c.ifnode = NULL,  // First statement in block
-          .next = NULL       // Next statement in block
-          });
-
-      Node* current = NULL;
-      Node* stmt = NULL;
-
-      // Parse statements until closing brace
-      while ((tok = lexer_peek(parser->lexer)) && tok->kind != TOKEN_RBRACE) {
-        // Try parsing as declaration first
-        stmt = parse_decl(parser);
-        if (!stmt) {
-          // If not declaration, parse as statement
-          stmt = parse_stmt(parser);
-        }
-
-        if (!stmt) {
-          logger_fatal(-1, "Invalid statement or declaration in compound block on line %d\n", 
-              tok->line);
-        }
-
-        // Add statement to list
-        if (!node->c.ifnode) {
-          node->c.ifnode = stmt;
-          current = stmt;
-        } else {
-          current->next = stmt;
-          current = stmt;
-        }
+      if (tok_is_punct(token, "=")) {
+        parser_take(parser);
+        init = parse_assignment_expression(parser);
+        if (parser->failed)
+          return -1;
       }
 
-      if (!tok || tok->kind != TOKEN_RBRACE) {
-        logger_fatal(-1, "Unclosed compound statement block\n");
-      }
-      lexer_eat(parser->lexer); // consume }
-
-    return node;
+      node = parser_node(parser, NODE_OBJECT, spec);
+      if (!node)
+        return -1;
+      node->decl.name = name;
+      node->decl.init = init;
+      list_append(out, node);
     }
 
-    // handle basic stmts
-    if (tok->kind == TOKEN_KEYWORD) {
-      switch (tok->value.keyword->kind) {
-        // if ( expr ) stmt [ else stmt ]
-        case KWRD_IF:
-          lexer_eat(parser->lexer);
-          if (lexer_advance(parser->lexer) != TOKEN_LPAREN) {
-            logger_fatal(-1, "Expected ( token after if on line %d\n",
-                tok->line);
-          }
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_IF,
-              .c.cond = parse_expr(parser)
-              });
-
-          if (!node->c.cond) {
-            logger_fatal(-1, "Expected expression in if after ( on line %d\n",
-                tok->line);
-          }
-          if (lexer_advance(parser->lexer) != TOKEN_RPAREN) {
-            logger_fatal(-1, "Expected ) token after expr on line %d\n",
-                tok->line);
-          }
-
-          node->c.ifnode = parse_stmt(parser);
-          if (!node->c.ifnode) {
-            logger_fatal(-1, "Expected expr after if statement on line %d\n",
-                tok->line);
-          }
-
-          tok = lexer_peek(parser->lexer);
-          if (tok->kind == TOKEN_KEYWORD) {
-            if (tok->value.keyword->kind == KWRD_ELSE) {
-              lexer_eat(parser->lexer); //advance over else
-              node->c.elnode = parse_stmt(parser);
-            }
-          }
-          break;
-          // case constant-expression : statement
-        case KWRD_CASE:
-          lexer_eat(parser->lexer);
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_CASE,
-              .c.cond = parse_expr(parser)
-              });
-
-          if (lexer_advance(parser->lexer) != TOKEN_COLON) {
-            logger_fatal(-1, "Expected : after case expression on line %d\n",
-                tok->line);
-          }
-
-          node->c.ifnode = parse_stmt(parser);
-          break;
-
-          // default : statement  
-        case KWRD_DEFAULT:
-          lexer_eat(parser->lexer);
-          if (lexer_advance(parser->lexer) != TOKEN_COLON) {
-            logger_fatal(-1, "Expected : after default on line %d\n",
-                tok->line);
-          }
-
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_DEFAULT,
-              .c.ifnode = parse_stmt(parser)
-              });
-          break;
-
-          // switch ( expression ) statement
-        case KWRD_SWITCH:
-          lexer_eat(parser->lexer);
-          if (lexer_advance(parser->lexer) != TOKEN_LPAREN) {
-            logger_fatal(-1, "Expected ( after switch on line %d\n",
-                tok->line);
-          }
-
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_SWITCH,
-              .c.cond = parse_expr(parser)
-              });
-
-          if (lexer_advance(parser->lexer) != TOKEN_RPAREN) {
-            logger_fatal(-1, "Expected ) after switch expression on line %d\n",
-                tok->line);
-          }
-
-          node->c.ifnode = parse_stmt(parser);
-          break;
-
-          // while ( expression ) statement
-        case KWRD_WHILE:
-          lexer_eat(parser->lexer);
-          if (lexer_advance(parser->lexer) != TOKEN_LPAREN) {
-            logger_fatal(-1, "Expected ( after while on line %d\n",
-                tok->line);
-          }
-
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_WHILE,
-              .c.cond = parse_expr(parser)
-              });
-
-          if (lexer_advance(parser->lexer) != TOKEN_RPAREN) {
-            logger_fatal(-1, "Expected ) after while condition on line %d\n",
-                tok->line);
-          }
-
-          node->c.ifnode = parse_stmt(parser);
-          break;
-
-          // do statement while ( expression ) ;
-        case KWRD_DO:
-          lexer_eat(parser->lexer);
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_DO,
-              .c.ifnode = parse_stmt(parser)
-              });
-
-          tok = lexer_get(parser->lexer);
-          if (!tok || tok->kind != TOKEN_KEYWORD || 
-              tok->value.keyword->kind != KWRD_WHILE) {
-            logger_fatal(-1, "Expected while after do statement on line %d\n",
-                tok->line);
-          }
-
-          if (lexer_advance(parser->lexer) != TOKEN_LPAREN) {
-            logger_fatal(-1, "Expected ( after while in do-while on line %d\n",
-                tok->line);
-          }
-
-          node->c.cond = parse_expr(parser);
-
-          if (lexer_advance(parser->lexer) != TOKEN_RPAREN) {
-            logger_fatal(-1, "Expected ) after do-while condition on line %d\n",
-                tok->line);
-          }
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after do-while on line %d\n",
-                tok->line);
-          }
-          break;
-
-
-          // for ( clause-1 ; expression-2 ; expression-3 ) statement
-        case KWRD_FOR:
-          lexer_eat(parser->lexer);
-          if (lexer_advance(parser->lexer) != TOKEN_LPAREN) {
-            logger_fatal(-1, "Expected ( after for on line %d\n",
-                tok->line);
-          }
-
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_FOR,
-              .c.cond = parse_decl(parser)  // Try parsing declaration first
-              });
-
-          if (!node->c.cond) {  // If not a declaration, try expression
-            node->c.cond = parse_expr(parser);
-          }
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after for init on line %d\n",
-                tok->line);
-          }
-
-          // hacky shit when implementing for loop controlling expr
-          // linked list as stmt expressions can be omitted
-          node->c.ifnode = parse_expr(parser);
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after for condition on line %d\n",
-                tok->line);
-          }
-
-          // inc expr
-          node->c.elnode = parse_expr(parser);
-
-          if (lexer_advance(parser->lexer) != TOKEN_RPAREN) {
-            logger_fatal(-1, "Expected ) after for expressions on line %d\n",
-                tok->line);
-          }
-
-          // body node
-          node->next = parse_stmt(parser);
-          break;
-
-          // break ;
-        case KWRD_BREAK:
-          lexer_eat(parser->lexer);
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_BREAK
-              });
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after break on line %d\n",
-                tok->line);
-          }
-          break;
-
-          // continue ;
-        case KWRD_CONTINUE:
-          lexer_eat(parser->lexer);
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_CONTINUE
-              });
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after continue on line %d\n",
-                tok->line);
-          }
-          break;
-
-          // goto identifier ;
-        case KWRD_GOTO:
-          lexer_eat(parser->lexer);
-          tok = lexer_get(parser->lexer);
-          if (!tok || tok->kind != TOKEN_IDENTIFIER) {
-            logger_fatal(-1, "Expected identifier after goto on line %d\n",
-                tok->line);
-          }
-
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_GOTO,
-              .s.symbol = scope_lookup(parser->tabref->current, tok)
-              });
-
-          if (!node->s.symbol) {
-            logger_fatal(-1, "Undefined label in goto on line %d\n",
-                tok->line);
-          }
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after goto on line %d\n",
-                tok->line);
-          }
-          break;
-
-          // return [expression] ;
-        case KWRD_RETURN:
-          lexer_eat(parser->lexer);
-          node = INIT_ALLOC(Node, {
-              .kind = NODE_RETURN,
-              .c.cond = parse_expr(parser)
-              });
-
-          if (lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-            logger_fatal(-1, "Expected ; after return on line %d\n",
-                tok->line);
-          }
-          break;
-
-        default: return NULL;
-      }
+    token = parser_peek(parser);
+    if (tok_is_punct(token, ",")) {
+      parser_take(parser);
+      continue;
     }
-    else {
-      // expression statement default case
-      node = parse_expr(parser);
-
-      if (node && lexer_advance(parser->lexer) != TOKEN_SEMICOLON) {
-        logger_fatal(-1, "Expected semicolon after expr on line %d\n",
-            tok->line);
-      }
+    if (tok_is_punct(token, ";")) {
+      parser_take(parser);
+      node_span_end(node, parser_last(parser));
+      return 0;
     }
+
+    parser_fail(parser, token, "expected ';'");
+    return -1;
   }
-  return node;
 }
 
-// primary-expression:
-//   identifer
-//   constant
-//   string-literal
-//   '(' expression ')' 
-static Node* parse_primary_expr(Parser* parser) {
-  Token* tok;
-  Node* node;
-  if (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      // TODO: implement string lexing and reloc static literal string type
-      case TOKEN_LSTRING: break;
-                          // TODO: perform lookup in symbol table once decl and types are done
-      case TOKEN_IDENTIFIER:
-                          tok = lexer_get(parser->lexer);
-                          Symbol* symref = scope_lookup(parser->tabref->current, tok);
-                          if (!symref)
-                            logger_fatal(-1, "Undeclared identifier on line %d\n", tok->line);
+/* 6.8.2: block scope, `{` is still the current token */
+static Node* parse_block(Parser* parser) {
+  const Token* open = parser_peek(parser);
+  NodeList items = { NULL, NULL };
+  Node* block;
 
-                          node = INIT_ALLOC(Node, {
-                              .kind = NODE_IDENT,
-                              .s.symbol = symref
-                              });
-                          break;
-      case TOKEN_LCHAR:
-                          node = INIT_ALLOC(Node, {
-                              .kind = NODE_CONST,
-                              .v.type = pred_char,
-                              .v.value = lexer_get(parser->lexer)
-                              });
-                          break;
-      case TOKEN_LINTEGER:
-                          node = INIT_ALLOC(Node, {
-                              .kind = NODE_CONST,
-                              .v.type = pred_long,
-                              .v.value = lexer_get(parser->lexer)
-                              });
-                          break;
-      case TOKEN_LFLOAT:
-                          node = INIT_ALLOC(Node, {
-                              .kind = NODE_CONST,
-                              .v.type = pred_double,
-                              .v.value = lexer_get(parser->lexer)
-                              });
-                          break;
-      case TOKEN_LPAREN:
-                          lexer_eat(parser->lexer);
-                          node = parse_expr(parser);
-                          Token* closing = lexer_get(parser->lexer);
-                          if (!closing || closing->kind != TOKEN_RPAREN)
-                            logger_fatal(-1, "Unclosed parenthesis on line %d\n", tok->line);
-                          free(closing);
-                          break;
-      default: return NULL;
+  if (!tok_is_punct(open, "{")) {
+    parser_fail(parser, open, "expected '{'");
+    return NULL;
+  }
+  parser_take(parser);
+
+  block = parser_node(parser, NODE_BLOCK, open);
+  if (!block)
+    return NULL;
+
+  for (;;) {
+    const Token* token = parser_peek(parser);
+    Node* item;
+
+    if (!token) {
+      parser_fail(parser, NULL, "expected '}'");
+      return NULL;
     }
-  }
-  return node;
-}
-
-// postfix-expression:
-//   primary-expression { postfix-operator }
-// postfix-operator:
-//   '[' expression ']'
-//   '(' [ assignment-expression { , assignment-expression } ] ')'
-//   . identifier
-//   -> identifier
-//   ++
-//   --
-static Node* parse_postfix_expr(Parser* parser) {
-  Node* node = parse_primary_expr(parser);
-  Token* tok;
-  if (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      // subscript operation
-      case TOKEN_LBRACKET:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_POSTFIX,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_expr(parser)
-            });
-        tok = lexer_get(parser->lexer);
-        if (!tok || tok->kind != TOKEN_RBRACKET) {
-          logger_fatal(-1, "Unclosed subscript on line %d\n",
-              tok->line);
-        }
-        free(tok);
-        break;
-        // TODO: function call operation
-      case TOKEN_LPAREN: break;
-      case TOKEN_DOT:
-      case TOKEN_ARROW:
-                         node = INIT_ALLOC(Node, {
-                             .kind = NODE_ACCESS,
-                             .e.op = lexer_get(parser->lexer),
-                             .e.lhs = node,
-                             .e.rhs = parse_primary_expr(parser)
-                             });
-                         if (node->e.rhs->e.op->kind != TOKEN_IDENTIFIER) {
-                           logger_fatal(-1, "Member access not an identifier on line %d\n",
-                               node->e.rhs->e.op->line);
-                         }
-                         break;
-      case TOKEN_INC:
-      case TOKEN_DEC:
-                         node = INIT_ALLOC(Node, {
-                             .kind = NODE_POSTFIX,
-                             .e.op = lexer_get(parser->lexer),
-                             .e.lhs = node
-                             });
-                         break;
-      default: break;
-    }
-  }
-  return node;
-}
-
-// unary-expression:
-//   postfix-expression
-//   unary-operator unary-expression
-//   '(' type-name ')' unary-expression
-//   sizeof unary-expression
-//   sizeof ' ( ' type-name ' ) '
-// unary-operator:
-//   one of ++ -- & * + - ~ !
-// TODO: typecast (needs declspec and type parsing)
-// TODO: implement sizeof unary operator parsing
-static Node* parse_unary_expr(Parser* parser) {
-  Node* node;
-  Token* tok;
-  if (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_INC:
-      case TOKEN_DEC:
-        // reference
-      case TOKEN_BAND:
-        // dereference
-      case TOKEN_MUL:
-      case TOKEN_ADD:
-      case TOKEN_SUB:
-      case TOKEN_BNOT:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_UNARY,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = parse_unary_expr(parser)
-            });
-        break;
-      default:
-        node = parse_postfix_expr(parser);
-        break;
-    }
-  }
-  return node;
-}
-
-// binary-expression:
-//   unary-expression { binary-operator unary-expression }
-// binary-operator:
-//   one of || && | ^ & == != < > <= >= << >> + - * / %
-static Node* parse_binary_expr2(Parser* parser) {
-  Node* node = parse_unary_expr(parser);
-  Token* tok;
-  while (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_MUL:
-      case TOKEN_DIV:
-      case TOKEN_MOD:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_BINARY,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_unary_expr(parser)
-            });
-        break;
-      default: return node;
-    }
-  }
-  return node;
-}
-
-static Node* parse_binary_expr(Parser* parser) {
-  Node* node = parse_binary_expr2(parser);
-  Token* tok;
-  while (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_ADD:
-      case TOKEN_SUB:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_BINARY,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_binary_expr2(parser)
-            });
-        break;
-      default: return node;
-    }
-  }
-  return node;
-}
-
-static Node* parse_relational_expr(Parser* parser) {
-  Node* node = parse_binary_expr(parser);
-  Token* tok;
-  while (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_EQ:
-      case TOKEN_NE:
-      case TOKEN_LT:
-      case TOKEN_GT:
-      case TOKEN_LTE:
-      case TOKEN_GTE:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_BINARY,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_binary_expr(parser)
-            });
-        break;
-      default: return node;
-    }
-  }
-  return node;
-}
-
-static Node* parse_bitwise_expr(Parser* parser) {
-  Node* node = parse_relational_expr(parser);
-  Token* tok;
-  while (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_BOR:
-      case TOKEN_BAND:
-      case TOKEN_BNOT:
-      case TOKEN_BLSHIFT:
-      case TOKEN_BRSHIFT:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_BINARY,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_relational_expr(parser)
-            });
-        break;
-      default: return node;
-    }
-  }
-  return node;
-}
-
-static Node* parse_logic_expr(Parser* parser) {
-  Node* node = parse_bitwise_expr(parser);
-  Token* tok;
-  while (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_LOR:
-      case TOKEN_LAND:
-      case TOKEN_LNOT:
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_BINARY,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_bitwise_expr(parser)
-            });
-        break;
-      default: return node;
-    }
-  }
-  return node;
-}
-
-// conditional-expression:
-//   binary-expression [ ? expression : conditional-expression ]
-static Node* parse_cond_expr(Parser* parser) {
-  Node* node = parse_logic_expr(parser);
-  Token* tok = lexer_peek(parser->lexer);
-  if (tok && tok->kind == TOKEN_QUESTION) {
-    lexer_eat(parser->lexer);
-    Node* lhs = parse_expr(parser);
-    tok = lexer_get(parser->lexer);
-    if (!tok || tok->kind != TOKEN_COLON)
-      logger_fatal(-1, "Invalid ternary expression at line %d\n", tok->line);
-    free(tok);
-
-    node = INIT_ALLOC(Node, {
-        .kind = NODE_TERNARY,
-        .c.cond = node,
-        .c.ifnode = lhs,
-        .c.elnode = parse_cond_expr(parser)
-        });
-  }
-  return node;
-}
-
-// assignment-expression:
-//   conditional-expression
-//   unary-expression assign-operator assignment-expression
-// assign-operator:
-//   one of = += -= *= /= %= <<= >>= &= &= I=
-static Node* parse_assign_expr(Parser* parser) {
-  Node* node = parse_cond_expr(parser);
-  Token* tok;
-  if (tok = lexer_peek(parser->lexer)) {
-    switch (tok->kind) {
-      case TOKEN_ASSIGN:
-      case TOKEN_ASGN_ADD:
-      case TOKEN_ASGN_SUB:
-      case TOKEN_ASGN_MUL:
-      case TOKEN_ASGN_DIV:
-      case TOKEN_ASGN_MOD:
-      case TOKEN_ASGN_BAND:
-      case TOKEN_ASGN_BOR:
-      case TOKEN_ASGN_BXOR:
-      case TOKEN_ASGN_BLSHIFT:
-      case TOKEN_ASGN_BRSHIFT:
-        lexer_eat(parser->lexer);
-        node = INIT_ALLOC(Node, {
-            .kind = NODE_ASSIGN,
-            .e.op = lexer_get(parser->lexer),
-            .e.lhs = node,
-            .e.rhs = parse_assign_expr(parser)
-            });
-        break;
-      default: return node;
-    }
-  }
-  return node;
-}
-
-// expression:
-//   assignment-expression { , assignment-expression }
-static Node* parse_expr(Parser* parser) {
-  Node* node = parse_assign_expr(parser);
-  Token* tok;
-  //TODO: broken
-  while (tok = lexer_peek(parser->lexer)) {
-    if (tok->kind == TOKEN_COMMA) {
-      node = INIT_ALLOC(Node, {
-          .kind = NODE_BINARY,
-          .e.op = lexer_get(parser->lexer),
-          .e.lhs = node,
-          .e.rhs = parse_assign_expr(parser)
-          });
-    } else
+    if (tok_is_punct(token, "}")) {
+      parser_take(parser);
       break;
+    }
+
+    if (tok_starts_declaration(token)) {
+      const Token* spec = parse_decl_spec(parser);
+
+      if (!spec) {
+        parser_fail(parser, token, "expected declaration specifier");
+        return NULL;
+      }
+      if (parse_declaration(parser, spec, 0, &items) != 0)
+        return NULL;
+      continue;
+    }
+
+    item = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+    list_append(&items, item);
   }
+
+  block->c.ifnode = items.head;
+  node_span_end(block, parser_last(parser));
+  return block;
+}
+
+static Node* parse_statement(Parser* parser) {
+  const Token* token = parser_peek(parser);
+  const Token* keyword;
+  Node* node;
+
+  if (!token) {
+    parser_fail(parser, NULL, "expected statement");
+    return NULL;
+  }
+
+  if (tok_is_punct(token, "{"))
+    return parse_block(parser);
+
+  /* null statement */
+  if (tok_is_punct(token, ";")) {
+    parser_take(parser);
+    return parser_node(parser, NODE_BLOCK, token);
+  }
+
+  if (tok_is_keyword(token, "if")) {
+    Node* cond;
+    Node* then_statement;
+    Node* else_statement = NULL;
+
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, "(", "expected '('"))
+      return NULL;
+    cond = parse_expression(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ")", "expected ')'"))
+      return NULL;
+    then_statement = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    token = parser_peek(parser);
+    if (tok_is_keyword(token, "else")) {
+      parser_take(parser);
+      else_statement = parse_statement(parser);
+      if (parser->failed)
+        return NULL;
+    }
+
+    node = parser_node(parser, NODE_IF, keyword);
+    if (!node)
+      return NULL;
+    node->c.cond = cond;
+    node->c.ifnode = then_statement;
+    node->c.elnode = else_statement;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "while")) {
+    Node* cond;
+    Node* body;
+
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, "(", "expected '('"))
+      return NULL;
+    cond = parse_expression(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ")", "expected ')'"))
+      return NULL;
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_WHILE, keyword);
+    if (!node)
+      return NULL;
+    node->c.cond = cond;
+    node->c.ifnode = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "do")) {
+    Node* body;
+    Node* cond;
+
+    keyword = parser_take(parser);
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_keyword(parser, "while", "expected 'while'"))
+      return NULL;
+    if (!parser_expect_punct(parser, "(", "expected '('"))
+      return NULL;
+    cond = parse_expression(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ")", "expected ')'"))
+      return NULL;
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+
+    node = parser_node(parser, NODE_DO, keyword);
+    if (!node)
+      return NULL;
+    node->c.cond = cond;
+    node->c.ifnode = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "for")) {
+    Node* init = NULL;
+    Node* cond = NULL;
+    Node* step = NULL;
+    Node* body;
+
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, "(", "expected '('"))
+      return NULL;
+
+    token = parser_peek(parser);
+    if (tok_is_punct(token, ";")) {
+      parser_take(parser);
+    } else if (tok_starts_declaration(token)) {
+      NodeList declarations = { NULL, NULL };
+      const Token* spec = parse_decl_spec(parser);
+
+      if (!spec) {
+        parser_fail(parser, token, "expected declaration specifier");
+        return NULL;
+      }
+      if (parse_declaration(parser, spec, 0, &declarations) != 0)
+        return NULL;
+      init = declarations.head;
+    } else {
+      init = parse_expression(parser);
+      if (parser->failed)
+        return NULL;
+      if (!parser_expect_punct(parser, ";", "expected ';'"))
+        return NULL;
+    }
+
+    token = parser_peek(parser);
+    if (!tok_is_punct(token, ";")) {
+      cond = parse_expression(parser);
+      if (parser->failed)
+        return NULL;
+    }
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+
+    token = parser_peek(parser);
+    if (!tok_is_punct(token, ")")) {
+      step = parse_expression(parser);
+      if (parser->failed)
+        return NULL;
+    }
+    if (!parser_expect_punct(parser, ")", "expected ')'"))
+      return NULL;
+
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_FOR, keyword);
+    if (!node)
+      return NULL;
+    node->loop.init = init;
+    node->loop.cond = cond;
+    node->loop.step = step;
+    node->loop.body = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "switch")) {
+    Node* cond;
+    Node* body;
+
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, "(", "expected '('"))
+      return NULL;
+    cond = parse_expression(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ")", "expected ')'"))
+      return NULL;
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_SWITCH, keyword);
+    if (!node)
+      return NULL;
+    node->c.cond = cond;
+    node->c.ifnode = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "case")) {
+    Node* value;
+    Node* body;
+
+    keyword = parser_take(parser);
+    value = parse_conditional_expression(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ":", "expected ':'"))
+      return NULL;
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_CASE, keyword);
+    if (!node)
+      return NULL;
+    node->c.cond = value;
+    node->c.ifnode = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "default")) {
+    Node* body;
+
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, ":", "expected ':'"))
+      return NULL;
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_DEFAULT, keyword);
+    if (!node)
+      return NULL;
+    node->c.ifnode = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "break")) {
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+    return parser_node(parser, NODE_BREAK, keyword);
+  }
+
+  if (tok_is_keyword(token, "continue")) {
+    keyword = parser_take(parser);
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+    return parser_node(parser, NODE_CONTINUE, keyword);
+  }
+
+  if (tok_is_keyword(token, "return")) {
+    Node* value = NULL;
+
+    keyword = parser_take(parser);
+    token = parser_peek(parser);
+    if (!tok_is_punct(token, ";")) {
+      value = parse_expression(parser);
+      if (parser->failed)
+        return NULL;
+    }
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+
+    node = parser_node(parser, NODE_RETURN, keyword);
+    if (!node)
+      return NULL;
+    node->c.cond = value;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "goto")) {
+    const Token* name;
+
+    keyword = parser_take(parser);
+    name = parser_peek(parser);
+    if (!tok_is_ident(name)) {
+      parser_fail(parser, name, "expected identifier");
+      return NULL;
+    }
+    parser_take(parser);
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+
+    node = parser_node(parser, NODE_GOTO, keyword);
+    if (!node)
+      return NULL;
+    node->label = name;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  /* labeled statement: an identifier followed by ':' */
+  if (tok_is_ident(token) && tok_is_punct(parser_peek_next(parser), ":")) {
+    const Token* name = parser_take(parser);
+    Node* body;
+
+    parser_take(parser);
+    body = parse_statement(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_LABEL, name);
+    if (!node)
+      return NULL;
+    node->label = name;
+    node->c.ifnode = body;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  /* expression statement */
+  {
+    Node* value = parse_expression(parser);
+
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ";", "expected ';'"))
+      return NULL;
+
+    node = parser_node(parser, NODE_EXPR, token);
+    if (!node)
+      return NULL;
+    node->c.cond = value;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+}
+
+static Node* parse_primary_expression(Parser* parser) {
+  const Token* token = parser_peek(parser);
+  const Token* taken;
+  Node* node;
+
+  if (!token) {
+    parser_fail(parser, NULL, "expected expression");
+    return NULL;
+  }
+
+  if (tok_is_punct(token, "(")) {
+    Node* inner;
+
+    parser_take(parser);
+    inner = parse_expression(parser);
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ")", "expected ')'"))
+      return NULL;
+    return inner;
+  }
+
+  if (tok_is_ident(token)) {
+    taken = parser_take(parser);
+    node = parser_node(parser, NODE_IDENT, taken);
+    if (!node)
+      return NULL;
+    node->ident.name = taken;
+    return node;
+  }
+
+  if (token->cclass == TOKEN_CLASS_NUMBER ||
+      token->cclass == TOKEN_CLASS_CHAR) {
+    taken = parser_take(parser);
+    node = parser_node(parser, NODE_CONST, taken);
+    if (!node)
+      return NULL;
+    node->v.value = taken;
+    return node;
+  }
+
+  if (token->cclass == TOKEN_CLASS_STRING) {
+    taken = parser_take(parser);
+    node = parser_node(parser, NODE_STRING, taken);
+    if (!node)
+      return NULL;
+    node->v.value = taken;
+    return node;
+  }
+
+  parser_fail(parser, token, "expected expression");
+  return NULL;
+}
+
+static Node* parse_postfix_expression(Parser* parser) {
+  Node* expression = parse_primary_expression(parser);
+
+  if (parser->failed)
+    return NULL;
+
+  for (;;) {
+    const Token* token = parser_peek(parser);
+    const Token* taken;
+    Node* node;
+
+    if (!token)
+      break;
+
+    if (tok_is_punct(token, "(")) {
+      NodeList arguments = { NULL, NULL };
+
+      taken = parser_take(parser);
+      if (!tok_is_punct(parser_peek(parser), ")")) {
+        for (;;) {
+          Node* argument = parse_assignment_expression(parser);
+
+          if (parser->failed)
+            return NULL;
+          list_append(&arguments, argument);
+
+          token = parser_peek(parser);
+          if (tok_is_punct(token, ",")) {
+            parser_take(parser);
+            continue;
+          }
+          break;
+        }
+      }
+      if (!parser_expect_punct(parser, ")", "expected ')'"))
+        return NULL;
+
+      node = parser_node(parser, NODE_CALL, taken);
+      if (!node)
+        return NULL;
+      node->f.name = expression;
+      node->f.args = arguments.head;
+      node_span_end(node, parser_last(parser));
+      expression = node;
+      continue;
+    }
+
+    if (tok_is_punct(token, "[")) {
+      Node* index;
+
+      taken = parser_take(parser);
+      index = parse_expression(parser);
+      if (parser->failed)
+        return NULL;
+      if (!parser_expect_punct(parser, "]", "expected ']'"))
+        return NULL;
+
+      node = parser_node(parser, NODE_SUBSCRIPT, taken);
+      if (!node)
+        return NULL;
+      node->e.op = taken;
+      node->e.lhs = expression;
+      node->e.rhs = index;
+      node_span_end(node, parser_last(parser));
+      expression = node;
+      continue;
+    }
+
+    if (tok_is_punct(token, ".") || tok_is_punct(token, "->")) {
+      const Token* member;
+
+      taken = parser_take(parser);
+      member = parser_peek(parser);
+      if (!tok_is_ident(member)) {
+        parser_fail(parser, member, "expected identifier");
+        return NULL;
+      }
+      parser_take(parser);
+
+      node = parser_node(parser, NODE_ACCESS, taken);
+      if (!node)
+        return NULL;
+      node->access.op = taken;
+      node->access.object = expression;
+      node->access.member = member;
+      node_span_end(node, parser_last(parser));
+      expression = node;
+      continue;
+    }
+
+    if (tok_is_punct(token, "++") || tok_is_punct(token, "--")) {
+      taken = parser_take(parser);
+
+      node = parser_node(parser, NODE_POSTFIX, taken);
+      if (!node)
+        return NULL;
+      node->e.op = taken;
+      node->e.lhs = expression;
+      node_span_end(node, parser_last(parser));
+      expression = node;
+      continue;
+    }
+
+    break;
+  }
+
+  return expression;
+}
+
+static Node* parse_unary_expression(Parser* parser) {
+  const Token* token = parser_peek(parser);
+  const Token* taken;
+  Node* operand;
+  Node* node;
+
+  if (!token) {
+    parser_fail(parser, NULL, "expected expression");
+    return NULL;
+  }
+
+  if (tok_matches(token, unary_operators)) {
+    taken = parser_take(parser);
+    operand = parse_unary_expression(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_UNARY, taken);
+    if (!node)
+      return NULL;
+    node->e.op = taken;
+    node->e.lhs = operand;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  if (tok_is_keyword(token, "sizeof")) {
+    taken = parser_take(parser);
+    operand = parse_unary_expression(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_SIZEOF, taken);
+    if (!node)
+      return NULL;
+    node->e.op = taken;
+    node->e.lhs = operand;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+
+  return parse_postfix_expression(parser);
+}
+
+static Node* parse_binary_expression(Parser* parser, int min_precedence) {
+  Node* lhs = parse_unary_expression(parser);
+
+  if (parser->failed)
+    return NULL;
+
+  for (;;) {
+    const Token* token = parser_peek(parser);
+    int precedence = binary_precedence(token);
+    Node* rhs;
+    Node* node;
+
+    if (precedence == 0 || precedence < min_precedence)
+      break;
+
+    parser_take(parser);
+    rhs = parse_binary_expression(parser, precedence + 1);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_BINARY, token);
+    if (!node)
+      return NULL;
+    node->e.op = token;
+    node->e.lhs = lhs;
+    node->e.rhs = rhs;
+    node_span_end(node, parser_last(parser));
+    lhs = node;
+  }
+
+  return lhs;
+}
+
+static Node* parse_conditional_expression(Parser* parser) {
+  Node* condition = parse_binary_expression(parser, 1);
+  const Token* token;
+  Node* node;
+
+  if (parser->failed)
+    return NULL;
+
+  token = parser_peek(parser);
+  if (!tok_is_punct(token, "?"))
+    return condition;
+
+  parser_take(parser);
+  {
+    Node* then_expression = parse_expression(parser);
+    Node* else_expression;
+
+    if (parser->failed)
+      return NULL;
+    if (!parser_expect_punct(parser, ":", "expected ':'"))
+      return NULL;
+    else_expression = parse_conditional_expression(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_TERNARY, token);
+    if (!node)
+      return NULL;
+    node->c.cond = condition;
+    node->c.ifnode = then_expression;
+    node->c.elnode = else_expression;
+    node_span_end(node, parser_last(parser));
+    return node;
+  }
+}
+
+static Node* parse_assignment_expression(Parser* parser) {
+  Node* lhs = parse_conditional_expression(parser);
+  const Token* token;
+  const Token* op;
+  Node* rhs;
+  Node* node;
+
+  if (parser->failed)
+    return NULL;
+
+  token = parser_peek(parser);
+  if (!tok_matches(token, assignment_operators))
+    return lhs;
+
+  op = parser_take(parser);
+  rhs = parse_assignment_expression(parser);
+  if (parser->failed)
+    return NULL;
+
+  node = parser_node(parser, NODE_ASSIGN, op);
+  if (!node)
+    return NULL;
+  node->e.op = op;
+  node->e.lhs = lhs;
+  node->e.rhs = rhs;
+  node_span_end(node, parser_last(parser));
   return node;
 }
 
-/* --- public parser api --- */
+static Node* parse_expression(Parser* parser) {
+  Node* lhs = parse_assignment_expression(parser);
+
+  if (parser->failed)
+    return NULL;
+
+  for (;;) {
+    const Token* token = parser_peek(parser);
+    Node* rhs;
+    Node* node;
+
+    if (!tok_is_punct(token, ","))
+      break;
+
+    parser_take(parser);
+    rhs = parse_assignment_expression(parser);
+    if (parser->failed)
+      return NULL;
+
+    node = parser_node(parser, NODE_BINARY, token);
+    if (!node)
+      return NULL;
+    node->e.op = token;
+    node->e.lhs = lhs;
+    node->e.rhs = rhs;
+    node_span_end(node, parser_last(parser));
+    lhs = node;
+  }
+
+  return lhs;
+}
+
+/* ------------------------------------------------------------------ */
+/* api                                                                 */
+/* ------------------------------------------------------------------ */
+
 Parser* parser_create(Lexer* lexer, Symtab* tabref) {
-  Parser* parser = (Parser *)malloc(sizeof(Parser));
+  Parser* parser = (Parser*)calloc(1, sizeof(Parser));
+
+  if (!parser)
+    return NULL;
+
   parser->lexer = lexer;
   parser->tabref = tabref;
-  parser->local = NULL;
   return parser;
 }
 
 void parser_destroy(Parser* parser) {
-  if (parser)
-    free(parser);
+  if (!parser)
+    return;
+
+  parser_release_nodes(parser);
+  free(parser->nodes);
+  parser->nodes = NULL;
+  parser->node_capacity = 0;
+  free(parser);
+  return;
 }
 
 Node* parser_run(Parser* parser) {
-  return parse_stmt(parser);
+  NodeList items = { NULL, NULL };
+  const Token* start;
+  Node* unit;
+
+  if (!parser || !parser->lexer)
+    return NULL;
+
+  /* a previous run's tree is released here, exactly once */
+  parser_release_nodes(parser);
+  parser->index = 0;
+  parser->failed = 0;
+
+  start = parser_peek(parser);
+  unit = parser_node(parser, NODE_TRANSLATION_UNIT, start);
+  if (!unit)
+    return NULL;
+
+  for (;;) {
+    const Token* token = parser_peek(parser);
+    const Token* spec;
+    size_t before;
+
+    /* end of the translation unit */
+    if (!token)
+      break;
+
+    if (!tok_starts_declaration(token)) {
+      parser_fail(parser, token, "expected external declaration");
+      return NULL;
+    }
+
+    before = parser->index;
+    spec = parse_decl_spec(parser);
+    if (!spec) {
+      parser_fail(parser, token, "expected external declaration");
+      return NULL;
+    }
+
+    if (parse_declaration(parser, spec, 1, &items) != 0)
+      return NULL;
+
+    /* every external declaration must consume at least one token */
+    if (parser->index == before) {
+      parser_fail(parser, token, "expected external declaration");
+      return NULL;
+    }
+  }
+
+  /* an empty translation unit is not a translation unit */
+  if (!items.head) {
+    parser_fail(parser, NULL, "expected external declaration");
+    return NULL;
+  }
+
+  unit->decl.body = items.head;
+  node_span_end(unit, parser_last(parser));
+  return unit;
 }
