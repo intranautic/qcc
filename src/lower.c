@@ -2032,6 +2032,8 @@ static IrValue lower_call(Lower *l, Node *node) {
       if (l->failed) { free(vals); return ir_none(); }
       if (fixed)
         v = convert_value(l, v, ftype->param_types[k], arg);
+      else if (v.type == IR_S)
+        v = convert_value(l, v, pred_double, arg);
       if (l->failed) { free(vals); return ir_none(); }
       vals[idx] = v;
     }

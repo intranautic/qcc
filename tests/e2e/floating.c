@@ -29,5 +29,9 @@ int main(void) {
   printf("%.2f %.2f %d %u %.2f %.2f %.1f %.1f %.1f\n",
     lerp(1.0, 3.0, 0.25), (double)scale(f), i, u, back, t,
     g, (double)gf, ga[2]);
+  {
+    float fv = 1.25f;
+    printf("var %.2f %.2f\n", fv, fv + 0.5f);
+  }
   return 0;
 }
