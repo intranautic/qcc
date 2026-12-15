@@ -60,7 +60,7 @@ context pass and removal of the O(n) spec scan.
 
 ### Tasks
 
-- [ ] Task 2.1 (SDD Task 11, Lane K): `sizeof` and shift typing — `sizeof`
+- [x] Task 2.1 (SDD Task 11, Lane K): `sizeof` and shift typing — `sizeof`
       added to the keyword table (`int sizeof;` rejects); unary parse of
       `sizeof (type-name)` and `sizeof expr` with `NODE_SIZEOF`; checker folds
       to the target size with `unsigned long` type; `sizeof sizeof 1` and
