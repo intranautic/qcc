@@ -329,6 +329,8 @@ static Node* parse_parameter_list(Parser* parser) {
     return NULL;
   }
 
+  int after_comma = 0;
+
   for (;;) {
     const Token* spec;
     const Token* name;
@@ -341,13 +343,17 @@ static Node* parse_parameter_list(Parser* parser) {
     }
 
     if (tok_is_punct(token, ")")) {
+      if (after_comma) {
+        parser_fail(parser, token, "expected parameter declaration");
+        return NULL;
+      }
       parser_take(parser);
       return list.head;
     }
 
     if (tok_is_punct(token, "...")) {
-      parser_take(parser);
-      continue;
+      parser_fail(parser, token, "unsupported variadic parameter list");
+      return NULL;
     }
 
     spec = parse_decl_spec(parser);
@@ -370,6 +376,7 @@ static Node* parse_parameter_list(Parser* parser) {
     token = parser_peek(parser);
     if (tok_is_punct(token, ",")) {
       parser_take(parser);
+      after_comma = 1;
       continue;
     }
     if (tok_is_punct(token, ")")) {
@@ -423,7 +430,22 @@ static int parse_declaration(Parser* parser, const Token* spec, int external,
 
       token = parser_peek(parser);
       if (external && tok_is_punct(token, "{")) {
-        Node* body = parse_block(parser);
+        Node* body;
+        const Node* param;
+
+        /* 6.9.1: every parameter of a definition is named and bound */
+        for (param = params; param; param = param->next) {
+          if (!param->decl.name) {
+            if (!parser->failed) {
+              qcc_error_source(parser_source(parser), param->line,
+                               param->column, "parameter name omitted");
+              parser->failed = 1;
+            }
+            return -1;
+          }
+        }
+
+        body = parse_block(parser);
 
         if (parser->failed)
           return -1;
