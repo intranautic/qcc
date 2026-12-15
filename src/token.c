@@ -20,6 +20,7 @@ Token* token_create(int kind, char* loc, int line, int length) {
   token->end_column = 0;
   token->leading_space = false;
   token->line_start = false;
+  token->origin = NULL;
   token->cclass = TOKEN_CLASS_NONE;
   token->is_keyword = false;
   return token;

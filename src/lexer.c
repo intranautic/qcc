@@ -503,6 +503,9 @@ Lexer* lexer_create(void) {
   lexer->pp_index = 0;
   lexer->pp_source = NULL;
   lexer->pp_macros = NULL;
+  lexer->include_depth = 0;
+  lexer->include_paths = NULL;
+  lexer->pending = NULL;
   return lexer;
 }
 
@@ -520,6 +523,17 @@ void lexer_destroy(Lexer* lexer) {
     list_destroy(lexer->expand);
     while ((tmp = list_fpop(&lexer->sources)) != (void *)-1)
       source_destroy(tmp);
+    /* header paths outlive the sources that borrowed them */
+    while ((tmp = list_fpop(&lexer->include_paths)) != (void *)-1)
+      free(tmp);
+    while (lexer->pending) {
+      struct include_pending* next = lexer->pending->next;
+      for (size_t i = 0; i < lexer->pending->count; ++i)
+        token_destroy(lexer->pending->items[i]);
+      free(lexer->pending->items);
+      free(lexer->pending);
+      lexer->pending = next;
+    }
     free(lexer);
   }
   return;
@@ -786,6 +800,7 @@ int lexer_scan_pp(Lexer* lexer, Source* source) {
       source_position(source, tok->phys_end, &tok->end_line, &tok->end_column);
       tok->leading_space = space;
       tok->line_start = line_start;
+      tok->origin = source;
       if (lexer_pp_push(lexer, tok) != 0) {
         token_destroy(tok);
         return source_error(source, 1, 1, "out of memory while scanning");
@@ -883,6 +898,7 @@ int lexer_scan_pp(Lexer* lexer, Source* source) {
     source_position(source, tok->phys_end, &tok->end_line, &tok->end_column);
     tok->leading_space = space;
     tok->line_start = line_start;
+    tok->origin = source;
     if (lexer_pp_push(lexer, tok) != 0) {
       token_destroy(tok);
       return source_error(source, 1, 1, "out of memory while scanning");
@@ -917,9 +933,21 @@ void lexer_pp_take(Lexer* lexer, Token** tokens, size_t count) {
   return;
 }
 
+/*
+ * Splice the preprocessed header streams recorded by include_process into
+ * the installed scan, at the newline their #include line marked.  Lives in
+ * include.c; the prototype stays local because no header of this task's
+ * file list owns it.
+ */
+extern int include_splice(Lexer* lexer);
+
 int lexer_classify(Lexer* lexer) {
   if (!lexer)
     return -1;
+
+  int spliced = include_splice(lexer);
+  if (spliced != 0)
+    return spliced;
 
   for (size_t i = 0; i < lexer->pp_count; ++i) {
     Token* tok = lexer->pp_tokens[i];

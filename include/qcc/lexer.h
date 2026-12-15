@@ -26,6 +26,25 @@ struct lexer {
   size_t pp_index;
   Source* pp_source;      /* borrowed source of the current pp scan */
   MacroTable* pp_macros;  /* object-like macro table filled by preprocess_run */
+
+  /* include machinery (include.c): nesting depth, owned resolved header
+     paths and header streams waiting to be spliced at their marked newline */
+  size_t include_depth;
+  List* include_paths;
+  struct include_pending* pending;
+};
+
+/*
+ * One preprocessed header stream waiting to be spliced into the enclosing
+ * scan: `marker` names the header Source whose origin marks the newline of
+ * the #include directive line; the splice replaces that newline with
+ * `items` followed by the newline itself.
+ */
+struct include_pending {
+  Source* marker;                /* borrowed header Source */
+  Token** items;                 /* owned preprocessed header tokens */
+  size_t count;
+  struct include_pending* next;
 };
 
 /* constructor/destructor methods for lexer */
