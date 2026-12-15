@@ -3,261 +3,278 @@
 
 #include "qcc/ast.h"
 
-static void depth_pad(int n) {
-  for (int i = 0; i < (n*2); ++i)
-    putchar(' ');
-  return;
-}
-
-void ast_dump(Node* root, int depth) {
-  static const char* ast_map[] = {
-    [NODE_TYPE] = "NODE_TYPE",
-    [NODE_BINARY] = "NODE_BINARY:",
-    [NODE_UNARY] = "NODE_UNARY:",
-    [NODE_POSTFIX] = "NODE_POSTFIX:",
-    [NODE_ASSIGN] = "NODE_ASSIGN:",
-    [NODE_ACCESS] = "NODE_ACCESS",
-    [NODE_CALL] = "NODE_CALL",
-    [NODE_SUBSCRIPT] = "NODE_SUBSCRIPT",
-    [NODE_TYPECAST] = "NODE_TYPECAST",
-    [NODE_SIZEOF] = "NODE_SIZEOF",
-    [NODE_TERNARY] = "NODE_TERNARY:",
-    [NODE_CONST] = "NODE_CONST:",
-    [NODE_STRING] = "NODE_STRING:",
-    [NODE_IDENT] = "NODE_IDENT:",
-    [NODE_BLOCK] = "NODE_BLOCK:",
-    [NODE_LABEL] = "NODE_LABEL:",
-    [NODE_EXPR] = "NODE_EXPR:",
-    [NODE_IF] = "NODE_IF:",
-    [NODE_ELSE] = "NODE_ELSE:",
-    [NODE_WHILE] = "NODE_WHILE:",
-    [NODE_FOR] = "NODE_FOR:",
-    [NODE_DO] = "NODE_DO:",
-    [NODE_SWITCH] = "NODE_SWITCH:",
-    [NODE_CASE] = "NODE_CASE:",
-    [NODE_DEFAULT] = "NODE_DEFAULT:",
-    [NODE_GOTO] = "NODE_GOTO:",
-    [NODE_CONTINUE] = "NODE_CONTINUE:",
-    [NODE_BREAK] = "NODE_BREAK:",
-    [NODE_RETURN] = "NODE_RETURN:",
-    [NODE_ENUM] = "NODE_ENUM:",
-    [NODE_STRUCT] = "NODE_STRUCT:",
-    [NODE_UNION] = "NODE_UNION:",
-    [NODE_ARRAY] = "NODE_ARRAY:",
-    [NODE_VARIABLE] = "NODE_VARIABLE:",
-    [NODE_FUNCTION] = "NODE_FUNCTION:",
-    [NODE_INITIALIZER] = "NODE_INITIALIZER:"
-  };
-  if (!root)
-    return;
-
-  depth_pad(depth);
-  puts(ast_map[root->kind]);
-  switch (root->kind) {
-    case NODE_IDENT:
-      depth_pad(depth + 1);
-      printf("name: ");
-      puts(root->s.symbol->ident->value.ident);
-      break;
-    case NODE_CONST:
-      depth_pad(depth + 1);
-      printf("Value: ");
-      token_printlit(root->v.value);
-      break;
-    case NODE_ASSIGN:
-    case NODE_BINARY:
-    case NODE_UNARY:
-    case NODE_POSTFIX:
-      depth_pad(depth + 1);
-      printf("Operator: %s\n", token_tostring(root->e.op->kind));
-      depth_pad(depth + 1);
-      if (root->e.lhs) {
-        puts("Left: ");
-        ast_dump(root->e.lhs, depth+2);
-      } else // postfix
-        putchar(10);
-
-      depth_pad(depth + 1);
-      if (root->e.rhs) {
-        puts("Right: ");
-        ast_dump(root->e.rhs, depth+2);
-      } else // unary
-        putchar(10);
-      break;
-    case NODE_IF:
-    case NODE_TERNARY:
-      if (root->c.cond) {
-        depth_pad(depth + 1);
-        puts("Condition: ");
-        ast_dump(root->c.cond, depth+2);
-      }
-
-      if (root->c.ifnode) {
-        depth_pad(depth + 1);
-        puts("Then: ");
-        ast_dump(root->c.ifnode, depth+2);
-      }
-
-      if (root->c.elnode) {
-        depth_pad(depth + 1);
-        puts("Else: ");
-        ast_dump(root->c.elnode, depth+2);
-      }
-      break;
-    case NODE_CALL:
-      if (root->f.name) {
-        depth_pad(depth + 1);
-        puts("Function: ");
-        ast_dump(root->f.name, depth+2);
-      }
-      if (root->f.args) {
-        depth_pad(depth + 1);
-        puts("Arguments: ");
-        ast_dump(root->f.args, depth+2);
-      }
-      break;
-    case NODE_WHILE:
-    case NODE_FOR:
-    case NODE_DO:
-      if (root->c.cond) {
-        depth_pad(depth + 1);
-        puts("Condition: ");
-        ast_dump(root->c.cond, depth+2);
-      }
-      if (root->c.ifnode) {
-        depth_pad(depth + 1);
-        puts("Ifnode: ");
-        ast_dump(root->c.ifnode, depth+2);
-      }
-      if (root->c.elnode) {
-        depth_pad(depth + 1);
-        puts("Elnode: ");
-        ast_dump(root->c.elnode, depth+2);
-      }
-      if (root->next) {
-        depth_pad(depth + 1);
-        puts("Body: ");
-        ast_dump(root->next, depth+2);
-      }
-      break;
-    case NODE_LABEL:
-    case NODE_GOTO:
-      if (root->label) {
-        depth_pad(depth + 1);
-        printf("Label: %s\n", root->label->value.ident);
-      }
-      break;
-    case NODE_BLOCK:
-      if (root->c.ifnode)
-        ast_dump(root->c.ifnode, depth+2);
-      if (root->next)
-        ast_dump(root->next, depth+2);
-      break;
-    case NODE_EXPR:
-      if (root->next) {
-        depth_pad(depth + 1);
-        puts("Statements: ");
-        ast_dump(root->next, depth+2);
-      }
-      break;
-    case NODE_VARIABLE:
-    case NODE_FUNCTION:
-    case NODE_STRUCT:
-    case NODE_UNION:
-    case NODE_ENUM:
-      if (root->s.symbol) {
-        depth_pad(depth + 1);
-        printf("Name: %s\n", root->s.symbol->ident->value.ident);
-      }
-      if (root->s.body) {
-        depth_pad(depth + 1);
-        puts("Body: ");
-        ast_dump(root->s.body, depth+2);
-      }
-      break;
-    case NODE_STRING:
-      if (root->v.value) {
-        depth_pad(depth + 1);
-        printf("Value: ");
-        token_printlit(root->v.value);
-      }
-      break;
-    default: break;
+const char* ast_kindname(int kind) {
+  switch (kind) {
+    case NODE_PROGRAM: return "NODE_PROGRAM";
+    case NODE_TYPE: return "NODE_TYPE";
+    case NODE_BINARY: return "NODE_BINARY";
+    case NODE_UNARY: return "NODE_UNARY";
+    case NODE_POSTFIX: return "NODE_POSTFIX";
+    case NODE_ASSIGN: return "NODE_ASSIGN";
+    case NODE_ACCESS: return "NODE_ACCESS";
+    case NODE_CALL: return "NODE_CALL";
+    case NODE_SUBSCRIPT: return "NODE_SUBSCRIPT";
+    case NODE_TYPECAST: return "NODE_TYPECAST";
+    case NODE_SIZEOF: return "NODE_SIZEOF";
+    case NODE_TERNARY: return "NODE_TERNARY";
+    case NODE_CONST: return "NODE_CONST";
+    case NODE_STRING: return "NODE_STRING";
+    case NODE_IDENT: return "NODE_IDENT";
+    case NODE_LABEL: return "NODE_LABEL";
+    case NODE_BLOCK: return "NODE_BLOCK";
+    case NODE_EXPR: return "NODE_EXPR";
+    case NODE_IF: return "NODE_IF";
+    case NODE_ELSE: return "NODE_ELSE";
+    case NODE_WHILE: return "NODE_WHILE";
+    case NODE_FOR: return "NODE_FOR";
+    case NODE_DO: return "NODE_DO";
+    case NODE_SWITCH: return "NODE_SWITCH";
+    case NODE_CASE: return "NODE_CASE";
+    case NODE_DEFAULT: return "NODE_DEFAULT";
+    case NODE_GOTO: return "NODE_GOTO";
+    case NODE_CONTINUE: return "NODE_CONTINUE";
+    case NODE_BREAK: return "NODE_BREAK";
+    case NODE_RETURN: return "NODE_RETURN";
+    case NODE_DECL: return "NODE_DECL";
+    case NODE_ENUM: return "NODE_ENUM";
+    case NODE_STRUCT: return "NODE_STRUCT";
+    case NODE_UNION: return "NODE_UNION";
+    case NODE_ARRAY: return "NODE_ARRAY";
+    case NODE_VARIABLE: return "NODE_VARIABLE";
+    case NODE_FUNCTION: return "NODE_FUNCTION";
+    case NODE_INITIALIZER: return "NODE_INITIALIZER";
+    case NODE_TRANSLATION_UNIT: return "NODE_TRANSLATION_UNIT";
+    case NODE_OBJECT: return "NODE_OBJECT";
+    case NODE_PROTOTYPE: return "NODE_PROTOTYPE";
+    default: return "NODE_UNKNOWN";
   }
+}
+
+static void dump_list(const Node* head, int depth);
+
+static void dump_indent(int depth) {
+  int i;
+  for (i = 0; i < depth; i++)
+    fputs("  ", stdout);
   return;
 }
 
-void ast_destroy(Node* root) {
-  if (!root)
-    return;
+/* one space, then the spelling of the token the node is named after */
+static void dump_spelling(const Token* token) {
+  if (token && token->spelling)
+    printf(" %s", token->spelling);
+  return;
+}
 
-  switch (root->kind) {
-    case NODE_IDENT:
-      if (root->s.symbol)
-        symbol_destroy(root->s.symbol);
-      free(root);
+static void dump_children(const Node* node, int depth) {
+  switch (node->kind) {
+    case NODE_TRANSLATION_UNIT:
+      dump_list(node->decl.body, depth);
       break;
-    case NODE_CONST:
-      if (root->v.type)
-        type_destroy(root->v.type);
-      if (root->v.value)
-        token_destroy(root->v.value);
-      free(root);
+    case NODE_OBJECT:
+      dump_list(node->decl.init, depth);
       break;
-    case NODE_ASSIGN:
-    case NODE_BINARY:
-    case NODE_UNARY:
-    case NODE_POSTFIX:
-      if (root->e.op)
-        token_destroy(root->e.op);
-      if (root->e.lhs)
-        ast_destroy(root->e.lhs);
-      if (root->e.rhs)
-        ast_destroy(root->e.rhs);
-      free(root);
+    case NODE_PROTOTYPE:
+      dump_list(node->decl.params, depth);
       break;
-    case NODE_TERNARY:
-    case NODE_IF:
-      if (root->c.cond)
-        ast_destroy(root->c.cond);
-      if (root->c.ifnode)
-        ast_destroy(root->c.ifnode);
-      if (root->c.elnode)
-        ast_destroy(root->c.elnode);
-      free(root);
+    case NODE_FUNCTION:
+      dump_list(node->decl.params, depth);
+      dump_list(node->decl.body, depth);
       break;
     case NODE_BLOCK:
-    case NODE_EXPR:
+      dump_list(node->c.ifnode, depth);
+      break;
+    case NODE_IF:
+    case NODE_TERNARY:
+      dump_list(node->c.cond, depth);
+      dump_list(node->c.ifnode, depth);
+      dump_list(node->c.elnode, depth);
+      break;
     case NODE_WHILE:
-    case NODE_FOR:
     case NODE_DO:
     case NODE_SWITCH:
     case NODE_CASE:
     case NODE_DEFAULT:
-    case NODE_GOTO:
-    case NODE_CONTINUE:
-    case NODE_BREAK:
+    case NODE_EXPR:
     case NODE_RETURN:
-    case NODE_ENUM:
-    case NODE_STRUCT:
-    case NODE_UNION:
-    case NODE_ARRAY:
-    case NODE_VARIABLE:
-    case NODE_FUNCTION:
-    case NODE_INITIALIZER:
-      // Clean up any allocated resources for these nodes
-      free(root);
+      dump_list(node->c.cond, depth);
+      dump_list(node->c.ifnode, depth);
+      break;
+    // `label` and `c.cond` share the first union slot: only the statement of
+    // a labelled statement lives in a child field.
+    case NODE_LABEL:
+      dump_list(node->c.ifnode, depth);
+      break;
+    case NODE_FOR:
+      dump_list(node->loop.init, depth);
+      dump_list(node->loop.cond, depth);
+      dump_list(node->loop.step, depth);
+      dump_list(node->loop.body, depth);
+      break;
+    case NODE_BINARY:
+    case NODE_UNARY:
+    case NODE_POSTFIX:
+    case NODE_ASSIGN:
+    case NODE_SUBSCRIPT:
+    case NODE_TYPECAST:
+    case NODE_SIZEOF:
+      dump_list(node->e.lhs, depth);
+      dump_list(node->e.rhs, depth);
+      break;
+    case NODE_CALL:
+      dump_list(node->f.name, depth);
+      dump_list(node->f.args, depth);
+      break;
+    case NODE_ACCESS:
+      dump_list(node->access.object, depth);
       break;
     default:
-      // Handle any unhandled node types
-      free(root);
       break;
+  }
+  return;
+}
+
+static void dump_node(const Node* node, int depth) {
+  if (!node)
+    return;
+
+  dump_indent(depth);
+  fputs(ast_kindname(node->kind), stdout);
+  switch (node->kind) {
+    case NODE_TRANSLATION_UNIT:
+    case NODE_OBJECT:
+    case NODE_PROTOTYPE:
+    case NODE_FUNCTION:
+      dump_spelling(node->decl.name);
+      break;
+    case NODE_IDENT:
+      dump_spelling(node->ident.name);
+      break;
+    case NODE_CONST:
+    case NODE_STRING:
+      dump_spelling(node->v.value);
+      break;
+    case NODE_LABEL:
+    case NODE_GOTO:
+      dump_spelling(node->label);
+      break;
+    case NODE_ACCESS:
+      dump_spelling(node->access.member);
+      break;
+    default:
+      break;
+  }
+  fputc('\n', stdout);
+  dump_children(node, depth + 1);
+  return;
+}
+
+static void dump_list(const Node* head, int depth) {
+  const Node* node;
+  for (node = head; node; node = node->next)
+    dump_node(node, depth);
+  return;
+}
+
+void ast_dump(Node* root, int depth) {
+  dump_list(root, depth);
+  return;
+}
+
+static void destroy_node(Node* node) {
+  if (!node)
+    return;
+
+  switch (node->kind) {
+    case NODE_TRANSLATION_UNIT:
+      ast_destroy(node->decl.body);
+      break;
+    case NODE_OBJECT:
+      ast_destroy(node->decl.init);
+      break;
+    case NODE_PROTOTYPE:
+      ast_destroy(node->decl.params);
+      break;
+    case NODE_FUNCTION:
+      ast_destroy(node->decl.params);
+      ast_destroy(node->decl.body);
+      break;
+    case NODE_BLOCK:
+      ast_destroy(node->c.ifnode);
+      break;
+    case NODE_IF:
+    case NODE_TERNARY:
+      ast_destroy(node->c.cond);
+      ast_destroy(node->c.ifnode);
+      ast_destroy(node->c.elnode);
+      break;
+    case NODE_WHILE:
+    case NODE_DO:
+    case NODE_SWITCH:
+    case NODE_CASE:
+    case NODE_DEFAULT:
+    case NODE_EXPR:
+    case NODE_RETURN:
+      ast_destroy(node->c.cond);
+      ast_destroy(node->c.ifnode);
+      break;
+    case NODE_LABEL:
+      ast_destroy(node->c.ifnode);
+      break;
+    case NODE_FOR:
+      ast_destroy(node->loop.init);
+      ast_destroy(node->loop.cond);
+      ast_destroy(node->loop.step);
+      ast_destroy(node->loop.body);
+      break;
+    case NODE_BINARY:
+    case NODE_UNARY:
+    case NODE_POSTFIX:
+    case NODE_ASSIGN:
+    case NODE_SUBSCRIPT:
+    case NODE_TYPECAST:
+    case NODE_SIZEOF:
+      ast_destroy(node->e.lhs);
+      ast_destroy(node->e.rhs);
+      break;
+    case NODE_CALL:
+      ast_destroy(node->f.name);
+      ast_destroy(node->f.args);
+      break;
+    case NODE_ACCESS:
+      ast_destroy(node->access.object);
+      break;
+    default:
+      break;
+  }
+
+  free(node);
+  return;
+}
+
+void ast_destroy(Node* root) {
+  Node* next;
+  while (root) {
+    next = root->next;
+    destroy_node(root);
+    root = next;
+  }
+  return;
+}
+
+void ast_destroy_all(Node** nodes, size_t count) {
+  size_t i;
+  if (!nodes)
+    return;
+
+  for (i = 0; i < count; i++) {
+    free(nodes[i]);
+    nodes[i] = NULL;
   }
   return;
 }
 
 void ast_fold(Node* root) {
-  if (!root)
-    return;
+  (void)root;
   return;
 }

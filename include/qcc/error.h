@@ -1,3 +1,37 @@
 #ifndef ERROR_H_
 #define ERROR_H_
+
+#include "qcc/source.h"
+#include "qcc/token.h"
+
+/*
+ * Shared located-diagnostic helpers.
+ *
+ * Every helper writes exactly one line of the form
+ *
+ *     path:line:column: error: message
+ *
+ * to stderr, matching `source_error`, and returns 1 so that a caller can
+ * propagate a positive status with `return qcc_error_...(...)`.
+ *
+ * Positions are 1-based.  `qcc_error_token` uses the physical line and column
+ * recorded on a preprocessing token, so a diagnostic reported after macro
+ * expansion still points at the use site.
+ */
+
+/* located diagnostic with an explicit path */
+int qcc_error_at(const char* path, int line, int column, const char* fmt, ...);
+
+/* located diagnostic using the path of `source` */
+int qcc_error_source(Source* source, int line, int column,
+                     const char* fmt, ...);
+
+/* located diagnostic at `token`; falls back to 1:1 when `token` is NULL */
+int qcc_error_token(Source* source, const Token* token, const char* fmt, ...);
+
+/* position just past the last character of `source` (end of file) */
+void qcc_error_eof_position(Source* source, int* line, int* column);
+
+/* located diagnostic at the end-of-file position of `source` */
+int qcc_error_eof(Source* source, const char* fmt, ...);
 #endif // ERROR_H_

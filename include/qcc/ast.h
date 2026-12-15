@@ -1,6 +1,8 @@
 #ifndef AST_H_
 #define AST_H_
 
+#include <stddef.h>
+
 #include "qcc/symbol.h"
 #include "qcc/token.h"
 #include "qcc/type.h"
@@ -54,12 +56,18 @@ struct node {
     NODE_VARIABLE,
     NODE_FUNCTION,
     // initializer
-    NODE_INITIALIZER
+    NODE_INITIALIZER,
+    // whole translation unit (6.9)
+    NODE_TRANSLATION_UNIT,
+    // object declaration (6.7, 6.7.8)
+    NODE_OBJECT,
+    // function declaration without a body (6.7.5.3, 6.9.1)
+    NODE_PROTOTYPE
   } kind;
   union {
     // expr
     struct {
-      Token* op;
+      const Token* op;
       Node* lhs;
       Node* rhs;
     } e;
@@ -71,7 +79,7 @@ struct node {
     // constant value (no symbol)
     struct {
       Type* type;
-      Token* value;
+      const Token* value;
     } v;
     // control
     struct {
@@ -86,18 +94,67 @@ struct node {
     } s;
     // declarator
     struct {
-      Token* spec;
+      const Token* spec;
       void* init; // TODO: initializer list parsing
     } d;
-    Token* label;
+    // NODE_TRANSLATION_UNIT: `body` is the first external declaration
+    // NODE_OBJECT: `init` is the optional scalar initializer (6.7.8)
+    // NODE_PROTOTYPE / NODE_FUNCTION: `params` is the parameter list and
+    // `body` is the compound statement of a definition (6.8.2, 6.9.1)
+    struct {
+      const Token* name;
+      Node* params;
+      Node* body;
+      Node* init;
+    } decl;
+    // member access
+    struct {
+      const Token* op;
+      Node* object;
+      const Token* member;
+    } access;
+    // NODE_FOR
+    struct {
+      Node* init;
+      Node* cond;
+      Node* step;
+      Node* body;
+    } loop;
+    // NODE_IDENT
+    struct {
+      const Token* name;
+    } ident;
+    const Token* label;
   };
+  /* physical span of the construct, 1-based, 0 when unknown */
+  int line;
+  int column;
+  int end_line;
+  int end_column;
+  /* next sibling in an ordered list; a node belongs to at most one list */
   Node* next;
 };
 
-/* recursively dump tree */
+/* printed name of a node kind, never NULL */
+const char* ast_kindname(int kind);
+
+/* recursively dump a tree or a sibling list */
 void ast_dump(Node* root, int depth);
-/* recursively destroy tree */
+
+/*
+ * Recursively destroy a tree that is NOT owned by a parser registry, that is
+ * one built by hand or detached from it.  Nodes produced by `parser_run` are
+ * owned by the parser and must be released with `ast_destroy_all`.
+ */
 void ast_destroy(Node* root);
+
+/*
+ * Destroy a flat registration array: every entry is freed exactly once and no
+ * entry is followed.  A node owns nothing but itself, its children are
+ * separate entries of the same array and its tokens are borrowed from the
+ * lexer, so this releases a whole tree, complete or partial.
+ */
+void ast_destroy_all(Node** nodes, size_t count);
 
 /* premature optimization on ast */
 void ast_fold(Node* root);

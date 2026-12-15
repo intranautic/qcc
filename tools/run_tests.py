@@ -140,5 +140,25 @@ class Frontend(unittest.TestCase):
                    error="1:2: error: unsupported directive")
 
 
+    def test_file(self):
+        # A whole `int` translation unit: an object, a prototype and the
+        # matching definition, then a second definition.
+        self.check("int g; int f(int x); int f(int x){int y=x;return y+1;} int h(void){return 2;}",
+                   out=("NODE_TRANSLATION_UNIT", "NODE_OBJECT g", "NODE_PROTOTYPE f",
+                        "NODE_FUNCTION f", "NODE_OBJECT y", "NODE_FUNCTION h"))
+        # A valid first definition cannot hide a malformed second declaration.
+        self.check("int f(void){return 1;}\nint ; garbage", error="2:5: error: expected identifier")
+        self.check("int a;\n}", error="2:1: error: expected external declaration")
+        self.check("int f(void){", error="2:1: error: expected '}'")
+
+    def test_smoke(self):
+        # The repository smoke fixture, checked for the nested nodes in order.
+        with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:
+            source = handle.read()
+        self.check(source,
+                   out=("NODE_TRANSLATION_UNIT", "NODE_FUNCTION main",
+                        "NODE_WHILE", "NODE_IF", "NODE_RETURN"))
+
+
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]] + sys.argv[1:])
