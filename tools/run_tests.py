@@ -71,6 +71,17 @@ def ensure_probe():
 
 
 class Frontend(unittest.TestCase):
+    def test_llir(self):
+        subprocess.run(["make", "build/test_llir"], cwd=REPO, check=True)
+        probe = subprocess.run(["build/test_llir"], cwd=REPO, capture_output=True,
+                               timeout=TIMEOUT)
+        self.assertEqual(probe.stderr, b"")
+        self.assertEqual(probe.returncode, 0)
+        self.assertEqual(probe.stdout, (
+            b"function w $choose() {\n@entry\n\t%t0 =w add 40, 2\n"
+            b"\tjnz %t0, @yes, @no\n@yes\n\tret %t0\n@no\n\tjmp @yes\n}\n"
+            b"function l $address() {\n@entry\n\t%t0 =l copy 0\n\tret %t0\n}\n"))
+
     def check(self, src, *, out=(), error=None, mode="ast", files=None,
               error_in=None):
         """Run `src` through the frontend and check both streams.
