@@ -227,6 +227,102 @@ class Frontend(unittest.TestCase):
         self.check("#define BAD(x) x\nint f(void){return BAD(missing);}",
                    error="2:20: error: undeclared")
 
+    def test_cond(self):
+        # Conditional groups (C99 6.10.1): only the live arm is kept.
+        self.check("#if 1\nkept\n#else\ndropped\n#endif\nafter", mode="pp",
+                   out=("2:1 ident kept", "6:1 ident after"))
+        # #ifdef and #ifndef test definedness (6.10.1p3).
+        self.check("#define M\n#ifdef M\none\n#else\ntwo\n#endif", mode="pp",
+                   out=("3:1 ident one",))
+        self.check("#define M\n#ifndef M\none\n#else\ntwo\n#endif", mode="pp",
+                   out=("5:1 ident two",))
+        # Nesting: an inner group only matters inside a live outer arm,
+        # and a group opened inside a skipped arm is never entered.
+        self.check("#if 1\n#if 0\na\n#else\nb\n#endif\n#else\nc\n#endif",
+                   mode="pp", out=("5:1 ident b",))
+        self.check("#if 0\n#if 1\nx\n#endif\ny\n#endif\nz", mode="pp",
+                   out=("7:1 ident z",))
+        # A skipped group neither defines nor expands (6.10.1p6); its
+        # #error and #pragma lines are dropped or ignored as well.
+        self.check("#if 0\n#define HIDDEN 9\nHIDDEN\n#endif\nHIDDEN", mode="pp",
+                   out=("5:1 ident HIDDEN",))
+        self.check("#if 0\n#error not reported\n#endif\nok", mode="pp",
+                   out=("4:1 ident ok",))
+        self.check("#if 0\n#pragma ignored too\n#endif\nx", mode="pp",
+                   out=("4:1 ident x",))
+        # #elif chains: the first live arm wins; an arm after a live one
+        # is not evaluated, an evaluated one may still fail.
+        self.check("#if 0\na\n#elif 1\nb\n#elif 1\nc\n#else\nd\n#endif",
+                   mode="pp", out=("4:1 ident b",))
+        self.check("#if 1\na\n#elif 1/0\nb\n#endif", mode="pp",
+                   out=("2:1 ident a",))
+        self.check("#if 0\n#elif 1/0\n#endif",
+                   error="2:8: error: division by zero in controlling expression")
+        # `defined` in both spellings, with the operand protected from
+        # expansion; other identifiers evaluate to 0 (6.10.1p4).
+        self.check("#define M\n#if defined M\nyes\n#endif\n"
+                   "#if defined(M)\nalso\n#endif\n"
+                   "#if defined(M) && !defined(N)\nboth\n#endif",
+                   mode="pp", out=("3:1 ident yes", "6:1 ident also",
+                                   "9:1 ident both"))
+        self.check("#if UNDEFINED\nno\n#endif\n#if !UNDEFINED\nyes\n#endif",
+                   mode="pp", out=("5:1 ident yes",))
+        self.check("#if defined +",
+                   error="1:5: error: operator 'defined' requires an identifier")
+        # Macro names expand inside the controlling expression.
+        self.check("#define N 2\n#if N + N == 4\nok\n#endif", mode="pp",
+                   out=("3:1 ident ok",))
+        # LP64 arithmetic: unsigned comparison, precedence, shifts, bases.
+        self.check("#if -1 < 0u\nu\n#else\ns\n#endif", mode="pp",
+                   out=("4:1 ident s",))
+        self.check("#if 1 ? 7 : 9 == 9\nq\n#endif", mode="pp",
+                   out=("2:1 ident q",))
+        self.check("#if (1 << 40) > 0\nsh\n#endif", mode="pp",
+                   out=("2:1 ident sh",))
+        self.check("#if 0x10 == 16 && 010 == 8 && 10L == 10UL\nmix\n#endif",
+                   mode="pp", out=("2:1 ident mix",))
+        # Malformed controlling expressions are located errors.
+        self.check("#if", error="1:2: error: missing controlling expression")
+        self.check("#if 1 2",
+                   error="1:7: error: trailing tokens in controlling expression")
+        self.check("#if 1.5",
+                   error="1:5: error: floating constant in controlling expression")
+        self.check("#if 'a'",
+                   error="1:5: error: character constant in controlling expression")
+        self.check("#if 1/0",
+                   error="1:6: error: division by zero in controlling expression")
+        # Groups must close; #else/#elif have structural rules.
+        self.check("#if 1\nkept", error="1:2: error: unterminated #if group")
+        self.check("#endif", error="1:2: error: #endif without #if")
+        self.check("#if 1\n#else\n#else\n#endif", error="3:2: error: duplicate #else")
+        self.check("#if 1\n#else\n#elif 1\n#endif", error="3:2: error: #elif after #else")
+        # #error reports the operand spellings (6.10.4p3).
+        self.check("#error unsupported config",
+                   error="1:2: error: unsupported config")
+        # #pragma is accepted and ignored (6.10.6).
+        self.check("#pragma once\nx", mode="pp", out=("2:1 ident x",))
+        # #line adjusts the line (and file name when given) reported for
+        # later tokens of the current file (6.10.4).
+        self.check("#line 100\nint f(void){return;}",
+                   error="100:13: error: missing return value")
+        self.check("#line 0", error="1:7: error: invalid line number in #line")
+        self.check("#line 100 x", error="1:11: error: extra tokens in #line")
+        if not os.path.exists(QCC):
+            self.fail("missing driver %s; run `make -B` first" % QCC)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, CASE)
+            with open(path, "w", newline="") as handle:
+                handle.write('#line 5 "renamed.c"\nint ;\n')
+            proc = subprocess.run([QCC, CASE], cwd=tmp, capture_output=True,
+                                  text=True, timeout=TIMEOUT)
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("renamed.c:5:5: error: expected identifier", proc.stderr)
+        # The predefined names are reserved (6.10.8p3).
+        self.check("#define __LINE__ 5",
+                   error="1:9: error: cannot define or undef a predefined macro")
+        self.check("#undef __FILE__",
+                   error="1:8: error: cannot define or undef a predefined macro")
+
 
     def test_file(self):
         # A whole `int` translation unit: an object, a prototype and the
