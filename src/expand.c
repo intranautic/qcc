@@ -138,6 +138,98 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__STDC_VERSION__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "199901L", 8);
+  } else if (!strcmp(name, "__ATOMIC_RELAXED")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "0", 1);
+  } else if (!strcmp(name, "__ATOMIC_CONSUME")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
+  } else if (!strcmp(name, "__ATOMIC_ACQUIRE")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2", 1);
+  } else if (!strcmp(name, "__ATOMIC_RELEASE")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "3", 1);
+  } else if (!strcmp(name, "__ATOMIC_ACQ_REL")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "4", 1);
+  } else if (!strcmp(name, "__ATOMIC_SEQ_CST")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "5", 1);
+  } else if (!strcmp(name, "__GCC_ATOMIC_TEST_AND_SET_TRUEVAL")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
+  } else if (!strncmp(name, "__GCC_ATOMIC_", 13)) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2", 1);
+  } else if (!strcmp(name, "__FLT_RADIX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2", 1);
+  } else if (!strcmp(name, "__FLT_MANT_DIG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "24", 2);
+  } else if (!strcmp(name, "__FLT_DIG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "6", 1);
+  } else if (!strcmp(name, "__FLT_MAX_EXP__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "128", 3);
+  } else if (!strcmp(name, "__FLT_MAX_10_EXP__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "38", 2);
+  } else if (!strcmp(name, "__DBL_MANT_DIG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "53", 2);
+  } else if (!strcmp(name, "__DBL_DIG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "15", 2);
+  } else if (!strcmp(name, "__DBL_MAX_EXP__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1024", 4);
+  } else if (!strcmp(name, "__DBL_MAX_10_EXP__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "308", 3);
+  } else if (!strcmp(name, "__LDBL_MANT_DIG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "64", 2);
+  } else if (!strcmp(name, "__LDBL_DIG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "18", 2);
+  } else if (!strcmp(name, "__LDBL_MAX_EXP__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "16384", 5);
+  } else if (!strcmp(name, "__LDBL_MAX_10_EXP__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "4932", 4);
+  } else if (!strcmp(name, "__CHAR_BIT__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SCHAR_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "127", 3);
+  } else if (!strcmp(name, "__SHRT_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "32767", 5);
+  } else if (!strcmp(name, "__INT_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2147483647", 10);
+  } else if (!strcmp(name, "__LONG_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "9223372036854775807L", 20);
+  } else if (!strcmp(name, "__SIZEOF_SHORT__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2", 1);
+  } else if (!strcmp(name, "__SIZEOF_INT__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "4", 1);
+  } else if (!strcmp(name, "__SIZEOF_LONG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SIZEOF_LONG_LONG__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SIZEOF_POINTER__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SIZEOF_FLOAT__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "4", 1);
+  } else if (!strcmp(name, "__SIZEOF_DOUBLE__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SIZEOF_LONG_DOUBLE__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "16", 2);
+  } else if (!strcmp(name, "__SIZEOF_SIZE_T__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SIZEOF_PTRDIFF_T__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+  } else if (!strcmp(name, "__SIZEOF_WCHAR_T__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "4", 1);
+  } else if (!strcmp(name, "__FLT_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "3.40282346638528859812e+38F", 27);
+  } else if (!strcmp(name, "__FLT_MIN__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1.17549435082228750797e-38F", 27);
+  } else if (!strcmp(name, "__FLT_EPSILON__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1.19209289550781250000e-7F", 26);
+  } else if (!strcmp(name, "__DBL_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1.79769313486231570815e+308", 27);
+  } else if (!strcmp(name, "__DBL_MIN__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2.22507385850720138309e-308", 27);
+  } else if (!strcmp(name, "__DBL_EPSILON__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "2.22044604925031308085e-16", 26);
+  } else if (!strcmp(name, "__LDBL_MAX__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1.18973149535723176502e+4932L", 29);
+  } else if (!strcmp(name, "__LDBL_MIN__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "3.36210314311209350626e-4932L", 29);
+  } else if (!strcmp(name, "__LDBL_EPSILON__")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1.08420217248550443401e-19L", 27);
   } else if (!strcmp(name, "__STDC_HOSTED__") ||
              !strcmp(name, "__x86_64__") || !strcmp(name, "__x86_64") ||
              !strcmp(name, "__amd64__") || !strcmp(name, "__amd64") ||

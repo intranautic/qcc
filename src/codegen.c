@@ -1227,7 +1227,7 @@ int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
                     v.name, kind_char(t->type->kind));
       }
     } else if (v.kind == QBE_VAL_IMM) {
-      if (v.type != type || (v.type != base(QBE_W) && v.type != base(QBE_L)))
+      if (v.type != type)
         return fail(m, "phi immediate must match the phi type");
       if (v.type == base(QBE_W) &&
           (v.imm < INT32_MIN || v.imm > (int64_t)UINT32_MAX))

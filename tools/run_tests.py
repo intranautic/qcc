@@ -228,11 +228,11 @@ class Frontend(unittest.TestCase):
                    out=('1:1 string "a"', '1:5 ident x', '1:7 string "b"'))
         self.check('"a" \'b\' "c"', mode="pp",
                    out=('1:1 string "a"', "1:5 char 'b'", '1:9 string "c"'))
-        # Wide literals are diagnosed, alone or inside a concatenation.
+        # Wide strings concatenate with narrow or wide neighbours.
         self.check('L"a" "b"', mode="pp",
-                   error="1:1: error: unsupported wide string literal")
+                   out=('1:1 string L"ab"',))
         self.check('"a" L"b"', mode="pp",
-                   error="1:5: error: unsupported wide string literal")
+                   out=('1:1 string L"ab"',))
         self.check("L'a'", mode="pp",
                    error="1:1: error: unsupported literal form")
         # A UCN or an unrecognized escape is rejected without value folding.
@@ -631,8 +631,8 @@ class Frontend(unittest.TestCase):
 
         # A1: a literal error after an absorbed concat pair must stay a
         # clean located diagnostic, not a double free.
-        self.check('int x;\n"a" "b"\nL"c"', mode="ast",
-                   error="3:1: error: unsupported wide string literal")
+        self.check('int x;\n"a" "b"\n"c\\q"', mode="ast",
+                   error="3:1: error: unsupported literal form")
 
         # A2/B1/B2: #line state is per-Source.  __LINE__ reports the
         # presumed line (6.10.4p4) ...

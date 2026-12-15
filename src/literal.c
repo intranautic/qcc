@@ -39,12 +39,11 @@ static const char* literal_problem(const Token* tok) {
   if (n < 2)
     return NULL;
 
-  if (s[0] == 'L' && (s[1] == '"' || s[1] == '\''))
-    return tok->kind == TOKEN_PP_STRING ? "unsupported wide string literal"
-                                        : "unsupported literal form";
+  if (s[0] == 'L' && s[1] == '\'')
+    return "unsupported literal form";
 
-  /* The interior is s[1..n-2), one past the closing quote. */
-  size_t i = 1;
+  /* The interior is s[1..n-2), or s[2..n-2) for a wide string. */
+  size_t i = (s[0] == 'L' && s[1] == '"') ? 2 : 1;
   while (i < n - 1) {
     if (s[i] != '\\') {
       ++i;
@@ -53,8 +52,16 @@ static const char* literal_problem(const Token* tok) {
     size_t j = i + 1;
     if (j >= n - 1)
       return "unsupported literal form"; /* backslash runs into the quote */
-    if (s[j] == 'u' || s[j] == 'U')
-      return "unsupported literal form"; /* universal character name */
+    if (s[j] == 'u' || s[j] == 'U') {
+      size_t width = s[j] == 'u' ? 4 : 8;
+      if (s[0] != 'L' || j + width >= n - 1)
+        return "unsupported literal form";
+      for (size_t k = 1; k <= width; ++k)
+        if (!literal_is_hex(s[j + k]))
+          return "unsupported literal form";
+      i = j + width + 1;
+      continue;
+    }
     if (s[j] == 'x') {
       /* A hexadecimal escape needs at least one hex digit. */
       if (j + 1 >= n - 1 || !literal_is_hex(s[j + 1]))
@@ -90,16 +97,36 @@ static const char* literal_problem(const Token* tok) {
  * the caller destroys the member.  Returns 0, or -1 when out of memory.
  */
 static int literal_append(Token* first, const Token* member) {
-  size_t keep = strlen(first->spelling) - 1; /* without the closing quote */
-  size_t add = strlen(member->spelling) - 2; /* without either quote */
-  char* grown = realloc(first->spelling, keep + add + 2);
+  size_t fpref = (first->spelling[0] == 'L') ? 1 : 0;
+  size_t mpref = (member->spelling[0] == 'L') ? 1 : 0;
+  size_t fstart = fpref + 1;
+  size_t mstart = mpref + 1;
+  size_t flen = strlen(first->spelling);
+  size_t mlen = strlen(member->spelling);
+  size_t fcontent = flen > fstart + 1 ? flen - fstart - 1 : 0;
+  size_t mcontent = mlen > mstart + 1 ? mlen - mstart - 1 : 0;
+  int wide = fpref || mpref;
+  size_t total = (wide ? 1 : 0) + 2 + fcontent + mcontent + 1;
+  char* grown = malloc(total);
+  size_t w = 0;
   if (!grown)
     return -1;
-  memcpy(grown + keep, member->spelling + 1, add);
-  grown[keep + add] = '"';
-  grown[keep + add + 1] = '\0';
+  if (wide)
+    grown[w++] = 'L';
+  grown[w++] = '"';
+  if (fcontent) {
+    memcpy(grown + w, first->spelling + fstart, fcontent);
+    w += fcontent;
+  }
+  if (mcontent) {
+    memcpy(grown + w, member->spelling + mstart, mcontent);
+    w += mcontent;
+  }
+  grown[w++] = '"';
+  grown[w] = '\0';
+  free(first->spelling);
   first->spelling = grown;
-  first->length = (int)(keep + add + 2);
+  first->length = (int)w;
   /* A member of another origin (an include splice) keeps the first end. */
   if (member->origin == first->origin) {
     first->phys_end = member->phys_end;
@@ -108,7 +135,6 @@ static int literal_append(Token* first, const Token* member) {
   }
   return 0;
 }
-
 /*
  * Concatenate the run of TOKEN_PP_STRING tokens starting at toks[*i]:
  * every further string literal, skipping the newlines in the gap, is

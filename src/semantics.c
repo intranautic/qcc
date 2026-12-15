@@ -848,7 +848,12 @@ static Type* check_unary(Checker* checker, Node* node) {
     operand = check_expr(checker, node->e.lhs);
     if (checker->failed)
       return NULL;
-    if (!operand || !(operand->kind & TYPE_POINTER)) {
+    operand = decay_array_type(checker, operand);
+    if (!operand) {
+      fail_node(checker, node, "out of memory");
+      return NULL;
+    }
+    if (!(operand->kind & TYPE_POINTER)) {
       fail_token(checker, node->e.op,
         "indirection requires a pointer operand");
       return NULL;
@@ -917,6 +922,10 @@ static Type* check_unary(Checker* checker, Node* node) {
 static Type* check_sizeof(Checker* checker, Node* node) {
   Type* operand;
 
+  if (node->sem_op && strcmp(node->sem_op, "offsetof") == 0) {
+    node->type = pred_ulong;
+    return pred_ulong;
+  }
   if (node->e.lhs) {
     operand = check_expr(checker, node->e.lhs);
     if (checker->failed)
@@ -1107,7 +1116,12 @@ static Type* check_ternary(Checker* checker, Node* node) {
 }
 
 static Type* check_string(Checker* checker, Node* node) {
-  Type* type = type_ptrto(pred_char);
+  Type* elem = pred_char;
+  if (node->v.value && node->v.value->spelling &&
+      node->v.value->spelling[0] == 'L' &&
+      node->v.value->spelling[1] == '"')
+    elem = pred_int;
+  Type* type = type_ptrto(elem);
 
   if (!type) {
     fail_node(checker, node, "out of memory");
@@ -1265,6 +1279,89 @@ static Type* check_initializer(Checker* checker, Node* node, Type* target) {
   return target;
 }
 
+static Type* check_atomic_builtin(Checker* checker, Node* node,
+  const char* op) {
+  Type* first = NULL;
+  Type* second = NULL;
+  Type* third = NULL;
+  Type* argt;
+  Type* vt;
+  Node* arg;
+  int count = 0;
+
+  for (arg = node->f.args; arg; arg = arg->next) {
+    argt = check_expr(checker, arg);
+    if (checker->failed)
+      return NULL;
+    if (!argt)
+      return NULL;
+    argt = decay_array_type(checker, argt);
+    if (!argt) {
+      fail_node(checker, node, "out of memory");
+      return NULL;
+    }
+    if (count == 0) first = argt;
+    else if (count == 1) second = argt;
+    else if (count == 2) third = argt;
+    count++;
+  }
+  (void)second;
+  (void)third;
+  if (count < 1) {
+    fail_node(checker, node, "atomic builtin requires an operand");
+    return NULL;
+  }
+  if (!first || !(first->kind & TYPE_POINTER) || !first->ty_ptr) {
+    fail_node(checker, node, "atomic builtin requires a pointer operand");
+    return NULL;
+  }
+  vt = first->ty_ptr;
+  if (!(TYPE_IS_INTEGER(vt) || TYPE_IS_FLOATING(vt) ||
+        (vt->kind & TYPE_POINTER))) {
+    fail_node(checker, node, "unsupported atomic operand type '%s'",
+      type_name(vt));
+    return NULL;
+  }
+  if (!strcmp(op, "load") || !strcmp(op, "is_lock_free") ||
+      !strcmp(op, "flag_test_and_set") || !strcmp(op, "flag_clear")) {
+    if (count != 1) {
+      fail_node(checker, node, "atomic builtin takes one operand");
+      return NULL;
+    }
+  } else if (!strcmp(op, "store") || !strcmp(op, "exchange") ||
+             !strncmp(op, "fetch_", 6)) {
+    if (count != 2) {
+      fail_node(checker, node, "atomic builtin takes two operands");
+      return NULL;
+    }
+  } else if (!strcmp(op, "compare_exchange")) {
+    if (count != 3) {
+      fail_node(checker, node, "atomic compare-exchange takes three operands");
+      return NULL;
+    }
+  } else if (!strcmp(op, "thread_fence") ||
+             !strcmp(op, "signal_fence")) {
+    if (count != 0) {
+      fail_node(checker, node, "atomic fence takes no operands");
+      return NULL;
+    }
+  } else {
+    fail_node(checker, node, "unknown atomic builtin");
+    return NULL;
+  }
+  if (!strcmp(op, "load") || !strcmp(op, "exchange") ||
+      !strncmp(op, "fetch_", 6)) {
+    node->type = vt;
+  } else if (!strcmp(op, "store") || !strcmp(op, "flag_clear") ||
+             !strcmp(op, "thread_fence") || !strcmp(op, "signal_fence")) {
+    node->type = pred_void;
+  } else {
+    node->type = pred_int;
+  }
+  node->sem_op = "qcc_atomic";
+  return node->type;
+}
+
 static Type* check_expr(Checker* checker, Node* node) {
   if (!node || checker->failed)
     return NULL;
@@ -1277,7 +1374,8 @@ static Type* check_expr(Checker* checker, Node* node) {
         : NULL;
 
       if (!symbol && name && name->spelling &&
-          strncmp(name->spelling, "__builtin_va_", 13) == 0) {
+          (strncmp(name->spelling, "__builtin_va_", 13) == 0 ||
+           strncmp(name->spelling, "__qcc_atomic_", 13) == 0)) {
         Type* ft = type_func(pred_void, NULL, 0, 0);
         if (!ft) {
           fail_node(checker, node, "out of memory");
@@ -1325,6 +1423,12 @@ static Type* check_expr(Checker* checker, Node* node) {
       return check_ternary(checker, node);
     case NODE_CALL: {
       Node* callee = node->f.name;
+      if (callee && callee->kind == NODE_IDENT && callee->ident.name &&
+          callee->ident.name->spelling &&
+          strncmp(callee->ident.name->spelling, "__qcc_atomic_", 13) == 0) {
+        return check_atomic_builtin(checker, node,
+          callee->ident.name->spelling + 13);
+      }
       if (callee && callee->kind == NODE_IDENT && callee->ident.name &&
           callee->ident.name->spelling &&
           strcmp(callee->ident.name->spelling, "__builtin_va_arg") == 0) {

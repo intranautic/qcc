@@ -53,6 +53,9 @@ struct keyword {
 
     // function specifier
     KWRD_INLINE,
+
+    // C11 qualifier
+    KWRD_ATOMIC,
     KWRD_END
   } kind;
   const char* str;

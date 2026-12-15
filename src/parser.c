@@ -181,11 +181,11 @@ static const char* const decl_specifiers[] = {
    too; the specifier reader diagnoses the ones outside this slice */
 static const char* const declaration_leads[] = {
   "static", "extern", "register", "inline", "typedef",
-  "const", "volatile", "restrict", NULL
+  "const", "volatile", "restrict", "_Atomic", NULL
 };
 
 static const char* const type_qualifiers[] = {
-  "const", "volatile", "restrict", NULL
+  "const", "volatile", "restrict", "_Atomic", NULL
 };
 
 static const char* const assignment_operators[] = {
@@ -578,6 +578,16 @@ static int parser_string_init_count(const Token* tok) {
   end--; /* closing quote position */
   while (i < end) {
     if (p[i] == '\\' && i + 1 < end) {
+      if (p[i + 1] == 'u' && i + 5 < end) {
+        i += 6;
+        out++;
+        continue;
+      }
+      if (p[i + 1] == 'U' && i + 9 < end) {
+        i += 10;
+        out++;
+        continue;
+      }
       i++;
       if (p[i] >= '0' && p[i] <= '7') {
         i++;
@@ -1885,6 +1895,29 @@ static Node* parse_statement(Parser* parser) {
   }
 }
 
+static int parser_field_offset(Type* comp, const char* member,
+  int* offset_out) {
+  Field* f;
+  if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member)
+    return -1;
+  for (f = comp->ty_comp.fields; f; f = f->next) {
+    if (f->name && f->name->spelling &&
+        strcmp(f->name->spelling, member) == 0) {
+      *offset_out += f->offset;
+      return 0;
+    }
+    if (!f->name && f->type &&
+        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      int nested = 0;
+      if (parser_field_offset(f->type, member, &nested) == 0) {
+        *offset_out += f->offset + nested;
+        return 0;
+      }
+    }
+  }
+  return -1;
+}
+
 static Node* parse_primary_expression(Parser* parser) {
   const Token* token = parser_peek(parser);
   const Token* taken;
@@ -1957,6 +1990,45 @@ static Node* parse_postfix_expression(Parser* parser) {
       NodeList arguments = { NULL, NULL };
 
       taken = parser_take(parser);
+      if (expression && expression->kind == NODE_IDENT &&
+          expression->ident.name && expression->ident.name->spelling &&
+          strcmp(expression->ident.name->spelling, "__builtin_offsetof") == 0) {
+        Type* agg = NULL;
+        const Token* member;
+        int offset = 0;
+        const Token* spec = parse_decl_spec(parser, &agg, NULL, 0);
+        if (!spec) {
+          if (!parser->failed)
+            parser_fail(parser, parser_peek(parser),
+              "expected type name in offsetof");
+          return NULL;
+        }
+        if (!parser_expect_punct(parser, ",", "expected ',' in offsetof"))
+          return NULL;
+        member = parser_peek(parser);
+        if (!tok_is_ident(member)) {
+          parser_fail(parser, member, "expected member name in offsetof");
+          return NULL;
+        }
+        parser_take(parser);
+        if (parser_field_offset(agg, member->spelling, &offset) != 0) {
+          parser_fail(parser, member, "no member named '%s' in offsetof",
+            member->spelling);
+          return NULL;
+        }
+        if (!parser_expect_punct(parser, ")", "expected ')' in offsetof"))
+          return NULL;
+        node = parser_node(parser, NODE_SIZEOF, taken);
+        if (!node)
+          return NULL;
+        node->e.op = taken;
+        node->sem_op = "offsetof";
+        node->operand_type = pred_ulong;
+        node->binding_id = offset;
+        node_span_end(node, parser_last(parser));
+        expression = node;
+        continue;
+      }
       if (expression && expression->kind == NODE_IDENT &&
           expression->ident.name && expression->ident.name->spelling &&
           strcmp(expression->ident.name->spelling, "__builtin_va_arg") == 0) {

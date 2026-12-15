@@ -37,5 +37,6 @@ const Keyword* kwrd_map[KWRD_END] = {
   &(Keyword) { .kind = KWRD_UNION, .str = "union" },
   &(Keyword) { .kind = KWRD_ENUM, .str = "enum" },
   &(Keyword) { .kind = KWRD_INLINE, .str = "inline" },
+  &(Keyword) { .kind = KWRD_ATOMIC, .str = "_Atomic" },
 };
 

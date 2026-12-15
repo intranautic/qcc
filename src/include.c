@@ -15,6 +15,108 @@
 #include "qcc/path.h"
 #include "qcc/preprocess.h"
 
+/* Built-in compatibility header used when a program includes
+ * <stdatomic.h>; its macros lower directly to qcc atomic builtins. */
+static const char builtin_stdatomic[] =
+  "#ifndef _STDATOMIC_H\n"
+  "#define _STDATOMIC_H\n"
+  "\n"
+  "/* QCC built-in compatible <stdatomic.h>: atomics compile to ordinary\n"
+  "   single-location loads, stores, and compare-exchange loops. */\n"
+  "\n"
+  "typedef enum {\n"
+  "  memory_order_relaxed = 0,\n"
+  "  memory_order_consume = 1,\n"
+  "  memory_order_acquire = 2,\n"
+  "  memory_order_release = 3,\n"
+  "  memory_order_acq_rel = 4,\n"
+  "  memory_order_seq_cst = 5\n"
+  "} memory_order;\n"
+  "\n"
+  "typedef _Bool atomic_bool;\n"
+  "typedef char atomic_char;\n"
+  "typedef signed char atomic_schar;\n"
+  "typedef unsigned char atomic_uchar;\n"
+  "typedef short atomic_short;\n"
+  "typedef unsigned short atomic_ushort;\n"
+  "typedef int atomic_int;\n"
+  "typedef unsigned int atomic_uint;\n"
+  "typedef long atomic_long;\n"
+  "typedef unsigned long atomic_ulong;\n"
+  "typedef long long atomic_llong;\n"
+  "typedef unsigned long long atomic_ullong;\n"
+  "typedef unsigned short atomic_char16_t;\n"
+  "typedef unsigned int atomic_char32_t;\n"
+  "typedef int atomic_wchar_t;\n"
+  "typedef signed char atomic_int_least8_t;\n"
+  "typedef unsigned char atomic_uint_least8_t;\n"
+  "typedef short atomic_int_least16_t;\n"
+  "typedef unsigned short atomic_uint_least16_t;\n"
+  "typedef int atomic_int_least32_t;\n"
+  "typedef unsigned int atomic_uint_least32_t;\n"
+  "typedef long atomic_int_least64_t;\n"
+  "typedef unsigned long atomic_uint_least64_t;\n"
+  "typedef signed char atomic_int_fast8_t;\n"
+  "typedef unsigned char atomic_uint_fast8_t;\n"
+  "typedef long atomic_int_fast16_t;\n"
+  "typedef unsigned long atomic_uint_fast16_t;\n"
+  "typedef long atomic_int_fast32_t;\n"
+  "typedef unsigned long atomic_uint_fast32_t;\n"
+  "typedef long atomic_int_fast64_t;\n"
+  "typedef unsigned long atomic_uint_fast64_t;\n"
+  "typedef long atomic_intptr_t;\n"
+  "typedef unsigned long atomic_uintptr_t;\n"
+  "typedef unsigned long atomic_size_t;\n"
+  "typedef long atomic_ptrdiff_t;\n"
+  "typedef long atomic_intmax_t;\n"
+  "typedef unsigned long atomic_uintmax_t;\n"
+  "typedef unsigned char atomic_flag;\n"
+  "\n"
+  "#define ATOMIC_VAR_INIT(VALUE) (VALUE)\n"
+  "#define ATOMIC_FLAG_INIT 0\n"
+  "#define ATOMIC_BOOL_LOCK_FREE 2\n"
+  "#define ATOMIC_CHAR_LOCK_FREE 2\n"
+  "#define ATOMIC_CHAR16_T_LOCK_FREE 2\n"
+  "#define ATOMIC_CHAR32_T_LOCK_FREE 2\n"
+  "#define ATOMIC_WCHAR_T_LOCK_FREE 2\n"
+  "#define ATOMIC_SHORT_LOCK_FREE 2\n"
+  "#define ATOMIC_INT_LOCK_FREE 2\n"
+  "#define ATOMIC_LONG_LOCK_FREE 2\n"
+  "#define ATOMIC_LLONG_LOCK_FREE 2\n"
+  "#define ATOMIC_POINTER_LOCK_FREE 2\n"
+  "\n"
+  "#define atomic_init(PTR, VAL) __qcc_atomic_store((PTR), (VAL))\n"
+  "#define atomic_load(PTR) __qcc_atomic_load((PTR))\n"
+  "#define atomic_load_explicit(PTR, MO) __qcc_atomic_load((PTR))\n"
+  "#define atomic_store(PTR, VAL) __qcc_atomic_store((PTR), (VAL))\n"
+  "#define atomic_store_explicit(PTR, VAL, MO) __qcc_atomic_store((PTR), (VAL))\n"
+  "#define atomic_exchange(PTR, VAL) __qcc_atomic_exchange((PTR), (VAL))\n"
+  "#define atomic_exchange_explicit(PTR, VAL, MO) __qcc_atomic_exchange((PTR), (VAL))\n"
+  "#define atomic_compare_exchange_strong(PTR, VAL, DES) __qcc_atomic_compare_exchange((PTR), (VAL), (DES))\n"
+  "#define atomic_compare_exchange_strong_explicit(PTR, VAL, DES, SUC, FAIL) __qcc_atomic_compare_exchange((PTR), (VAL), (DES))\n"
+  "#define atomic_compare_exchange_weak(PTR, VAL, DES) __qcc_atomic_compare_exchange((PTR), (VAL), (DES))\n"
+  "#define atomic_compare_exchange_weak_explicit(PTR, VAL, DES, SUC, FAIL) __qcc_atomic_compare_exchange((PTR), (VAL), (DES))\n"
+  "#define atomic_fetch_add(PTR, VAL) __qcc_atomic_fetch_add((PTR), (VAL))\n"
+  "#define atomic_fetch_add_explicit(PTR, VAL, MO) __qcc_atomic_fetch_add((PTR), (VAL))\n"
+  "#define atomic_fetch_sub(PTR, VAL) __qcc_atomic_fetch_sub((PTR), (VAL))\n"
+  "#define atomic_fetch_sub_explicit(PTR, VAL, MO) __qcc_atomic_fetch_sub((PTR), (VAL))\n"
+  "#define atomic_fetch_or(PTR, VAL) __qcc_atomic_fetch_or((PTR), (VAL))\n"
+  "#define atomic_fetch_or_explicit(PTR, VAL, MO) __qcc_atomic_fetch_or((PTR), (VAL))\n"
+  "#define atomic_fetch_xor(PTR, VAL) __qcc_atomic_fetch_xor((PTR), (VAL))\n"
+  "#define atomic_fetch_xor_explicit(PTR, VAL, MO) __qcc_atomic_fetch_xor((PTR), (VAL))\n"
+  "#define atomic_fetch_and(PTR, VAL) __qcc_atomic_fetch_and((PTR), (VAL))\n"
+  "#define atomic_fetch_and_explicit(PTR, VAL, MO) __qcc_atomic_fetch_and((PTR), (VAL))\n"
+  "#define atomic_thread_fence(MO) ((void)0)\n"
+  "#define atomic_signal_fence(MO) ((void)0)\n"
+  "#define atomic_is_lock_free(OBJ) __qcc_atomic_is_lock_free((OBJ))\n"
+  "#define atomic_flag_test_and_set(PTR) __qcc_atomic_flag_test_and_set((PTR))\n"
+  "#define atomic_flag_test_and_set_explicit(PTR, MO) __qcc_atomic_flag_test_and_set((PTR))\n"
+  "#define atomic_flag_clear(PTR) __qcc_atomic_flag_clear((PTR))\n"
+  "#define atomic_flag_clear_explicit(PTR, MO) __qcc_atomic_flag_clear((PTR))\n"
+  "#define kill_dependency(Y) (Y)\n"
+  "\n"
+  "#endif\n";
+
 /* The conditional-group state lives in directive.c; this task's file
    list is closed, so the hooks are declared here, like the driver in
    preprocess.c declares its own.  The #line adjustment is per-Source
@@ -126,6 +228,15 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
       free(path);
       path = NULL;
     }
+  }
+
+  if (!header && filename && strcmp(filename, "stdatomic.h") == 0) {
+    path = strdup("<qcc>/stdatomic.h");
+    if (!path)
+      return pp_located_error(includer, directive,
+        "out of memory while including");
+    header = source_create_memory(path, builtin_stdatomic,
+      sizeof builtin_stdatomic - 1);
   }
 
   if (!header && lexer->config) {

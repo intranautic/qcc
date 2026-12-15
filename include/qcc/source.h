@@ -33,6 +33,7 @@ struct source {
 
 /* constructor/fill/destructor methods for source, fairly simple */
 Source* source_create(const char* path);
+Source* source_create_memory(const char* path, const char* text, size_t length);
 int source_fill(Source* source);
 void source_destroy(Source* source);
 void source_dump(Source* source);

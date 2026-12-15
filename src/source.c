@@ -37,9 +37,30 @@ int source_fill(Source* source) {
   return 0;
 }
 
+Source* source_create_memory(const char* path, const char* text, size_t length) {
+  Source* source = calloc(1, sizeof *source);
+  if (!source)
+    return NULL;
+  source->is_ready = true;
+  source->file = NULL;
+  source->path = path;
+  source->contents = malloc(length + 1);
+  if (!source->contents) {
+    free(source);
+    return NULL;
+  }
+  memcpy(source->contents, text, length);
+  source->contents[length] = '\0';
+  source->cursor = source->contents;
+  source->size = length;
+  source->line = 1;
+  return source;
+}
+
 void source_destroy(Source* source) {
   if (source) {
-    fclose(source->file);
+    if (source->file)
+      fclose(source->file);
     free(source->contents);
     free(source->logical);
     free(source->phys_start);

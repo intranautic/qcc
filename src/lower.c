@@ -633,6 +633,7 @@ static IrValue lower_zero_ir(Lower *l, IrType type, const Node *where);
 static IrValue lower_zero_ir(Lower *l, IrType type, const Node *where);
 static size_t static_type_size(Type *type, Node *init);
 static int decode_string_token(const Token *tok, char **out, size_t *length);
+static int decode_wide_string_token(const Token *tok, char **out, size_t *length);
 static int emit_static_object_for(IrModule *m, const char *name,
   Type *type, Node *init);
 static int is_aggregate_type(const Type *t);
@@ -1301,6 +1302,27 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
         return -1;
       return lower_memcpy(l, base, src, copy, at);
     }
+    if (init->kind == NODE_STRING && elem && elem->size == 4 &&
+        TYPE_IS_INTEGER(elem) && init->v.value && init->v.value->spelling &&
+        init->v.value->spelling[0] == 'L') {
+      char *bytes = NULL;
+      size_t len = 0;
+      size_t total = static_type_size(type, init);
+      size_t copy;
+      IrValue src;
+      if (decode_wide_string_token(init->v.value, &bytes, &len) != 0) {
+        fail_at(l, at, "invalid wide string initializer in IR lowering");
+        return -1;
+      }
+      free(bytes);
+      copy = (len + 1) * 4;
+      if (copy > total)
+        copy = total;
+      src = lower_string(l, init);
+      if (l->failed)
+        return -1;
+      return lower_memcpy(l, base, src, copy, at);
+    }
     if (init->kind != NODE_INITIALIZER)
       return -1;
     {
@@ -1858,11 +1880,21 @@ static IrValue lower_string(Lower *l, Node *node) {
   size_t out = 0;
   const char *name;
 
-  if (decode_string_token(tok, &buf, &out) != 0) {
-    fail_at(l, node, "invalid string literal in IR lowering");
-    return ir_none();
+  if (tok && tok->spelling && tok->spelling[0] == 'L' &&
+      tok->spelling[1] == '"') {
+    if (decode_wide_string_token(tok, &buf, &out) != 0) {
+      fail_at(l, node, "invalid wide string literal in IR lowering");
+      return ir_none();
+    }
+    buf[out * 4] = buf[out * 4 + 1] = buf[out * 4 + 2] = buf[out * 4 + 3] = 0;
+    out = (out + 1) * 4;
+  } else {
+    if (decode_string_token(tok, &buf, &out) != 0) {
+      fail_at(l, node, "invalid string literal in IR lowering");
+      return ir_none();
+    }
+    buf[out++] = '\0';
   }
-  buf[out++] = '\0';
   name = ir_data_string(l->module, buf, out);
   free(buf);
   if (!name) {
@@ -1870,6 +1902,197 @@ static IrValue lower_string(Lower *l, Node *node) {
     return ir_none();
   }
   return ir_global(name, IR_PTR);
+}
+
+static IrValue lower_atomic_builtin(Lower *l, Node *node,
+  const char *op) {
+  Node *a = node->f.args;
+  Node *b = a ? a->next : NULL;
+  Node *c = b ? b->next : NULL;
+  Type *pt;
+  Type *vt;
+  IrValue ptr;
+  IrType it;
+
+  if (!strcmp(op, "thread_fence") || !strcmp(op, "signal_fence"))
+    return ir_none();
+  if (!a || !a->type) {
+    fail_at(l, node, "atomic builtin has no pointer operand");
+    return ir_none();
+  }
+  pt = a->type;
+  if (pt->kind & TYPE_ARRAY)
+    vt = pt->ty_array.atype;
+  else if (pt->kind & TYPE_POINTER)
+    vt = pt->ty_ptr;
+  else {
+    fail_at(l, node, "atomic builtin operand is not a pointer");
+    return ir_none();
+  }
+  if (!vt || (it = ir_type_of(vt)) == IR_INVALID) {
+    fail_at(l, node, "unsupported atomic operand type");
+    return ir_none();
+  }
+  if (!strcmp(op, "is_lock_free")) {
+    (void)lower_expr(l, a);
+    if (l->failed)
+      return ir_none();
+    return ir_imm(IR_W, 1);
+  }
+  ptr = lower_expr(l, a);
+  if (l->failed)
+    return ir_none();
+  if (!strcmp(op, "load"))
+    return lower_load_typed(l, ptr, vt, node);
+  if (!strcmp(op, "store")) {
+    IrValue val;
+    if (!b) {
+      fail_at(l, node, "atomic store is missing a value");
+      return ir_none();
+    }
+    val = lower_expr(l, b);
+    if (l->failed)
+      return ir_none();
+    val = convert_value(l, val, vt, b);
+    if (l->failed)
+      return ir_none();
+    if (lower_store_typed(l, val, ptr, vt, node) != 0)
+      return ir_none();
+    return ir_none();
+  }
+  if (!strcmp(op, "flag_clear")) {
+    IrType ft = ir_type_of(vt);
+    IrValue zero = ir_imm(ft, 0);
+    if (lower_store_typed(l, zero, ptr, vt, node) != 0)
+      return ir_none();
+    return ir_none();
+  }
+  if (!strcmp(op, "flag_test_and_set")) {
+    IrValue old = lower_load_typed(l, ptr, vt, node);
+    IrType ft = ir_type_of(vt);
+    if (l->failed)
+      return ir_none();
+    if (lower_store_typed(l, ir_imm(ft, 1), ptr, vt, node) != 0)
+      return ir_none();
+    return old;
+  }
+  if (!strcmp(op, "exchange")) {
+    IrValue old, val;
+    if (!b) {
+      fail_at(l, node, "atomic exchange is missing a value");
+      return ir_none();
+    }
+    old = lower_load_typed(l, ptr, vt, node);
+    if (l->failed)
+      return ir_none();
+    val = lower_expr(l, b);
+    if (l->failed)
+      return ir_none();
+    val = convert_value(l, val, vt, b);
+    if (l->failed)
+      return ir_none();
+    if (lower_store_typed(l, val, ptr, vt, node) != 0)
+      return ir_none();
+    return old;
+  }
+  if (!strncmp(op, "fetch_", 6)) {
+    IrValue old, val, result;
+    IrOp bop;
+    if (!b) {
+      fail_at(l, node, "atomic fetch operation is missing a value");
+      return ir_none();
+    }
+    if (!strcmp(op, "fetch_add")) bop = IR_ADD;
+    else if (!strcmp(op, "fetch_sub")) bop = IR_SUB;
+    else if (!strcmp(op, "fetch_or")) bop = IR_OR;
+    else if (!strcmp(op, "fetch_xor")) bop = IR_XOR;
+    else if (!strcmp(op, "fetch_and")) bop = IR_AND;
+    else {
+      fail_at(l, node, "unsupported atomic fetch operation");
+      return ir_none();
+    }
+    old = lower_load_typed(l, ptr, vt, node);
+    if (l->failed)
+      return ir_none();
+    val = lower_expr(l, b);
+    if (l->failed)
+      return ir_none();
+    val = convert_value(l, val, vt, b);
+    if (l->failed)
+      return ir_none();
+    result = ir_temp(l->fn, it);
+    if (ir_append(l->cur, bop, result, old, val) != 0) {
+      fail_at(l, node, "cannot lower atomic fetch operation");
+      return ir_none();
+    }
+    if (lower_store_typed(l, result, ptr, vt, node) != 0)
+      return ir_none();
+    return old;
+  }
+  if (!strcmp(op, "compare_exchange")) {
+    IrValue exp_ptr, desired, old, expected, cmp, result;
+    IrBlock *succ, *fail_b, *merge_b, *succ_end, *fail_end;
+    IrPhiArg args[2];
+    if (!b || !c) {
+      fail_at(l, node, "atomic compare-exchange is missing operands");
+      return ir_none();
+    }
+    exp_ptr = lower_expr(l, b);
+    if (l->failed)
+      return ir_none();
+    desired = lower_expr(l, c);
+    if (l->failed)
+      return ir_none();
+    desired = convert_value(l, desired, vt, c);
+    if (l->failed)
+      return ir_none();
+    old = lower_load_typed(l, ptr, vt, node);
+    if (l->failed)
+      return ir_none();
+    expected = lower_load_typed(l, exp_ptr, vt, b);
+    if (l->failed)
+      return ir_none();
+    cmp = ir_temp(l->fn, IR_W);
+    if (ir_append(l->cur, IR_EQ, cmp, old, expected) != 0) {
+      fail_at(l, node, "cannot lower atomic compare-exchange");
+      return ir_none();
+    }
+    succ = new_block(l);
+    fail_b = new_block(l);
+    merge_b = new_block(l);
+    if (!succ || !fail_b || !merge_b) {
+      fail_at(l, node, "cannot allocate blocks for atomic compare-exchange");
+      return ir_none();
+    }
+    if (l->cur->term == IR_OPEN &&
+        ir_jnz(l->cur, cmp, succ, fail_b) != 0) {
+      fail_at(l, node, "cannot lower atomic compare-exchange branch");
+      return ir_none();
+    }
+    l->cur = succ;
+    if (lower_store_typed(l, desired, ptr, vt, node) != 0)
+      return ir_none();
+    emit_jmp(l, merge_b);
+    succ_end = l->cur;
+    l->cur = fail_b;
+    if (lower_store_typed(l, old, exp_ptr, vt, b) != 0)
+      return ir_none();
+    emit_jmp(l, merge_b);
+    fail_end = l->cur;
+    l->cur = merge_b;
+    result = ir_temp(l->fn, IR_W);
+    args[0].block = succ_end;
+    args[0].value = ir_imm(IR_W, 1);
+    args[1].block = fail_end;
+    args[1].value = ir_imm(IR_W, 0);
+    if (ir_phi(l->cur, result, 2, args) != 0) {
+      fail_at(l, node, "cannot lower atomic compare-exchange result");
+      return ir_none();
+    }
+    return result;
+  }
+  fail_at(l, node, "unknown atomic builtin in IR lowering");
+  return ir_none();
 }
 
 static IrValue lower_call(Lower *l, Node *node) {
@@ -1893,6 +2116,14 @@ static IrValue lower_call(Lower *l, Node *node) {
     if (nm && nm->spelling)
       builtin = nm->spelling;
   }
+  if (builtin && !strcmp(builtin, "__builtin_offsetof")) {
+    IrType it = ir_type_of(node->type);
+    if (it == IR_INVALID)
+      it = IR_L;
+    return ir_imm(it, node->binding_id);
+  }
+  if (builtin && !strncmp(builtin, "__qcc_atomic_", 13))
+    return lower_atomic_builtin(l, node, builtin + 13);
   if (builtin && !strcmp(builtin, "__builtin_va_arg")) {
     Type *target = node->operand_type;
     IrType it;
@@ -2209,6 +2440,11 @@ static IrValue lower_expr(Lower *l, Node *node) {
     Type *t = node->operand_type;
     int size;
     IrType it;
+    if (node->sem_op && strcmp(node->sem_op, "offsetof") == 0) {
+      it = ir_type_of(node->type);
+      if (it == IR_INVALID) it = IR_L;
+      return ir_imm(it, node->binding_id);
+    }
     if (!t && node->e.lhs)
       t = node->e.lhs->type;
     if (!t) {
@@ -2464,6 +2700,8 @@ static void lower_stmt(Lower *l, Node *node) {
     }
     return;
   }
+  case NODE_PROTOTYPE:
+    return;
   case NODE_OBJECT:
     if (node->storage_class == 3)
       return;
@@ -2859,6 +3097,73 @@ typedef struct StaticInitCtx {
   size_t *anon_counter;
 } StaticInitCtx;
 
+static int decode_wide_string_token(const Token *tok, char **out,
+  size_t *length) {
+  const char *s = (tok && tok->spelling) ? tok->spelling : NULL;
+  size_t n, i, at = 0;
+  char *buf;
+  if (!s || !out || !length)
+    return -1;
+  n = strlen(s);
+  if (n < 3 || s[0] != 'L' || s[1] != '"' || s[n - 1] != '"')
+    return -1;
+  buf = (char *)calloc((n + 1) * 4, 1);
+  if (!buf)
+    return -1;
+  i = 2;
+  while (i + 1 < n) {
+    unsigned long cp = 0;
+    unsigned char c = (unsigned char)s[i++];
+    if (c == '\\' && i + 1 < n) {
+      char e = s[i++];
+      if (e == 'u' || e == 'U') {
+        int width = e == 'u' ? 4 : 8;
+        cp = 0;
+        for (int k = 0; k < width && i + 1 < n; k++, i++) {
+          char h = s[i];
+          cp <<= 4;
+          if (h >= '0' && h <= '9') cp |= (unsigned long)(h - '0');
+          else if (h >= 'a' && h <= 'f') cp |= (unsigned long)(h - 'a' + 10);
+          else if (h >= 'A' && h <= 'F') cp |= (unsigned long)(h - 'A' + 10);
+        }
+      } else {
+        switch (e) {
+        case 'n': cp = '\n'; break;
+        case 't': cp = '\t'; break;
+        case 'r': cp = '\r'; break;
+        case '0': cp = 0; break;
+        case '\\': cp = '\\'; break;
+        case '"': cp = '"'; break;
+        case '\'': cp = '\''; break;
+        default:
+          if (e >= '0' && e <= '7') {
+            unsigned long v = (unsigned long)(e - '0');
+            int digits = 1;
+            while (digits < 3 && i + 1 < n && s[i] >= '0' && s[i] <= '7') {
+              v = (v << 3) | (unsigned long)(s[i] - '0');
+              i++; digits++;
+            }
+            cp = v;
+          } else {
+            cp = (unsigned char)e;
+          }
+          break;
+        }
+      }
+    } else {
+      cp = c;
+    }
+    buf[at * 4] = (char)(cp & 0xff);
+    buf[at * 4 + 1] = (char)((cp >> 8) & 0xff);
+    buf[at * 4 + 2] = (char)((cp >> 16) & 0xff);
+    buf[at * 4 + 3] = (char)((cp >> 24) & 0xff);
+    at++;
+  }
+  *out = buf;
+  *length = at;
+  return 0;
+}
+
 static int decode_string_token(const Token *tok, char **out, size_t *length) {
   const char *s = (tok && tok->spelling) ? tok->spelling : NULL;
   size_t n, i = 1, at = 0;
@@ -2935,6 +3240,16 @@ static int static_array_count(Type *elem, Node *init) {
     char *bytes = NULL;
     size_t len = 0;
     if (decode_string_token(init->v.value, &bytes, &len) != 0)
+      return 0;
+    free(bytes);
+    return (int)len + 1;
+  }
+  if (init->kind == NODE_STRING && elem && elem->size == 4 &&
+      TYPE_IS_INTEGER(elem) && init->v.value && init->v.value->spelling &&
+      init->v.value->spelling[0] == 'L') {
+    char *bytes = NULL;
+    size_t len = 0;
+    if (decode_wide_string_token(init->v.value, &bytes, &len) != 0)
       return 0;
     free(bytes);
     return (int)len + 1;
@@ -3217,6 +3532,26 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
           if (copy < len + 1) ctx->bytes[offset + copy] = 0;
         }
       }
+      free(bytes);
+      return 0;
+    }
+    if (init->kind == NODE_STRING && elem && elem->size == 4 &&
+        TYPE_IS_INTEGER(elem) && init->v.value && init->v.value->spelling &&
+        init->v.value->spelling[0] == 'L') {
+      char *bytes = NULL;
+      size_t len = 0;
+      int alen = type->ty_array.length;
+      size_t es = static_type_size(elem, NULL);
+      size_t total, copy;
+      if (es == 0) es = 4;
+      if (decode_wide_string_token(init->v.value, &bytes, &len) != 0)
+        return -1;
+      if (alen <= 0) alen = (int)len + 1;
+      total = es * (size_t)alen;
+      copy = (len + 1) * 4;
+      if (copy > total) copy = total;
+      if (offset + total > ctx->size) { free(bytes); return -1; }
+      if (copy) memcpy(ctx->bytes + offset, bytes, copy);
       free(bytes);
       return 0;
     }
