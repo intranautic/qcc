@@ -133,7 +133,25 @@ struct node {
   int end_column;
   /* next sibling in an ordered list; a node belongs to at most one list */
   Node* next;
+
+  /*
+   * Semantic annotations, filled in by semantics_check().  They are borrowed
+   * references: a type is a canonical predicate type or a type owned by the
+   * translation unit, a symbol is owned by the symbol table.
+   */
+  Type* type;            /* type of the construct, NULL before checking */
+  Symbol* symbol;        /* binding a declaration or identifier refers to */
+  int binding_id;        /* stable binding id, 0 when the node binds nothing */
+  unsigned sem_flags;    /* SEM_* */
+  const char* sem_op;    /* operator name, e.g. "add"; NULL when unused */
 };
+
+/* sem_flags bits */
+#define SEM_LVALUE     (1u << 0)  /* identifier designates an object */
+#define SEM_PARAMETER  (1u << 1)  /* declaration of a function parameter */
+#define SEM_TENTATIVE  (1u << 2)  /* tentative definition (6.9.2p2) */
+#define SEM_DEFINED    (1u << 3)  /* has an initializer or a function body */
+#define SEM_DESIGNATOR (1u << 4)  /* identifier designates a function */
 
 /* printed name of a node kind, never NULL */
 const char* ast_kindname(int kind);

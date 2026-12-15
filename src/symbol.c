@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include "qcc/symbol.h"
 #include "qcc/initalloc.h"
@@ -40,14 +41,59 @@ static int scope_typedef(Scope* scope, const char* name, Type* type) {
     : -1;
 }
 
+/*
+ * Exact key lookup.
+ *
+ * hashmap_retrieve() compares with strncmp() over the length of the searched
+ * key, so a stored key that merely starts with the searched one would match.
+ * A scope lookup must compare whole names, so probe the same way
+ * hashmap_insert() does and compare with strcmp().
+ */
+static Entry* scope_entry(Hashmap* map, const char* key) {
+  hash_t index;
+
+  if (!map || !key)
+    return NULL;
+
+  index = hashmap_hash(key, map->capacity);
+  while (map->entries[index].key) {
+    if (map->entries[index].key != HASHMAP_TOMB &&
+        strcmp(map->entries[index].key, key) == 0)
+      return &map->entries[index];
+    index = (index + 1) % map->capacity;
+  }
+  return NULL;
+}
+
 /* --- public symbol object api --- */
+const char* symbol_name(const Token* ident) {
+  if (!ident)
+    return NULL;
+  // preprocessed tokens carry their name in `spelling`
+  return ident->spelling ? ident->spelling : ident->value.ident;
+}
+
 Symbol* symbol_create(int store, Type* type, Token* ident) {
-  Symbol* symbol = (Symbol *)malloc(sizeof(Symbol));
+  Symbol* symbol = (Symbol *)calloc(1, sizeof(Symbol));
+
+  if (!symbol)
+    return NULL;
+
   symbol->storage = store;
   symbol->type = type;
   symbol->ident = ident;
   // assigned scope when installed into symbol table
   symbol->scope = NULL;
+
+  symbol->id = 0;
+  symbol->kind = SYMBOL_OBJECT;
+  symbol->linkage = SYMBOL_LINKAGE_NONE;
+  symbol->duration = SYMBOL_DURATION_AUTOMATIC;
+  symbol->defined = false;
+  symbol->tentative = false;
+  symbol->is_parameter = false;
+
+  return symbol;
 }
 
 void symbol_destroy(Symbol* symbol) {
@@ -57,24 +103,60 @@ void symbol_destroy(Symbol* symbol) {
 }
 
 /* --- public symbol table api --- */
+static void install_predicates(Scope* scope) {
+  scope_typedef(scope, "void", pred_void);
+  scope_typedef(scope, "_Bool", pred_bool);
+  scope_typedef(scope, "char", pred_char);
+  scope_typedef(scope, "short", pred_short);
+  scope_typedef(scope, "int", pred_int);
+  scope_typedef(scope, "long", pred_long);
+  scope_typedef(scope, "float", pred_float);
+  scope_typedef(scope, "double", pred_double);
+  return;
+}
+
 Symtab* symtab_create(void) {
   Symtab* table = (Symtab *)malloc(sizeof(Symtab));
   table->tag = scope_create(NULL);
   table->current = table->global = scope_create(NULL);
+  table->symbols = NULL;
+  table->symbol_count = 0;
+  table->symbol_capacity = 0;
   // install predicate types into global scope
-  scope_typedef(table->global, "void", pred_void);
-  scope_typedef(table->global, "_Bool", pred_bool);
-  scope_typedef(table->global, "char", pred_char);
-  scope_typedef(table->global, "short", pred_short);
-  scope_typedef(table->global, "int", pred_int);
-  scope_typedef(table->global, "long", pred_long);
-  scope_typedef(table->global, "float", pred_float);
-  scope_typedef(table->global, "double", pred_double);
+  install_predicates(table->global);
   return table;
+}
+
+void symtab_reset(Symtab* table) {
+  size_t i;
+
+  if (!table)
+    return;
+
+  for (i = 0; i < table->symbol_count; i++)
+    symbol_destroy(table->symbols[i]);
+  free(table->symbols);
+  table->symbols = NULL;
+  table->symbol_count = 0;
+  table->symbol_capacity = 0;
+
+  scope_destroy(table->tag);
+  scope_destroy(table->global);
+  table->tag = scope_create(NULL);
+  table->current = table->global = scope_create(NULL);
+  install_predicates(table->global);
+  return;
 }
 
 void symtab_destroy(Symtab* table) {
   if (table) {
+    size_t i;
+
+    // the table owns every installed symbol
+    for (i = 0; i < table->symbol_count; i++)
+      symbol_destroy(table->symbols[i]);
+    free(table->symbols);
+
     scope_destroy(table->tag);
     scope_destroy(table->global);
     free(table);
@@ -100,17 +182,39 @@ void symtab_leave(Symtab* table) {
 }
 
 int symtab_install(Symtab* table, Symbol* symbol) {
+  const char* key;
+  int index;
+
   if (!table || !symbol)
     return -1;
 
+  key = symbol_name(symbol->ident);
+  if (!key)
+    return -1;
+
   symbol->scope = table->current;
-  return hashmap_insert(
+  index = hashmap_insert(
     table->current->lookup,
     &(Entry) {
-      .key = symbol->ident->value.ident,
+      .key = key,
       .value = symbol
     }
   );
+  if (index < 0)
+    return -1;
+
+  if (table->symbol_count == table->symbol_capacity) {
+    size_t capacity = table->symbol_capacity ? table->symbol_capacity * 2 : 32;
+    Symbol** symbols =
+      (Symbol **)realloc(table->symbols, capacity * sizeof(Symbol *));
+    if (!symbols)
+      return -1;
+    table->symbols = symbols;
+    table->symbol_capacity = capacity;
+  }
+  table->symbols[table->symbol_count++] = symbol;
+
+  return index;
 }
 
 int symtab_remove(Symtab* table, Symbol* symbol) {
@@ -119,18 +223,24 @@ int symtab_remove(Symtab* table, Symbol* symbol) {
 
   return hashmap_remove(
     table->current->lookup,
-    symbol->ident->value.ident
+    symbol_name(symbol->ident)
   );
 }
 
-/* lookup an identifier from a given scope */
+/* lookup an identifier in `scope` only */
+Symbol* scope_lookup_local(Scope* scope, Token* ident) {
+  Entry* result = scope_entry(scope ? scope->lookup : NULL, symbol_name(ident));
+
+  return (result) ? (Symbol *)result->value : NULL;
+}
+
+/* lookup an identifier from a given scope, walking outwards */
 Symbol* scope_lookup(Scope* scope, Token* ident) {
+  Symbol* symbol;
+
   if (!scope)
     return NULL;
 
-  Entry* result = hashmap_retrieve(scope->lookup, ident->value.ident);
-  return (result)
-    ? (Symbol *)result->value
-    : scope_lookup(scope->upref, ident);
+  symbol = scope_lookup_local(scope, ident);
+  return (symbol) ? symbol : scope_lookup(scope->upref, ident);
 }
-

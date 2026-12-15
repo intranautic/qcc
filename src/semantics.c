@@ -1,0 +1,1027 @@
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "qcc/semantics.h"
+#include "qcc/target.h"
+#include "qcc/error.h"
+
+/*
+ * Declaration resolution and expression checking for the int slice.
+ *
+ * The checker walks the parsed tree once, installs a binding for every
+ * declaration in the scope that declaration belongs to, annotates every node
+ * with the binding it refers to and with its type, and stops at the first
+ * violation with a located diagnostic.
+ *
+ * Constructs this slice does not model are reported as unsupported.  An
+ * unsupported construct is not an invalid one: the diagnostic says so, so a
+ * reader never mistakes a gap of this frontend for a C99 constraint
+ * violation.
+ */
+
+typedef struct {
+  Unit* unit;
+  Source* source;
+  Symtab* table;
+  const Target* target;
+  Type* return_type;   /* return type of the function being checked */
+  int next_id;         /* next binding id, ids start at 1 */
+  int failed;          /* a diagnostic has been reported */
+} Checker;
+
+static void check_items(Checker* checker, Node* items);
+static void check_statement(Checker* checker, Node* node);
+static void check_decl(Checker* checker, Node* node, int is_parameter);
+static Type* check_expr(Checker* checker, Node* node);
+
+/* --- diagnostics ------------------------------------------------------- */
+
+static int report(Checker* checker, const Token* token, int line, int column,
+                  const char* fmt, va_list args) {
+  char message[512];
+
+  vsnprintf(message, sizeof message, fmt, args);
+  checker->failed = 1;
+
+  if (token)
+    return qcc_error_token(checker->source, token, "%s", message);
+  return qcc_error_source(checker->source,
+                          line > 0 ? line : 1, column > 0 ? column : 1,
+                          "%s", message);
+}
+
+static int fail_token(Checker* checker, const Token* token,
+                      const char* fmt, ...) {
+  va_list args;
+  int status;
+
+  va_start(args, fmt);
+  status = report(checker, token, 0, 0, fmt, args);
+  va_end(args);
+  return status;
+}
+
+static int fail_node(Checker* checker, const Node* node, const char* fmt, ...) {
+  va_list args;
+  int status;
+
+  va_start(args, fmt);
+  status = report(checker, NULL,
+                  node ? node->line : 1, node ? node->column : 1, fmt, args);
+  va_end(args);
+  return status;
+}
+
+/* --- small helpers ----------------------------------------------------- */
+
+static const char* token_text(const Token* token) {
+  if (!token)
+    return "?";
+  return symbol_name(token) ? symbol_name(token) : "?";
+}
+
+/* first token of an expression, used to locate a diagnostic */
+static const Token* node_token(const Node* node) {
+  if (!node)
+    return NULL;
+
+  switch (node->kind) {
+    case NODE_IDENT:
+      return node->ident.name;
+    case NODE_CONST:
+    case NODE_STRING:
+      return node->v.value;
+    case NODE_OBJECT:
+    case NODE_PROTOTYPE:
+    case NODE_FUNCTION:
+      return node->decl.name;
+    case NODE_LABEL:
+    case NODE_GOTO:
+      return node->label;
+    case NODE_ACCESS:
+      return node->access.op ? node->access.op : node_token(node->access.object);
+    case NODE_CALL:
+      return node_token(node->f.name);
+    case NODE_BINARY:
+    case NODE_UNARY:
+    case NODE_POSTFIX:
+    case NODE_ASSIGN:
+    case NODE_SUBSCRIPT:
+    case NODE_TYPECAST:
+    case NODE_SIZEOF:
+      return node->e.op ? node->e.op : node_token(node->e.lhs);
+    case NODE_TERNARY:
+    case NODE_IF:
+    case NODE_WHILE:
+    case NODE_DO:
+    case NODE_SWITCH:
+    case NODE_CASE:
+    case NODE_EXPR:
+    case NODE_RETURN:
+      return node_token(node->c.cond);
+    case NODE_FOR:
+      return node_token(node->loop.init)
+        ? node_token(node->loop.init)
+        : node_token(node->loop.cond);
+    default:
+      return NULL;
+  }
+}
+
+static int is_decl_specifier(const char* spelling) {
+  static const char* specifiers[] = {
+    "void", "char", "short", "int", "long", "float", "double",
+    "signed", "unsigned", "_Bool", NULL
+  };
+  int i;
+
+  if (!spelling)
+    return 0;
+  for (i = 0; specifiers[i]; i++) {
+    if (strcmp(specifiers[i], spelling) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+/*
+ * The parser records the position of the declaration specifier on the node
+ * but not the token itself, so find it again in the preprocessing token
+ * stream.  A macro expansion rewrites the position of the tokens it produced
+ * to the use site, so several tokens may share a position: prefer the one
+ * that actually spells a declaration specifier.
+ */
+static const Token* declaration_spec(Checker* checker, const Node* node) {
+  Lexer* lexer = checker->unit->lexer;
+  const Token* first = NULL;
+  size_t i;
+
+  if (!lexer || !node)
+    return NULL;
+
+  for (i = 0; i < lexer->pp_count; i++) {
+    const Token* token = lexer->pp_tokens[i];
+
+    if (!token || token->line != node->line || token->column != node->column)
+      continue;
+    if (!first)
+      first = token;
+    if (is_decl_specifier(token->spelling))
+      return token;
+  }
+  return first;
+}
+
+static int is_int_specifier(const Token* spec) {
+  return spec && spec->spelling && strcmp(spec->spelling, "int") == 0;
+}
+
+static int type_assignable(Type* dst, Type* src) {
+  if (!dst || !src)
+    return 0;
+  if (type_iseq(dst, src))
+    return 1;
+  /* both integer types: converted by the usual arithmetic conversions */
+  return TYPE_IS_INTEGER(dst) && TYPE_IS_INTEGER(src);
+}
+
+static int is_modifiable(Checker* checker, Node* node) {
+  Symbol* symbol;
+
+  if (!node || node->kind != NODE_IDENT || !node->symbol)
+    return 0;
+
+  symbol = node->symbol;
+  if (symbol->kind != SYMBOL_OBJECT)
+    return 0;
+
+  node->sem_flags |= SEM_LVALUE;
+  (void)checker;
+  return 1;
+}
+
+/* --- operator names ---------------------------------------------------- */
+
+static const char* binary_opname(const char* op) {
+  if (!op)
+    return NULL;
+  if (!strcmp(op, "+")) return "add";
+  if (!strcmp(op, "-")) return "sub";
+  if (!strcmp(op, "*")) return "mul";
+  if (!strcmp(op, "/")) return "div";
+  if (!strcmp(op, "%")) return "mod";
+  if (!strcmp(op, "<<")) return "shl";
+  if (!strcmp(op, ">>")) return "shr";
+  if (!strcmp(op, "&")) return "and";
+  if (!strcmp(op, "|")) return "or";
+  if (!strcmp(op, "^")) return "xor";
+  if (!strcmp(op, "==")) return "eq";
+  if (!strcmp(op, "!=")) return "ne";
+  if (!strcmp(op, "<")) return "lt";
+  if (!strcmp(op, ">")) return "gt";
+  if (!strcmp(op, "<=")) return "le";
+  if (!strcmp(op, ">=")) return "ge";
+  if (!strcmp(op, "&&")) return "logand";
+  if (!strcmp(op, "||")) return "logor";
+  if (!strcmp(op, ",")) return "comma";
+  return NULL;
+}
+
+static int is_comparison(const char* op) {
+  return op && (!strcmp(op, "==") || !strcmp(op, "!=") ||
+                !strcmp(op, "<") || !strcmp(op, ">") ||
+                !strcmp(op, "<=") || !strcmp(op, ">="));
+}
+
+static int is_logical(const char* op) {
+  return op && (!strcmp(op, "&&") || !strcmp(op, "||"));
+}
+
+static const char* unary_opname(const char* op) {
+  if (!op)
+    return NULL;
+  if (!strcmp(op, "+")) return "pos";
+  if (!strcmp(op, "-")) return "neg";
+  if (!strcmp(op, "~")) return "bitnot";
+  if (!strcmp(op, "!")) return "lognot";
+  if (!strcmp(op, "++")) return "inc";
+  if (!strcmp(op, "--")) return "dec";
+  return NULL;
+}
+
+static const char* assign_opname(const char* op) {
+  if (!op)
+    return NULL;
+  if (!strcmp(op, "=")) return "assign";
+  if (!strcmp(op, "+=")) return "add_assign";
+  if (!strcmp(op, "-=")) return "sub_assign";
+  if (!strcmp(op, "*=")) return "mul_assign";
+  if (!strcmp(op, "/=")) return "div_assign";
+  if (!strcmp(op, "%=")) return "mod_assign";
+  if (!strcmp(op, "<<=")) return "shl_assign";
+  if (!strcmp(op, ">>=")) return "shr_assign";
+  if (!strcmp(op, "&=")) return "and_assign";
+  if (!strcmp(op, "|=")) return "or_assign";
+  if (!strcmp(op, "^=")) return "xor_assign";
+  return NULL;
+}
+
+/* --- constants --------------------------------------------------------- */
+
+static Type* pred_for(TargetTypeId id) {
+  switch (id) {
+    case TARGET_TYPE_VOID: return pred_void;
+    case TARGET_TYPE_BOOL: return pred_bool;
+    case TARGET_TYPE_CHAR: return pred_char;
+    case TARGET_TYPE_UCHAR: return pred_uchar;
+    case TARGET_TYPE_SHORT: return pred_short;
+    case TARGET_TYPE_USHORT: return pred_ushort;
+    case TARGET_TYPE_INT: return pred_int;
+    case TARGET_TYPE_UINT: return pred_uint;
+    case TARGET_TYPE_LONG: return pred_long;
+    case TARGET_TYPE_ULONG: return pred_ulong;
+    case TARGET_TYPE_FLOAT: return pred_float;
+    case TARGET_TYPE_DOUBLE: return pred_double;
+    case TARGET_TYPE_LDOUBLE: return pred_ldouble;
+    case TARGET_TYPE_ENUM: return pred_enum;
+    default: return NULL;
+  }
+}
+
+static int value_fits(const TargetTypeInfo* info, unsigned long long value) {
+  if (!info || !info->is_integer)
+    return 0;
+  return value <= info->max_value;
+}
+
+/*
+ * Type of an integer constant (6.4.4.1).  The candidate types and their
+ * ranges come from the target profile, never from the host.
+ */
+static Type* check_constant(Checker* checker, Node* node) {
+  const Token* token = node->v.value;
+  const char* spelling = (token && token->spelling) ? token->spelling : "";
+  const char* end = NULL;
+  unsigned long long value;
+  int is_hex;
+  Type* type = NULL;
+  size_t i;
+
+  if (!token) {
+    fail_node(checker, node, "cannot resolve the spelling of this constant");
+    return NULL;
+  }
+
+  if (token->cclass == TOKEN_CLASS_CHAR) {
+    fail_token(checker, token,
+      "unsupported character constant '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", spelling);
+    return NULL;
+  }
+
+  if (strchr(spelling, '.')) {
+    fail_token(checker, token,
+      "unsupported floating constant '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", spelling);
+    return NULL;
+  }
+
+  is_hex = (spelling[0] == '0' && (spelling[1] == 'x' || spelling[1] == 'X'));
+  if (!is_hex && (strchr(spelling, 'e') || strchr(spelling, 'E'))) {
+    fail_token(checker, token,
+      "unsupported floating constant '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", spelling);
+    return NULL;
+  }
+
+  errno = 0;
+  value = strtoull(spelling, (char**)&end, 0);
+  if (errno == ERANGE || end == spelling || (end && *end != '\0')) {
+    fail_token(checker, token,
+      "unsupported integer constant '%s': a suffix or a malformed digit is "
+      "outside this slice (unsupported is not invalid C)", spelling);
+    return NULL;
+  }
+
+  {
+    /* decimal constants only take signed types (6.4.4.1p5) */
+    static const TargetTypeId decimal[] = {
+      TARGET_TYPE_INT, TARGET_TYPE_LONG
+    };
+    static const TargetTypeId octal_or_hex[] = {
+      TARGET_TYPE_INT, TARGET_TYPE_UINT, TARGET_TYPE_LONG, TARGET_TYPE_ULONG
+    };
+    const TargetTypeId* candidates = (spelling[0] == '0') ? octal_or_hex : decimal;
+    size_t count = (spelling[0] == '0') ? 4 : 2;
+
+    for (i = 0; i < count; i++) {
+      const TargetTypeInfo* info = target_type_info(checker->target, candidates[i]);
+      if (value_fits(info, value)) {
+        type = pred_for(candidates[i]);
+        break;
+      }
+    }
+  }
+
+  if (!type) {
+    fail_token(checker, token,
+      "integer constant '%s' does not fit any integer type of this target",
+      spelling);
+    return NULL;
+  }
+
+  node->type = type;
+  return type;
+}
+
+/* --- expressions ------------------------------------------------------- */
+
+static Type* check_binary(Checker* checker, Node* node) {
+  const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "?";
+  Type* lhs = check_expr(checker, node->e.lhs);
+  Type* rhs;
+  Type* result;
+
+  if (checker->failed)
+    return NULL;
+
+  rhs = check_expr(checker, node->e.rhs);
+  if (checker->failed)
+    return NULL;
+
+  if (!lhs || !rhs || !TYPE_IS_INTEGER(lhs) || !TYPE_IS_INTEGER(rhs)) {
+    fail_token(checker, node->e.op,
+      "unsupported operand for '%s': this slice checks int expressions only "
+      "(unsupported is not invalid C)", op);
+    return NULL;
+  }
+
+  node->sem_op = binary_opname(op);
+
+  if (is_comparison(op) || is_logical(op))
+    result = pred_int;
+  else if (strcmp(op, ",") == 0)
+    result = rhs;
+  else
+    result = type_conv(lhs, rhs);
+
+  node->type = result;
+  return result;
+}
+
+static Type* check_unary(Checker* checker, Node* node) {
+  const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "?";
+  Type* operand;
+
+  if (strcmp(op, "*") == 0 || strcmp(op, "&") == 0) {
+    fail_token(checker, node->e.op,
+      "unsupported unary operator '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", op);
+    return NULL;
+  }
+
+  operand = check_expr(checker, node->e.lhs);
+  if (checker->failed)
+    return NULL;
+
+  if (!operand || !TYPE_IS_INTEGER(operand)) {
+    fail_token(checker, node->e.op,
+      "unsupported operand for unary '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", op);
+    return NULL;
+  }
+
+  if (strcmp(op, "++") == 0 || strcmp(op, "--") == 0) {
+    if (!is_modifiable(checker, node->e.lhs)) {
+      fail_token(checker, node_token(node->e.lhs),
+        "operand of unary '%s' is not a modifiable lvalue", op);
+      return NULL;
+    }
+    node->sem_op = unary_opname(op);
+    node->type = operand;
+    return operand;
+  }
+
+  node->sem_op = unary_opname(op);
+  node->type = (strcmp(op, "!") == 0) ? pred_int : type_conv(operand, pred_int);
+  return node->type;
+}
+
+static Type* check_postfix(Checker* checker, Node* node) {
+  const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "?";
+  Type* operand = check_expr(checker, node->e.lhs);
+
+  if (checker->failed)
+    return NULL;
+
+  if (strcmp(op, "++") != 0 && strcmp(op, "--") != 0) {
+    fail_token(checker, node->e.op,
+      "unsupported postfix operator '%s': this slice checks int expressions "
+      "only (unsupported is not invalid C)", op);
+    return NULL;
+  }
+
+  if (!operand || !TYPE_IS_INTEGER(operand)) {
+    fail_token(checker, node->e.op,
+      "unsupported operand for postfix '%s': this slice checks int "
+      "expressions only (unsupported is not invalid C)", op);
+    return NULL;
+  }
+
+  if (!is_modifiable(checker, node->e.lhs)) {
+    fail_token(checker, node_token(node->e.lhs),
+      "operand of postfix '%s' is not a modifiable lvalue", op);
+    return NULL;
+  }
+
+  node->sem_op = unary_opname(op);
+  node->type = operand;
+  return operand;
+}
+
+static Type* check_assign(Checker* checker, Node* node) {
+  const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "=";
+  Node* lhs = node->e.lhs;
+  Type* ltype = check_expr(checker, lhs);
+  Type* rtype;
+
+  if (checker->failed)
+    return NULL;
+
+  if (!is_modifiable(checker, lhs)) {
+    fail_token(checker, node_token(lhs),
+      "assignment to an expression that is not a modifiable lvalue");
+    return NULL;
+  }
+
+  rtype = check_expr(checker, node->e.rhs);
+  if (checker->failed)
+    return NULL;
+
+  if (!ltype || !rtype || !TYPE_IS_INTEGER(ltype) || !TYPE_IS_INTEGER(rtype)) {
+    fail_token(checker, node->e.op,
+      "unsupported operand for '%s': this slice checks int expressions only "
+      "(unsupported is not invalid C)", op);
+    return NULL;
+  }
+
+  if (!type_assignable(ltype, rtype)) {
+    fail_token(checker, node_token(node->e.rhs),
+      "incompatible type '%s' in an assignment to '%s'",
+      type_name(rtype), type_name(ltype));
+    return NULL;
+  }
+
+  node->sem_op = assign_opname(op);
+  node->type = ltype;
+  return ltype;
+}
+
+static Type* check_ternary(Checker* checker, Node* node) {
+  Type* cond = check_expr(checker, node->c.cond);
+  Type* then_type;
+  Type* else_type;
+
+  if (checker->failed)
+    return NULL;
+
+  if (!cond || !TYPE_IS_INTEGER(cond)) {
+    fail_token(checker, node_token(node->c.cond),
+      "unsupported condition type: this slice checks int expressions only "
+      "(unsupported is not invalid C)");
+    return NULL;
+  }
+
+  then_type = check_expr(checker, node->c.ifnode);
+  if (checker->failed)
+    return NULL;
+
+  else_type = check_expr(checker, node->c.elnode);
+  if (checker->failed)
+    return NULL;
+
+  if (!then_type || !else_type ||
+      !TYPE_IS_INTEGER(then_type) || !TYPE_IS_INTEGER(else_type)) {
+    fail_token(checker, node_token(node),
+      "unsupported operand type in a conditional expression: this slice "
+      "checks int expressions only (unsupported is not invalid C)");
+    return NULL;
+  }
+
+  node->type = type_conv(then_type, else_type);
+  return node->type;
+}
+
+static Type* check_expr(Checker* checker, Node* node) {
+  if (!node || checker->failed)
+    return NULL;
+
+  switch (node->kind) {
+    case NODE_IDENT: {
+      const Token* name = node->ident.name;
+      Symbol* symbol = name
+        ? scope_lookup(checker->table->current, (Token *)name)
+        : NULL;
+
+      if (!symbol) {
+        fail_token(checker, name, "undeclared identifier '%s'", token_text(name));
+        return NULL;
+      }
+
+      node->symbol = symbol;
+      node->binding_id = symbol->id;
+      node->type = symbol->type;
+      if (symbol->kind == SYMBOL_FUNCTION)
+        node->sem_flags |= SEM_DESIGNATOR;
+      return symbol->type;
+    }
+    case NODE_CONST:
+      return check_constant(checker, node);
+    case NODE_STRING:
+      fail_token(checker, node->v.value,
+        "unsupported string literal '%s': this slice checks int expressions "
+        "only (unsupported is not invalid C)", token_text(node->v.value));
+      return NULL;
+    case NODE_BINARY:
+      return check_binary(checker, node);
+    case NODE_UNARY:
+      return check_unary(checker, node);
+    case NODE_POSTFIX:
+      return check_postfix(checker, node);
+    case NODE_ASSIGN:
+      return check_assign(checker, node);
+    case NODE_TERNARY:
+      return check_ternary(checker, node);
+    case NODE_CALL:
+      fail_node(checker, node,
+        "unsupported function call: this slice checks int declarations and "
+        "expressions only (unsupported is not invalid C)");
+      return NULL;
+    case NODE_SUBSCRIPT:
+      fail_node(checker, node,
+        "unsupported array subscript: this slice checks int declarations and "
+        "expressions only (unsupported is not invalid C)");
+      return NULL;
+    case NODE_ACCESS:
+      fail_node(checker, node,
+        "unsupported member access: this slice checks int declarations and "
+        "expressions only (unsupported is not invalid C)");
+      return NULL;
+    case NODE_SIZEOF:
+      fail_node(checker, node,
+        "unsupported sizeof expression: this slice checks int declarations "
+        "and expressions only (unsupported is not invalid C)");
+      return NULL;
+    case NODE_TYPECAST:
+      fail_node(checker, node,
+        "unsupported cast expression: this slice checks int declarations and "
+        "expressions only (unsupported is not invalid C)");
+      return NULL;
+    default:
+      fail_node(checker, node,
+        "unsupported expression: this slice checks int declarations and "
+        "expressions only (unsupported is not invalid C)");
+      return NULL;
+  }
+}
+
+/* --- declarations ------------------------------------------------------ */
+
+static int collect_param_types(Checker* checker, Node* params,
+                               Type*** out_types, int* out_count) {
+  Node* param;
+  Type** types;
+  int count = 0;
+  int i = 0;
+
+  for (param = params; param; param = param->next) {
+    const Token* spec;
+
+    if (param->kind != NODE_OBJECT) {
+      fail_node(checker, param,
+        "unsupported parameter declaration: this slice checks int parameters "
+        "only (unsupported is not invalid C)");
+      return 0;
+    }
+
+    spec = declaration_spec(checker, param);
+    if (!spec) {
+      fail_node(checker, param, "cannot resolve the type of a parameter");
+      return 0;
+    }
+    if (!is_int_specifier(spec)) {
+      fail_token(checker, spec,
+        "unsupported parameter type '%s': this slice checks int parameters "
+        "only (unsupported is not invalid C)", token_text(spec));
+      return 0;
+    }
+    count++;
+  }
+
+  if (count == 0) {
+    *out_types = NULL;
+    *out_count = 0;
+    return 1;
+  }
+
+  types = (Type **)calloc((size_t)count, sizeof(Type *));
+  if (!types) {
+    fail_node(checker, params, "out of memory");
+    return 0;
+  }
+
+  for (param = params; param; param = param->next)
+    types[i++] = pred_int;
+
+  *out_types = types;
+  *out_count = count;
+  return 1;
+}
+
+/*
+ * Bind a name in the current scope.
+ *
+ * At file scope a redeclaration is legal as long as the types are compatible:
+ * tentative definitions merge into one binding and a second definition is an
+ * error.  In a block scope a second declaration of the same name is a
+ * redeclaration, except for a compatible function declaration.
+ */
+static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
+                               int kind, int is_parameter, int has_definition) {
+  Scope* scope = checker->table->current;
+  int file_scope = (scope == checker->table->global);
+  Symbol* existing = scope_lookup_local(scope, (Token *)name);
+  Symbol* symbol;
+
+  if (existing) {
+    if (file_scope) {
+      if (existing->kind != kind || !type_iseq(existing->type, type)) {
+        fail_token(checker, name, "conflicting types for '%s'", token_text(name));
+        return NULL;
+      }
+      if (has_definition && existing->defined) {
+        fail_token(checker, name, "redefinition of '%s'", token_text(name));
+        return NULL;
+      }
+      if (has_definition) {
+        existing->defined = true;
+        existing->tentative = false;
+      }
+      return existing;
+    }
+
+    if (existing->kind == SYMBOL_FUNCTION && kind == SYMBOL_FUNCTION &&
+        !has_definition && type_iseq(existing->type, type))
+      return existing;
+
+    fail_token(checker, name,
+      "redeclaration of '%s' in the same scope", token_text(name));
+    return NULL;
+  }
+
+  symbol = symbol_create(
+    (file_scope || kind == SYMBOL_FUNCTION) ? STORE_EXTERN : STORE_AUTO,
+    type, (Token *)name);
+  if (!symbol) {
+    fail_token(checker, name, "out of memory");
+    return NULL;
+  }
+
+  symbol->kind = kind;
+  symbol->linkage = (file_scope || kind == SYMBOL_FUNCTION)
+    ? SYMBOL_LINKAGE_EXTERNAL : SYMBOL_LINKAGE_NONE;
+  symbol->duration = (file_scope || kind == SYMBOL_FUNCTION)
+    ? SYMBOL_DURATION_STATIC : SYMBOL_DURATION_AUTOMATIC;
+  symbol->is_parameter = is_parameter ? true : false;
+  symbol->defined = has_definition ? true : false;
+  symbol->tentative = (!has_definition && file_scope && kind == SYMBOL_OBJECT)
+    ? true : false;
+  symbol->id = checker->next_id++;
+
+  if (symtab_install(checker->table, symbol) < 0) {
+    symbol_destroy(symbol);
+    fail_token(checker, name, "out of memory");
+    return NULL;
+  }
+
+  return symbol;
+}
+
+static void check_decl(Checker* checker, Node* node, int is_parameter) {
+  const Token* spec;
+  const Token* name = node->decl.name;
+  int is_function = (node->kind == NODE_PROTOTYPE || node->kind == NODE_FUNCTION);
+  int has_definition;
+  Type* type;
+  Symbol* symbol = NULL;
+  Node* param;
+
+  if (checker->failed)
+    return;
+
+  spec = declaration_spec(checker, node);
+  if (!spec) {
+    fail_node(checker, node, "cannot resolve the declaration specifier");
+    return;
+  }
+  if (!is_int_specifier(spec)) {
+    fail_token(checker, spec,
+      "unsupported declaration specifier '%s': this slice checks int "
+      "declarations only (unsupported is not invalid C)", token_text(spec));
+    return;
+  }
+
+  if (is_function) {
+    Type** params = NULL;
+    int count = 0;
+
+    if (!collect_param_types(checker, node->decl.params, &params, &count))
+      return;
+
+    type = type_func(pred_int, params, count);
+    free(params);
+    if (!type) {
+      fail_node(checker, node, "out of memory");
+      return;
+    }
+    if (unit_own_type(checker->unit, type) != 0) {
+      type_free(type);
+      fail_node(checker, node, "out of memory");
+      return;
+    }
+  } else {
+    type = pred_int;
+  }
+
+  has_definition = (node->kind == NODE_FUNCTION) ||
+                   (node->kind == NODE_OBJECT && node->decl.init != NULL);
+
+  /* the binding of a function is visible to its own body, so it is created
+     before the parameters of that function */
+  if (name) {
+    symbol = declare_binding(checker, name, type,
+                             is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT,
+                             is_parameter, has_definition);
+    if (checker->failed)
+      return;
+  }
+
+  node->type = type;
+  node->symbol = symbol;
+  node->binding_id = symbol ? symbol->id : 0;
+  if (is_parameter)
+    node->sem_flags |= SEM_PARAMETER;
+  if (has_definition)
+    node->sem_flags |= SEM_DEFINED;
+  else if (symbol && symbol->tentative)
+    node->sem_flags |= SEM_TENTATIVE;
+
+  if (is_function) {
+    /* the parameters share the scope of the function body (6.9.1p9), so the
+       body itself does not open a second scope */
+    symtab_enter(checker->table);
+    for (param = node->decl.params; param; param = param->next)
+      check_decl(checker, param, 1);
+
+    if (!checker->failed && node->kind == NODE_FUNCTION) {
+      Type* saved = checker->return_type;
+      Node* body = node->decl.body;
+
+      checker->return_type = pred_int;
+      if (body && body->kind == NODE_BLOCK)
+        check_items(checker, body->c.ifnode);
+      else if (body)
+        check_statement(checker, body);
+      checker->return_type = saved;
+    }
+    symtab_leave(checker->table);
+    return;
+  }
+
+  if (node->decl.init) {
+    Type* init = check_expr(checker, node->decl.init);
+
+    if (checker->failed)
+      return;
+    if (init && !type_assignable(type, init)) {
+      fail_token(checker, node_token(node->decl.init),
+        "incompatible initializer type '%s' for '%s'",
+        type_name(init), token_text(name));
+    }
+  }
+}
+
+/* --- statements -------------------------------------------------------- */
+
+static void check_statement(Checker* checker, Node* node) {
+  if (!node || checker->failed)
+    return;
+
+  switch (node->kind) {
+    case NODE_BLOCK:
+      symtab_enter(checker->table);
+      check_items(checker, node->c.ifnode);
+      symtab_leave(checker->table);
+      return;
+
+    case NODE_EXPR: {
+      Type* type = check_expr(checker, node->c.cond);
+      if (!checker->failed)
+        node->type = type;
+      return;
+    }
+
+    case NODE_RETURN: {
+      Node* value = node->c.cond;
+      Type* type;
+
+      node->type = checker->return_type;
+
+      if (value) {
+        type = check_expr(checker, value);
+        if (checker->failed)
+          return;
+        if (checker->return_type && type_isvoid(checker->return_type)) {
+          fail_token(checker, node_token(value),
+            "return with a value in a function returning 'void'");
+          return;
+        }
+        if (!type || !type_assignable(checker->return_type, type)) {
+          fail_token(checker, node_token(value),
+            "incompatible return type '%s' for a function returning '%s'",
+            type_name(type), type_name(checker->return_type));
+          return;
+        }
+        return;
+      }
+
+      if (!checker->return_type || !type_isvoid(checker->return_type)) {
+        fail_node(checker, node,
+          "missing return value in a function returning '%s'",
+          type_name(checker->return_type));
+      }
+      return;
+    }
+
+    case NODE_IF:
+    case NODE_WHILE:
+    case NODE_DO:
+    case NODE_SWITCH: {
+      Type* type = check_expr(checker, node->c.cond);
+
+      if (checker->failed)
+        return;
+      if (!type || !TYPE_IS_INTEGER(type)) {
+        fail_token(checker, node_token(node->c.cond),
+          "unsupported condition type: this slice checks int expressions "
+          "only (unsupported is not invalid C)");
+        return;
+      }
+
+      node->type = type;
+      check_statement(checker, node->c.ifnode);
+      if (node->kind == NODE_IF)
+        check_statement(checker, node->c.elnode);
+      return;
+    }
+
+    case NODE_FOR: {
+      Node* init = node->loop.init;
+
+      symtab_enter(checker->table);
+      if (init) {
+        if (init->kind == NODE_OBJECT || init->kind == NODE_PROTOTYPE ||
+            init->kind == NODE_FUNCTION)
+          check_items(checker, init);
+        else
+          check_expr(checker, init);
+      }
+      if (!checker->failed && node->loop.cond) {
+        Type* type = check_expr(checker, node->loop.cond);
+        if (!checker->failed)
+          node->type = type;
+      }
+      if (!checker->failed && node->loop.step)
+        check_expr(checker, node->loop.step);
+      if (!checker->failed)
+        check_statement(checker, node->loop.body);
+      symtab_leave(checker->table);
+      return;
+    }
+
+    case NODE_CASE:
+      check_expr(checker, node->c.cond);
+      if (!checker->failed)
+        check_statement(checker, node->c.ifnode);
+      return;
+
+    case NODE_DEFAULT:
+    case NODE_LABEL:
+      check_statement(checker, node->c.ifnode);
+      return;
+
+    case NODE_GOTO:
+    case NODE_BREAK:
+    case NODE_CONTINUE:
+      return;
+
+    default:
+      fail_node(checker, node,
+        "unsupported statement: this slice checks int declarations and "
+        "expressions only (unsupported is not invalid C)");
+      return;
+  }
+}
+
+static void check_items(Checker* checker, Node* items) {
+  Node* node;
+
+  for (node = items; node; node = node->next) {
+    if (checker->failed)
+      return;
+
+    switch (node->kind) {
+      case NODE_OBJECT:
+      case NODE_PROTOTYPE:
+      case NODE_FUNCTION:
+        check_decl(checker, node, 0);
+        break;
+      default:
+        check_statement(checker, node);
+        break;
+    }
+  }
+}
+
+/* --- entry point ------------------------------------------------------- */
+
+int semantics_check(Unit* unit) {
+  Checker checker;
+  Node* items;
+
+  if (!unit || !unit->tree || !unit->table)
+    return 1;
+
+  checker.unit = unit;
+  checker.source = (unit->lexer && unit->lexer->pp_source)
+    ? unit->lexer->pp_source : unit->source;
+  checker.table = unit->table;
+  checker.target = unit->target ? unit->target : target_x86_64_linux();
+  checker.return_type = NULL;
+  checker.next_id = 1;
+  checker.failed = 0;
+
+  /* a previous run of the same unit must not leak its bindings */
+  symtab_reset(checker.table);
+
+  items = (unit->tree->kind == NODE_TRANSLATION_UNIT)
+    ? unit->tree->decl.body
+    : unit->tree;
+
+  check_items(&checker, items);
+
+  return checker.failed ? 1 : 0;
+}
