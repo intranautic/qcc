@@ -500,6 +500,11 @@ int opt_pass_dce(IrModule *m) {
             continue;
           }
           if (in->op == IR_CALL) {
+            if (in->indirect && in->callee_val.temp) {
+              size_t id;
+              if (temp_id_of(in->callee_val, n, &id) == 0)
+                uses[id]++;
+            }
             for (size_t k = 0; k < in->nargs; k++) {
               size_t id;
               if (temp_id_of(in->args[k], n, &id) == 0)
@@ -518,7 +523,9 @@ int opt_pass_dce(IrModule *m) {
         IrInst *in = b->first;
         while (in) {
           IrInst *next = in->next;
-          int pure = in->op != IR_STORE && in->op != IR_CALL;
+          int pure = in->op != IR_STORE && in->op != IR_CALL &&
+            in->op != IR_VASTART && in->op != IR_VAEND &&
+            in->op != IR_VAARG;
           size_t id = 0;
           int unused = !in->dest.temp ||
             (temp_id_of(in->dest, n, &id) == 0 && uses[id] == 0);
@@ -668,6 +675,9 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
           s->promotable = 0;
         if (in->a.temp == addr) {
           s->used = 1;
+          if (in->mem_width == 1 || in->mem_width == 2 ||
+              in->mem_width == 8)
+            s->promotable = 0;
           slot_record_type(s, in->dest.type);
         }
         continue;
@@ -678,6 +688,9 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
         }
         if (in->b.temp == addr) {
           s->used = 1;
+          if (in->mem_width == 1 || in->mem_width == 2 ||
+              in->mem_width == 8)
+            s->promotable = 0;
           slot_record_type(s, in->a.type);
         }
         continue;
@@ -689,6 +702,8 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
         continue;
       }
       if (in->op == IR_CALL) {
+        if (in->indirect && in->callee_val.temp == addr)
+          s->promotable = 0;
         for (size_t k = 0; k < in->nargs; k++)
           if (in->args[k].temp == addr)
             s->promotable = 0;

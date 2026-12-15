@@ -37,6 +37,7 @@ extern Type* pred_uchar;
 extern Type* pred_ushort;
 extern Type* pred_uint;
 extern Type* pred_ulong;
+extern Type* pred_va_list;
 extern Type* pred_ullong;
 extern Type* pred_float;
 extern Type* pred_double;
@@ -80,6 +81,8 @@ struct type {
   int size;
   int align;
   bool sign;
+  /* predefined singleton type; owned statically and never freed */
+  bool builtin;
   union {
     struct {
       Type* atype;

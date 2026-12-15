@@ -138,7 +138,13 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__STDC_VERSION__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "199901L", 8);
-  } else if (!strcmp(name, "__STDC_HOSTED__")) {
+  } else if (!strcmp(name, "__STDC_HOSTED__") ||
+             !strcmp(name, "__x86_64__") || !strcmp(name, "__x86_64") ||
+             !strcmp(name, "__amd64__") || !strcmp(name, "__amd64") ||
+             !strcmp(name, "__linux__") || !strcmp(name, "__linux") ||
+             !strcmp(name, "__unix__") || !strcmp(name, "__unix") ||
+             !strcmp(name, "__ELF__") || !strcmp(name, "__LP64__") ||
+             !strcmp(name, "_LP64")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__FILE__")) {
     /* a token of a spliced header names its own file (6.10.8); a #line

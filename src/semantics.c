@@ -210,7 +210,7 @@ static int adopt_decl_type(Unit* unit, Type* type) {
   int status;
   size_t i;
 
-  if (!type)
+  if (!type || type->builtin)
     return 0;
   for (i = 0; i < unit->owned_count; i++)
     if (unit->owned_types[i] == type)

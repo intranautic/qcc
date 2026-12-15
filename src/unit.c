@@ -190,8 +190,16 @@ int unit_lower(Unit* unit) {
     ir_module_destroy(module);
     return 1;
   }
-  if (opt_run_default(module) != 0 || cfg_build(module) != 0 ||
-      ssa_construct(module) != 0) {
+  if (opt_run_default(module) != 0 ||
+      ir_materialize_phi_globals(module) != 0) {
+    source_error(unit->source, 1, 1, "IR optimization failed");
+    ir_module_destroy(module);
+    return 1;
+  }
+  for (IrFunction *f = module->first; f; f = f->next)
+    if (cfg_sort_blocks(f) != 0)
+      break;
+  if (cfg_build(module) != 0 || ssa_construct(module) != 0) {
     source_error(unit->source, 1, 1, "IR optimization failed");
     ir_module_destroy(module);
     return 1;

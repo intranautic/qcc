@@ -551,6 +551,90 @@ static Node* parse_postfix_expression(Parser* parser);
 static Node* parse_primary_expression(Parser* parser);
 static Node* parse_statement(Parser* parser);
 static Node* parse_block(Parser* parser);
+static int parser_eval_const(Parser* parser, Node* node, int64_t* out);
+
+static int parser_string_init_count(const Token* tok) {
+  const char* p;
+  size_t len;
+  size_t i;
+  size_t end;
+  size_t out = 0;
+  if (!tok || !tok->spelling)
+    return -1;
+  p = tok->spelling;
+  len = strlen(p);
+  if (len > 0 && (p[0] == 'L' || p[0] == 'u' || p[0] == 'U')) {
+    p++;
+    len--;
+  }
+  if (len == 0 || p[0] != '"')
+    return -1;
+  i = 1;
+  end = len;
+  while (end > i && p[end - 1] != '"')
+    end--;
+  if (end <= i)
+    return -1;
+  end--; /* closing quote position */
+  while (i < end) {
+    if (p[i] == '\\' && i + 1 < end) {
+      i++;
+      if (p[i] >= '0' && p[i] <= '7') {
+        i++;
+        if (i < end && p[i] >= '0' && p[i] <= '7') i++;
+        if (i < end && p[i] >= '0' && p[i] <= '7') i++;
+      } else if (p[i] == 'x') {
+        i++;
+        while (i < end && ((p[i] >= '0' && p[i] <= '9') ||
+                           (p[i] >= 'a' && p[i] <= 'f') ||
+                           (p[i] >= 'A' && p[i] <= 'F')))
+          i++;
+      } else {
+        i++;
+      }
+    } else {
+      i++;
+    }
+    out++;
+  }
+  return (int)out + 1;
+}
+
+static Type* parser_infer_array_length(Parser* parser, Type* type, Node* init) {
+  Node* elt;
+  int max = 0;
+  int cursor = 0;
+  if (!type || !(type->kind & TYPE_ARRAY) || type->ty_array.length != 0 ||
+      !init)
+    return type;
+  if (init->kind == NODE_STRING) {
+    int len = parser_string_init_count(init->v.value);
+    if (len < 0)
+      return type;
+    max = len;
+  } else if (init->kind == NODE_INITIALIZER) {
+    for (elt = init->init.elements; elt; elt = elt->next) {
+      int idx = cursor;
+      Node* des = elt->init.designators;
+      if (des && des->kind == NODE_SUBSCRIPT) {
+        int64_t iv = 0;
+        if (parser && parser_eval_const(parser, des->e.lhs, &iv) == 0 &&
+            iv >= 0)
+          idx = (int)iv;
+      }
+      if (idx + 1 > max)
+        max = idx + 1;
+      cursor = idx + 1;
+    }
+  } else {
+    return type;
+  }
+  type->ty_array.length = max;
+  if (type->ty_array.atype && type->ty_array.atype->size > 0)
+    type->size = type->ty_array.atype->size * max;
+  return type;
+}
+
 static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
                              const Token* storage_tok, int external,
                              NodeList* out);
@@ -1376,6 +1460,9 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
         if (!init)
           return -1;
       }
+      if (init && decl.type && (decl.type->kind & TYPE_ARRAY) &&
+          decl.type->ty_array.length == 0)
+        decl.type = parser_infer_array_length(parser, decl.type, init);
       Node* node = parser_node(parser, NODE_OBJECT, spec);
       node->decl.name = decl.name;
       node->decl.init = init;
@@ -1995,7 +2082,7 @@ static Node* parse_unary_expression(Parser* parser) {
       Node* init = parse_initializer(parser);
       if (!init)
         return NULL;
-      init->type = type;
+      init->type = parser_infer_array_length(parser, type, init);
       return init;
     }
     operand = parse_unary_expression(parser);

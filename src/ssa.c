@@ -106,7 +106,8 @@ static int verify_function(IrFunction *f) {
     }
     for (IrInst *in = b->first; in; in = in->next) {
       if (check_owner(f, in->a) != 0 || check_owner(f, in->b) != 0 ||
-          check_owner(f, in->dest) != 0)
+          check_owner(f, in->dest) != 0 ||
+          (in->indirect && check_owner(f, in->callee_val) != 0))
         goto done;
       for (size_t k = 0; k < in->nargs; k++)
         if (check_owner(f, in->args[k]) != 0)
@@ -161,6 +162,10 @@ static int verify_function(IrFunction *f) {
             goto done;
         }
       } else {
+        if (in->op == IR_CALL && in->indirect &&
+            verify_use(f, cfg, idom, defs, ntemps, b, in->callee_val,
+              order, 0, NULL) != 0)
+          goto done;
         if (verify_use(f, cfg, idom, defs, ntemps, b, in->a, order, 0,
               NULL) != 0)
           goto done;
