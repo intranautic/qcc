@@ -6,14 +6,16 @@
   "created": "2026-12-14T00:00:00Z",
   "updated": "2026-12-14T00:00:00Z",
   "current_phase": 1,
-  "current_task": "1.1",
+  "current_task": "1.2",
   "phases": {
     "total": 3,
     "completed": 0
   },
   "tasks": {
     "total": 5,
-    "completed": 0
+    "completed": 1
   },
-  "commits": []
+  "commits": [
+    "384f2c9: Classify multi-token specifiers and long long constants (declarator-raise_20261214)"
+  ]
 }

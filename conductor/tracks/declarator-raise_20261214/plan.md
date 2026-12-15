@@ -25,7 +25,7 @@ declarator surface.
 
 ### Tasks
 
-- [~] Task 1.1 (SDD Task 9, Lane I): Multi-token specifiers and `long long` —
+- [x] Task 1.1 (SDD Task 9, Lane I): Multi-token specifiers and `long long` —
       `parse_decl_spec` reads a specifier sequence and validates it; add
       `TYPE_LLONG` + `pred_llong` bound to the existing
       `TARGET_TYPE_LLONG` / `TARGET_TYPE_ULLONG` rows; constant fitting over
