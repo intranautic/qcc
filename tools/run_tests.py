@@ -71,6 +71,24 @@ def ensure_probe():
 
 
 class Frontend(unittest.TestCase):
+    def test_cli_help(self):
+        def run(flag):
+            return subprocess.run([QCC, flag], capture_output=True, text=True,
+                                  timeout=TIMEOUT)
+
+        help_result = run("--help")
+        self.assertEqual(help_result.returncode, 0)
+        self.assertEqual(help_result.stderr, "")
+        self.assertEqual(run("-h").stdout, help_result.stdout)
+        for flag in ("-h, --help", "--version", "--dump-ir", "--keep-temps",
+                     "-c", "-S", "-E", "-I DIR", "-o FILE", "--"):
+            self.assertRegex(help_result.stdout, r"(?m)^  " + re.escape(flag) + r" +\S")
+
+        invalid = run("--help=x")
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(invalid.stdout, "")
+        self.assertEqual(invalid.stderr, help_result.stdout.splitlines(True)[0])
+
     def test_llir(self):
         subprocess.run(["make", "build/test_llir"], cwd=REPO, check=True)
         probe = subprocess.run(["build/test_llir"], cwd=REPO, capture_output=True,

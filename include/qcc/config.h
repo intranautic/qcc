@@ -66,5 +66,6 @@ void config_release(Config* config);
 
 /* print the usage line to out */
 void config_usage(FILE* out);
+void config_help(FILE* out);
 
 #endif // CONFIG_H_

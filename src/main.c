@@ -445,7 +445,7 @@ int main(int argc, char** argv) {
 
   switch (config->status) {
   case CONFIG_HELP:
-    config_usage(stdout);
+    config_help(stdout);
     status = 0;
     break;
   case CONFIG_VERSION:

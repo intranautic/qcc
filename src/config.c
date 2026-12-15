@@ -6,42 +6,35 @@
 
 #include "qcc/config.h"
 
-/* one row per recognized option */
-static const struct opt {
-  const char* name;      /* canonical spelling used in diagnostics */
-  const char* long_name; /* match key including "--", NULL when short only */
-  char short_name;       /* match key without "-", 0 when long only */
-  int takes_argument;    /* the option consumes the next argv element */
-  int implemented;       /* 0: recognized but rejected as unimplemented */
-} OPTIONS[] = {
-    {"--help", "--help", 'h', 0, 1},
-    {"--version", "--version", 0, 0, 1},
-    {"--dump-ir", "--dump-ir", 0, 0, 1},
-    {"--keep-temps", "--keep-temps", 0, 0, 1},
-    {"-c", NULL, 'c', 0, 1},
-    {"-S", NULL, 'S', 0, 1},
-    {"-E", NULL, 'E', 0, 1},
-    {"-I", NULL, 'I', 1, 1},
-    {"-o", NULL, 'o', 1, 1},
+enum option_id {
+  OPT_HELP, OPT_VERSION, OPT_DUMP_IR, OPT_KEEP_TEMPS, OPT_OBJECT,
+  OPT_ASSEMBLY, OPT_PREPROCESS, OPT_INCLUDE, OPT_OUTPUT
 };
 
-static const struct opt* find_long(const char* arg) {
-  size_t i;
+static const struct opt {
+  enum option_id id;
+  const char* name;
+  const char* alias;
+  const char* argument;
+  const char* description;
+} OPTIONS[] = {
+  {OPT_HELP, "--help", "-h", NULL, "Show this help and exit"},
+  {OPT_VERSION, "--version", NULL, NULL, "Print the compiler version and exit"},
+  {OPT_DUMP_IR, "--dump-ir", NULL, NULL, "Dump intermediate representation"},
+  {OPT_KEEP_TEMPS, "--keep-temps", NULL, NULL, "Keep temporary files"},
+  {OPT_OBJECT, "-c", NULL, NULL, "Produce an object file without linking"},
+  {OPT_ASSEMBLY, "-S", NULL, NULL, "Stop after generating assembly"},
+  {OPT_PREPROCESS, "-E", NULL, NULL, "Stop after preprocessing"},
+  {OPT_INCLUDE, "-I", NULL, "DIR", "Add DIR to the include search path"},
+  {OPT_OUTPUT, "-o", NULL, "FILE", "Write output to FILE (default mode links)"},
+};
 
-  for (i = 0; i < sizeof OPTIONS / sizeof OPTIONS[0]; i++)
-    if (OPTIONS[i].long_name && strcmp(arg, OPTIONS[i].long_name) == 0)
-      return &OPTIONS[i];
-  return NULL;
-}
-
-static const struct opt* find_short(const char* arg) {
-  size_t i;
-
-  if (arg[2] != '\0') /* only exact "-x" spellings, no clusters */
-    return NULL;
-  for (i = 0; i < sizeof OPTIONS / sizeof OPTIONS[0]; i++)
-    if (OPTIONS[i].short_name && arg[1] == OPTIONS[i].short_name)
-      return &OPTIONS[i];
+static const struct opt* find_option(const char* arg) {
+  for (size_t i = 0; i < sizeof OPTIONS / sizeof OPTIONS[0]; i++) {
+    const struct opt* opt = &OPTIONS[i];
+    if (!strcmp(arg, opt->name) || (opt->alias && !strcmp(arg, opt->alias)))
+      return opt;
+  }
   return NULL;
 }
 
@@ -152,7 +145,6 @@ Config* config_parse(int argc, char** argv) {
     const char* arg = argv[i];
     const struct opt* option;
     const char* optarg = NULL;
-    int short_option;
 
     if (strcmp(arg, "-") == 0) {
       /* stdin is not a supported input */
@@ -173,14 +165,13 @@ Config* config_parse(int argc, char** argv) {
       continue;
     }
 
-    short_option = arg[1] != '-';
-    option = short_option ? find_short(arg) : find_long(arg);
+    option = find_option(arg);
     if (!option) {
       config->status = CONFIG_USAGE_ERROR;
       return config;
     }
 
-    if (option->takes_argument) {
+    if (option->argument) {
       /* the argument is consumed verbatim, never inspected */
       if (i + 1 >= argc) {
         config->status = CONFIG_USAGE_ERROR;
@@ -189,33 +180,20 @@ Config* config_parse(int argc, char** argv) {
       optarg = argv[++i];
     }
 
-    if (!option->implemented) {
-      config->status = CONFIG_UNIMPLEMENTED;
-      config->error_opt = option->name;
-      return config;
-    }
-
-    if (strcmp(option->name, "--help") == 0) {
+    switch (option->id) {
+    case OPT_HELP:
       config->status = CONFIG_HELP;
       return config;
-    }
-    if (strcmp(option->name, "--version") == 0) {
+    case OPT_VERSION:
       config->status = CONFIG_VERSION;
       return config;
-    }
-    if (strcmp(option->name, "-I") == 0) {
-      size_t cap = include_capacity;
-      size_t count = config->include_count;
-      if (push_string(&config->include_paths, &config->include_count, &cap,
-            optarg) != 0) {
+    case OPT_INCLUDE:
+      if (push_include(config, &include_capacity, optarg) != 0) {
         config_release(config);
         return NULL;
       }
-      include_capacity = cap;
-      (void)count;
-      continue;
-    }
-    if (strcmp(option->name, "-o") == 0) {
+      break;
+    case OPT_OUTPUT: {
       char* copy = (char*)malloc(strlen(optarg) + 1);
       if (!copy) {
         config_release(config);
@@ -224,28 +202,24 @@ Config* config_parse(int argc, char** argv) {
       strcpy(copy, optarg);
       free(config->output);
       config->output = copy;
-      continue;
+      break;
     }
-    if (strcmp(option->name, "-S") == 0) {
+    case OPT_ASSEMBLY:
       config->mode = CONFIG_MODE_ASSEMBLY;
-      continue;
-    }
-    if (strcmp(option->name, "-c") == 0) {
+      break;
+    case OPT_OBJECT:
       config->mode = CONFIG_MODE_OBJECT;
-      continue;
-    }
-    if (strcmp(option->name, "-E") == 0) {
+      break;
+    case OPT_PREPROCESS:
       config->mode = CONFIG_MODE_PREPROCESS;
-      continue;
-    }
-    if (strcmp(option->name, "--dump-ir") == 0) {
+      break;
+    case OPT_DUMP_IR:
       config->mode = CONFIG_MODE_DUMP_IR;
       config->dump_ir = 1;
-      continue;
-    }
-    if (strcmp(option->name, "--keep-temps") == 0) {
+      break;
+    case OPT_KEEP_TEMPS:
       config->keep_temps = 1;
-      continue;
+      break;
     }
   }
 
@@ -277,5 +251,18 @@ void config_release(Config* config) {
 }
 
 void config_usage(FILE* out) {
-  fputs("usage: qcc <source-file>\n", out);
+  fputs("usage: qcc [options] <source-file> ...\n", out);
+}
+
+void config_help(FILE* out) {
+  config_usage(out);
+  fputs("Without a mode or -o, qcc dumps the syntax tree.\n\nOptions:\n", out);
+  for (size_t i = 0; i < sizeof OPTIONS / sizeof OPTIONS[0]; i++) {
+    const struct opt* opt = &OPTIONS[i];
+    int width = fprintf(out, "  %s%s%s%s%s",
+      opt->alias ? opt->alias : "", opt->alias ? ", " : "", opt->name,
+      opt->argument ? " " : "", opt->argument ? opt->argument : "");
+    fprintf(out, "%*s%s\n", width < 18 ? 18 - width : 1, "", opt->description);
+  }
+  fputs("  --              Treat remaining arguments as input files\n", out);
 }
