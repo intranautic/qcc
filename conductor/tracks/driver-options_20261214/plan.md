@@ -3,7 +3,7 @@
 **Track ID:** driver-options_20261214
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-12-14
-**Status:** [ ] Not Started
+**Status:** [x] Complete
 
 ## Overview
 
@@ -16,53 +16,53 @@ its own files.
 
 ### Tasks
 
-- [~] Task 0.1: Read `tests/Makefile` and `tests/README.md`, record how a new `tests/*.c` unit test is built and run, and capture the current `src/main.c` behavior (exit codes, message text, stdout/stderr split) as the baseline to preserve. No code changes.
+- [x] Task 0.1: Read `tests/Makefile` and `tests/README.md`, record how a new `tests/*.c` unit test is built and run, and capture the current `src/main.c` behavior (exit codes, message text, stdout/stderr split) as the baseline to preserve. No code changes.
 
 ### Verification
 
-- [ ] Baseline behavior recorded in the lane report; no repository file changed.
+- [x] Baseline behavior recorded in the lane report; no repository file changed.
 
 ## Phase 1: Config Model and Parser
 
 ### Tasks
 
-- [ ] Task 1.1: Define the real `Config` in `include/qcc/config.h` (input file list, mode, reserved extension fields) and implement `config_parse`, `config_release` and `config_usage` in `src/config.c` with full validation.
-- [ ] Task 1.2: Add `tests/test_config.c` covering every accepted and rejected parse case, including `--`, `--help`/`-h`, `--version`, unknown options, missing arguments, no inputs, `-`, and the recognized-but-unimplemented options.
+- [x] Task 1.1: Define the real `Config` in `include/qcc/config.h` (input file list, mode, reserved extension fields) and implement `config_parse`, `config_release` and `config_usage` in `src/config.c` with full validation.
+- [x] Task 1.2: Add `tests/test_config.c` covering every accepted and rejected parse case, including `--`, `--help`/`-h`, `--version`, unknown options, missing arguments, no inputs, `-`, and the recognized-but-unimplemented options.
 
 ### Verification
 
-- [ ] `tests/test_config.c` builds and passes under the `tests/` convention.
-- [ ] No behavior change yet: `src/main.c` is untouched and `./qcc test.c` is byte-identical.
+- [x] `tests/test_config.c` builds and passes under the `tests/` convention.
+- [x] No behavior change yet: `src/main.c` is untouched and `./qcc test.c` is byte-identical.
 
 ## Phase 2: Driver Integration
 
 ### Tasks
 
-- [ ] Task 2.1: Rewrite `src/main.c` to consume `config_parse`, preserving the single-file contract exactly and compiling multiple inputs in order, stopping at the first failure.
-- [ ] Task 2.2: Implement `--help`/`-h`, `--version`, the usage-and-exit-2 paths, and the recognized-but-unimplemented rejections (`-c`, `-S`, `-E`, `-I`, `--dump-ir`).
+- [x] Task 2.1: Rewrite `src/main.c` to consume `config_parse`, preserving the single-file contract exactly and compiling multiple inputs in order, stopping at the first failure.
+- [x] Task 2.2: Implement `--help`/`-h`, `--version`, the usage-and-exit-2 paths, and the recognized-but-unimplemented rejections (`-c`, `-S`, `-E`, `-I`, `--dump-ir`).
 
 ### Verification
 
-- [ ] `./qcc test.c` output and exit status are byte-identical to the baseline.
-- [ ] Every option case above produces the specified stream and exit code.
+- [x] `./qcc test.c` output and exit status are byte-identical to the baseline.
+- [x] Every option case above produces the specified stream and exit code.
 
 ## Phase 3: Gate
 
 ### Tasks
 
-- [ ] Task 3.1: Run the full gate and record evidence: `make -B`, `make tests`, `./qcc test.c` byte-identical, the new unit test, an ASAN+UBSAN build of the touched modules, and a diff check that no file outside the write scope changed.
+- [x] Task 3.1: Run the full gate and record evidence: `make -B`, `make tests`, `./qcc test.c` byte-identical, the new unit test, an ASAN+UBSAN build of the touched modules, and a diff check that no file outside the write scope changed.
 
 ### Verification
 
-- [ ] `make -B` and `make tests` exit 0; `./qcc test.c` output unchanged.
-- [ ] No out-of-scope file modified.
+- [x] `make -B` and `make tests` exit 0; `./qcc test.c` output unchanged.
+- [x] No out-of-scope file modified.
 
 ## Final Verification
 
-- [ ] All acceptance criteria in `spec.md` met
-- [ ] Tests passing
-- [ ] Documentation updated (if applicable)
-- [ ] Ready for review
+- [x] All acceptance criteria in `spec.md` met
+- [x] Tests passing
+- [x] Documentation updated (if applicable)
+- [x] Ready for review
 
 ---
 

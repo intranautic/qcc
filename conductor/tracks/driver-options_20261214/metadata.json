@@ -2,17 +2,23 @@
   "id": "driver-options_20261214",
   "title": "Compiler Driver and Option Handling",
   "type": "feature",
-  "status": "in_progress",
+  "status": "complete",
   "created": "2026-12-14T00:00:00Z",
   "updated": "2026-12-14T00:00:00Z",
   "phases": {
     "total": 4,
-    "completed": 0
+    "completed": 4
   },
   "tasks": {
     "total": 6,
-    "completed": 0
+    "completed": 6
   },
-  "current_phase": 0,
-  "current_task": "0.1"
+  "current_phase": 3,
+  "current_task": null,
+  "commits": [
+    "ea120bb: feat: parse driver options into Config (driver-options_20261214)",
+    "241556e: test: cover config option parsing (driver-options_20261214)",
+    "66ccfef: feat: drive compilation from the parsed Config (driver-options_20261214)",
+    "78899d3: feat: handle help, version and unimplemented options (driver-options_20261214)"
+  ]
 }
