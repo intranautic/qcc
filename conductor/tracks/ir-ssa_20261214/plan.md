@@ -146,7 +146,7 @@ Wire the middle end into the compiler driver and run the full gate.
 
 ### Tasks
 
-- [ ] Task 5.1: Add `--dump-ir` to the driver in `src/main.c`; with no flag
+- [ ] Task 5.1: Add `--dump-ir` through `Config`/`config_parse` in `src/config.c` / `include/qcc/config.h` and the `src/main.c` mode switch (`driver-options_20261214` owns argv parsing); with no flag
       the output stays the AST dump, byte-for-byte.
 - [ ] Task 5.2: Run lowering, CFG construction and SSA after `semantics_check`
       in `src/unit.c`, preserving the failure contract: on any error, nothing
