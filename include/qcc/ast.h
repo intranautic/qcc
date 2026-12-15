@@ -142,6 +142,8 @@ struct node {
    * translation unit, a symbol is owned by the symbol table.
    */
   Type* type;            /* type of the construct, NULL before checking */
+  Type* operand_type;    /* NODE_SIZEOF: type-name operand the parser built,
+                            NULL when e.lhs holds the operand expression */
   Symbol* symbol;        /* binding a declaration or identifier refers to */
   int binding_id;        /* stable binding id, 0 when the node binds nothing */
   unsigned sem_flags;    /* SEM_* */

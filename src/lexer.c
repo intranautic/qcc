@@ -493,6 +493,13 @@ Lexer* lexer_create(void) {
       .value = (void *)kwrd_map[i]
     });
   }
+  /* `sizeof` is reserved by this slice but is not in keyword.c's map;
+     the Keyword is function-local and nothing dispatches on its kind */
+  static Keyword kwrd_sizeof = { KWRD_END, "sizeof" };
+  hashmap_insert(lexer->keywords, &(Entry) {
+    .key = kwrd_sizeof.str,
+    .value = (void *)&kwrd_sizeof
+  });
   // TODO: implement incremental preprocessor
   lexer->macros = hashmap_create();
   // load pre defined macro map

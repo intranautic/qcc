@@ -211,6 +211,19 @@ static void dump_semantics(const Node* node) {
       if (type)
         printf(" %s", type_name(type));
       break;
+    case NODE_SIZEOF:
+      /* folds to the operand's target size; the type-name form also
+         names the operand's type, the expression form shows the checked
+         operand node as a child instead */
+      if (type) {
+        const Type* operand = node->e.lhs ? node->e.lhs->type
+                                          : node->operand_type;
+        printf(" constant %s %d", type_name(type),
+               operand ? operand->size : 0);
+        if (!node->e.lhs && operand)
+          printf(" of %s", type_name(operand));
+      }
+      break;
     case NODE_RETURN:
       if (type)
         printf(" return %s", type_name(type));
