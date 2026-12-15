@@ -386,6 +386,26 @@ int main(void) {
   assert(strcmp(text, expected) == 0);
   free(text);
 
+  /* two diagnostics in a row: each call emits exactly its own block,
+     never a second diagnostic and never leftover state */
+  capture_begin();
+  status = qcc_error_source(source, 2, 10, "first");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected),
+           "%s:2:10: error: first\n  return x;\n         ^\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  capture_begin();
+  status = qcc_error_source(source, 3, 1, "second");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected),
+           "%s:3:1: error: second\n}\n^\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
   /* rendering turns back off */
   qcc_error_render(false);
   assert(!qcc_error_render_enabled());
@@ -394,6 +414,40 @@ int main(void) {
   text = capture_end();
   assert(status == 1);
   snprintf(expected, sizeof(expected), "%s:2:10: error: off again\n",
+           main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* every entry point stays single-line with rendering off */
+  capture_begin();
+  status = qcc_error_at(main_path, 2, 3, "at off");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:2:3: error: at off\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  memset(&token, 0, sizeof(token));
+  token.kind = TOKEN_PP_IDENTIFIER;
+  token.line = 2;
+  token.column = 3;
+  token.phys_start = 19;
+  token.phys_end = 25;
+  token.origin = source;
+  capture_begin();
+  status = qcc_error_token(NULL, &token, "token off");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:2:3: error: token off\n",
+           main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  capture_begin();
+  status = qcc_error_eof(source, "eof off");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected), "%s:4:1: error: eof off\n",
            main_path);
   assert(strcmp(text, expected) == 0);
   free(text);
