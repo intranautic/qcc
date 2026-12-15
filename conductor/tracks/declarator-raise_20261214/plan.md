@@ -113,6 +113,38 @@ remediating all of the above in `src/semantics.c`, `src/parser.c` and
 `tools/run_tests.py`; after it lands and is verified, record the gate report and
 re-run the oracle as attempt 2 of 3, scoped to the materially changed risks.
 
+### Gate review attempt 2 (2026-12-14) — BLOCKED; Lane N remediation verified at 2d1e23e
+
+Oracle attempt 2 of 3 (session `ses_d87790ff8ffeeTP6zl3zPpbCPh`) returned BLOCKED with six
+residual or newly exposed defects: pointer equality over-accepting incompatible pointees, a
+checker-rejection leak for unchecked `sizeof` type-names, same-scope redeclaration after a
+reused block `extern`, mixed-case `ll`/`LL` suffixes, a function definition after a comma,
+and an incomplete shift guard for `int`-width and signed constants. It ruled the
+`sizeof sizeof 1` parse-failure leak an acceptable recorded known issue.
+
+Lane N (`ses_d876ecf63ffengpvoFbCrNOLkj`) fixed all six in commit `2d1e23e`
+(`src/semantics.c`, `src/parser.c`, `tools/run_tests.py`; +226/-11).
+
+Orchestrator verification at `2d1e23e` (detached worktree, removed afterwards):
+
+- Scope: `git show --name-only 2d1e23e` -> `src/parser.c`, `src/semantics.c`, `tools/run_tests.py`.
+- `make -B` 0; `Frontend.test_spec` / `test_decl` / `test_sizeof` / `test_stmts` 0 each;
+  `make tests` 0 (14 tests); `./scripts/verify_frontend.sh` 0.
+- `./qcc test.c` 0, 494 bytes / 14 lines, 0 stderr bytes, md5 `88bebea0240e586be5d4a188ba99b9df`.
+- 27-fixture independent gcc comparison (`gcc -std=c99 -pedantic-errors -fsyntax-only`):
+  N1 pointer equality rejects (2), N3 redeclaration rejects (5), N4 suffix rejects (3),
+  N5 definition-after-comma rejects (2) and N6 shift rejects (3) all agree; keep-behavior
+  programs agree; every qcc rejection has zero stdout and exactly one located error line.
+  The four deliberate divergences hold: `sizeof sizeof 1` rejects, `sizeof(static int)`
+  accepts, `int f(int); int f();` rejects, `case sizeof(int):` rejects.
+- ASAN+UBSAN+LSan (`detect_leaks=1`): 18 of 19 rejection fixtures clean; all accept
+  fixtures and the smoke run clean. The single remaining report is the recorded
+  parse-failure leak on `sizeof sizeof 1`: 72 bytes in 1 object from `type_func`
+  (`src/type.c:231`) via `parse_declaration` (`src/parser.c:784`).
+
+Gate closure is pending oracle attempt 3 of 3 (the last allowed re-review), scoped to the
+materially changed risks.
+
 ### Tasks
 
 - [ ] Task 3.1: Run the plan's integration gate — `./scripts/verify_frontend.sh`
