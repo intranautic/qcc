@@ -74,6 +74,13 @@ typedef enum {
   QBE_EXTSB, QBE_EXTUB, QBE_EXTSH, QBE_EXTUH, QBE_EXTSW, QBE_EXTUW
 } QbeExt;
 
+/* Numeric precision and integer/floating conversions. */
+typedef enum {
+  QBE_EXTS, QBE_TRUNCD,
+  QBE_STOSI, QBE_STOUI, QBE_DTOSI, QBE_DTOUI,
+  QBE_SWTOF, QBE_UWTOF, QBE_SLTOF, QBE_ULTOF
+} QbeConv;
+
 /* Operand kinds. */
 typedef enum {
   QBE_VAL_TEMP,   /* %name, typed by the temp's declared type */
@@ -177,6 +184,8 @@ int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
               const char* res);
 /* res type is l; operand is w or l. */
 int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a);
+int qbe_conv(QbeModule* m, QbeFunc* f, QbeConv op, const QbeType* rtype,
+             const char* res, QbeVal a);
 /* `rtype`/`res` are both NULL for a call without a result.  When the
    callee is defined in the same module, argument count, argument types
    and the result type are checked against its signature. */

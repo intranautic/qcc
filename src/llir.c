@@ -70,7 +70,8 @@ IrValue ir_none(void) { return (IrValue){IR_VOID, NULL, 0, NULL}; }
 static IrValue invalid_value(void) { return (IrValue){IR_INVALID, NULL, 0, NULL}; }
 
 IrValue ir_imm(IrType type, int64_t imm) {
-  if (type != IR_W && type != IR_L && type != IR_PTR) return invalid_value();
+  if (type != IR_W && type != IR_L && type != IR_PTR && type != IR_S &&
+      type != IR_D) return invalid_value();
   return (IrValue){type, NULL, imm, NULL};
 }
 
@@ -229,7 +230,7 @@ int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out) {
 static int usable(IrBlock *b, IrValue v) {
   if (v.temp) return v.temp->owner == b->function && v.type == v.temp->type;
   if (v.global) return v.type == IR_PTR || v.type == IR_L;
-  return v.type == IR_W || v.type == IR_L || v.type == IR_PTR;
+  return scalar(v.type);
 }
 
 static int is_binary_arith(IrOp op) {
@@ -247,10 +248,14 @@ int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs) {
        (dest.type == IR_L || dest.type == IR_PTR));
     if (!same || rhs.type != IR_VOID || rhs.temp || rhs.global) return -1;
   } else if (is_binary_arith(op)) {
-    if (a.type != dest.type || !integer_type(a.type) || rhs.type != a.type ||
+    int ok_type = integer_type(a.type) || a.type == IR_S || a.type == IR_D;
+    if (a.type != dest.type || !ok_type || rhs.type != a.type ||
         !usable(b, rhs)) return -1;
+    if ((a.type == IR_S || a.type == IR_D) && op > IR_DIV) return -1;
   } else if (op == IR_NEG) {
-    if (a.type != dest.type || !integer_type(a.type)) return -1;
+    if (a.type != dest.type ||
+        !(integer_type(a.type) || a.type == IR_S || a.type == IR_D))
+      return -1;
   } else if (is_compare(op)) {
     if (dest.type != IR_W || !scalar(a.type) || a.type == IR_VOID ||
         rhs.type != a.type || !usable(b, rhs)) return -1;
@@ -268,7 +273,8 @@ int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs) {
 
 int ir_neg(IrBlock *b, IrValue dest, IrValue a) {
   if (!b || b->term || !dest.temp || !usable(b, dest) || !usable(b, a) ||
-      a.type != dest.type || !integer_type(a.type)) return -1;
+      a.type != dest.type ||
+      !(integer_type(a.type) || a.type == IR_S || a.type == IR_D)) return -1;
   IrInst *i = calloc(1, sizeof(*i));
   if (!i) return -1;
   *i = (IrInst){IR_NEG, dest, a, ir_none(), NULL, NULL, 0, NULL, 0, NULL};
@@ -303,6 +309,41 @@ int ir_trunc(IrBlock *b, IrValue dest, IrValue a) {
   else b->first = i;
   b->last = i;
   return 0;
+}
+
+static int append_conv(IrBlock *b, IrOp op, IrValue dest, IrValue a) {
+  IrInst *i;
+  if (!b || b->term || !dest.temp || !usable(b, dest) || !usable(b, a))
+    return -1;
+  i = calloc(1, sizeof(*i));
+  if (!i) return -1;
+  *i = (IrInst){op, dest, a, ir_none(), NULL, NULL, 0, NULL, 0, NULL};
+  if (b->last) b->last->next = i;
+  else b->first = i;
+  b->last = i;
+  return 0;
+}
+
+int ir_fext(IrBlock *b, IrValue dest, IrValue a) {
+  if (dest.type != IR_D || a.type != IR_S) return -1;
+  return append_conv(b, IR_FEXT, dest, a);
+}
+
+int ir_ftrunc(IrBlock *b, IrValue dest, IrValue a) {
+  if (dest.type != IR_S || a.type != IR_D) return -1;
+  return append_conv(b, IR_FTRUNC, dest, a);
+}
+
+int ir_f2i(IrBlock *b, IrValue dest, IrValue a, int is_unsigned) {
+  if ((dest.type != IR_W && dest.type != IR_L) ||
+      (a.type != IR_S && a.type != IR_D)) return -1;
+  return append_conv(b, is_unsigned ? IR_F2UI : IR_F2I, dest, a);
+}
+
+int ir_i2f(IrBlock *b, IrValue dest, IrValue a, int is_unsigned) {
+  if ((dest.type != IR_S && dest.type != IR_D) ||
+      (a.type != IR_W && a.type != IR_L)) return -1;
+  return append_conv(b, is_unsigned ? IR_I2FUI : IR_I2F, dest, a);
 }
 
 int ir_alloc(IrBlock *b, IrValue dest, int size) {
@@ -768,7 +809,9 @@ static void print_block(FILE *out, const IrBlock *b) {
     "copy", "add", "sub", "mul", "div", "rem", "udiv", "urem",
     "and", "or", "xor", "shl", "shr", "sar", "neg", "eq", "ne",
     "lt", "le", "gt", "ge", "ult", "ule", "ugt", "uge",
-    "ext", "extu", "trunc", "alloc", "load", "store", "call", "phi",
+    "ext", "extu", "trunc",
+    "fext", "ftrunc", "f2i", "f2ui", "i2f", "i2fui",
+    "alloc", "load", "store", "call", "phi",
     "vastart", "vaend", "vaarg"
   };
   fprintf(out, "@%s\n", b->name);
@@ -782,7 +825,10 @@ static void print_block(FILE *out, const IrBlock *b) {
     }
     if (i->op == IR_EXT || i->op == IR_EXTU) {
       print_value(out, i->a);
-    } else if (i->op == IR_TRUNC) {
+    } else if (i->op == IR_TRUNC || i->op == IR_FEXT ||
+               i->op == IR_FTRUNC || i->op == IR_F2I ||
+               i->op == IR_F2UI || i->op == IR_I2F ||
+               i->op == IR_I2FUI) {
       print_value(out, i->a);
     } else if (i->op == IR_ALLOC) {
       print_value(out, i->b);

@@ -18,6 +18,7 @@ typedef enum {
   IR_EQ, IR_NE, IR_LT, IR_LE, IR_GT, IR_GE,
   IR_ULT, IR_ULE, IR_UGT, IR_UGE,
   IR_EXT, IR_EXTU, IR_TRUNC,
+  IR_FEXT, IR_FTRUNC, IR_F2I, IR_F2UI, IR_I2F, IR_I2FUI,
   IR_ALLOC, IR_LOAD, IR_STORE, IR_CALL, IR_PHI,
   IR_VASTART, IR_VAEND, IR_VAARG
 } IrOp;
@@ -128,6 +129,10 @@ int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs);
 int ir_neg(IrBlock *b, IrValue dest, IrValue a);
 int ir_ext(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
 int ir_trunc(IrBlock *b, IrValue dest, IrValue a);
+int ir_fext(IrBlock *b, IrValue dest, IrValue a);
+int ir_ftrunc(IrBlock *b, IrValue dest, IrValue a);
+int ir_f2i(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
+int ir_i2f(IrBlock *b, IrValue dest, IrValue a, int is_unsigned);
 int ir_alloc(IrBlock *b, IrValue dest, int size);
 int ir_load(IrBlock *b, IrValue dest, IrValue addr);
 int ir_store(IrBlock *b, IrValue val, IrValue addr);

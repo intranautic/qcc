@@ -277,6 +277,8 @@ static int fold_inst(const IrInst *in, IrValue *out) {
   }
   if (!is_imm(a))
     return -1;
+  if (a.type == IR_S || a.type == IR_D)
+    return -1;
   if (in->op == IR_NEG) {
     uint64_t v = (uint64_t)0 - (uint64_t)a.imm;
     *out = ir_imm(in->dest.type, norm_value(in->dest.type, v));
@@ -359,7 +361,8 @@ int opt_pass_instcombine(IrModule *m) {
           IrValue a = in->a, bv = in->b, repl;
           int have = 0;
           if (in->dest.temp) {
-            if (in->op >= IR_ADD && in->op <= IR_SAR &&
+            if (a.type != IR_S && a.type != IR_D &&
+                in->op >= IR_ADD && in->op <= IR_SAR &&
                 a.type == in->dest.type && bv.type == in->dest.type) {
               int a0 = is_imm(a) && a.imm == 0;
               int b0 = is_imm(bv) && bv.imm == 0;
@@ -419,7 +422,8 @@ int opt_pass_instcombine(IrModule *m) {
               default:
                 break;
               }
-            } else if (in->op >= IR_EQ && in->op <= IR_UGE &&
+            } else if (a.type != IR_S && a.type != IR_D &&
+                       in->op >= IR_EQ && in->op <= IR_UGE &&
                        in->dest.type == IR_W && value_same(a, bv)) {
               int truth = (in->op == IR_EQ || in->op == IR_LE ||
                            in->op == IR_GE || in->op == IR_ULE ||

@@ -337,6 +337,12 @@ Type* type_conv(Type* t1, Type* t2) {
   if (!(TYPE_IS_ARITHMETIC(t1) && TYPE_IS_ARITHMETIC(t2)))
     return t1;
 
+  if (TYPE_IS_FLOATING(t1) || TYPE_IS_FLOATING(t2)) {
+    if (TYPE_IS_FLOATING(t1) && TYPE_IS_FLOATING(t2))
+      return t1->size >= t2->size ? t1 : t2;
+    return TYPE_IS_FLOATING(t1) ? t1 : t2;
+  }
+
   if (t1->sign == t2->sign)
     return type_rank(t1) >= type_rank(t2) ? t1 : t2;
 

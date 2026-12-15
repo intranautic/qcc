@@ -166,6 +166,29 @@ static int value_is_unsigned(const Node *where) {
   return type_isunsign(t) ? 1 : 0;
 }
 
+static IrValue float_bits_value(IrType type, double d) {
+  if (type == IR_S) {
+    float f = (float)d;
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    return ir_imm(IR_S, (int64_t)u);
+  } else {
+    uint64_t u;
+    memcpy(&u, &d, sizeof u);
+    return ir_imm(IR_D, (int64_t)u);
+  }
+}
+
+static int target_is_unsigned(const Type *target) {
+  if (!target)
+    return 0;
+  if (target->kind & (TYPE_POINTER | TYPE_ARRAY | TYPE_FUNCTION))
+    return 1;
+  if (target->kind == TYPE_BOOL)
+    return 1;
+  return type_isunsign(target) ? 1 : 0;
+}
+
 static IrValue convert_value(Lower *l, IrValue v, const Type *target,
   const Node *where) {
   IrType want = ir_type_of(target);
@@ -179,6 +202,16 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
     IrValue dest;
     if (!v.temp && !v.global)
       return ir_imm(IR_W, v.imm != 0);
+    if (v.type == IR_S || v.type == IR_D) {
+      IrValue z = lower_zero_ir(l, v.type, where);
+      if (l->failed)
+        return ir_none();
+      if (ir_append(l->cur, IR_NE, dest, v, z) != 0) {
+        fail_at(l, where, "cannot lower boolean conversion");
+        return ir_none();
+      }
+      return dest;
+    }
     if (v.type != IR_W) {
       if (v.type == IR_L || v.type == IR_PTR) {
         IrValue d = ir_temp(l->fn, IR_W);
@@ -204,7 +237,14 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
     int width = target->size;
     int is_unsigned = type_isunsign(target);
     if (v.type != IR_W) {
-      if (!v.temp && !v.global) {
+      if (v.type == IR_S || v.type == IR_D) {
+        IrValue d = ir_temp(l->fn, IR_W);
+        if (ir_f2i(l->cur, d, v, is_unsigned) != 0) {
+          fail_at(l, where, "cannot convert floating value to narrow type");
+          return ir_none();
+        }
+        v = d;
+      } else if (!v.temp && !v.global) {
         v = ir_imm(IR_W, (int32_t)v.imm);
       } else if (v.type == IR_L || v.type == IR_PTR) {
         IrValue d = ir_temp(l->fn, IR_W);
@@ -248,9 +288,53 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
   }
   if (v.type == want)
     return v;
-  if ((want == IR_S || want == IR_D) && !v.temp && !v.global) {
-    if (v.imm == 0)
-      return lower_zero_ir(l, want, where);
+  if (want == IR_S || want == IR_D) {
+    if (v.type == IR_S || v.type == IR_D) {
+      IrValue dest = ir_temp(l->fn, want);
+      int status = want == IR_D ? ir_fext(l->cur, dest, v)
+                                : ir_ftrunc(l->cur, dest, v);
+      if (status != 0) {
+        fail_at(l, where, "cannot lower floating precision conversion");
+        return ir_none();
+      }
+      return dest;
+    }
+    if (v.type == IR_W || v.type == IR_L) {
+      if (!v.temp && !v.global) {
+        double d;
+        if (v.type == IR_W) {
+          if (value_is_unsigned(where))
+            d = (double)(uint32_t)v.imm;
+          else
+            d = (double)(int32_t)v.imm;
+        } else {
+          if (value_is_unsigned(where))
+            d = (double)(uint64_t)v.imm;
+          else
+            d = (double)(int64_t)v.imm;
+        }
+        return float_bits_value(want, d);
+      } else {
+        IrValue dest = ir_temp(l->fn, want);
+        if (ir_i2f(l->cur, dest, v, value_is_unsigned(where)) != 0) {
+          fail_at(l, where, "cannot lower integer to floating conversion");
+          return ir_none();
+        }
+        return dest;
+      }
+    }
+    fail_at(l, where, "unsupported floating conversion in IR lowering");
+    return ir_none();
+  }
+  if (v.type == IR_S || v.type == IR_D) {
+    if (want == IR_W || want == IR_L) {
+      IrValue dest = ir_temp(l->fn, want);
+      if (ir_f2i(l->cur, dest, v, target_is_unsigned(target)) != 0) {
+        fail_at(l, where, "cannot lower floating to integer conversion");
+        return ir_none();
+      }
+      return dest;
+    }
     fail_at(l, where, "unsupported floating conversion in IR lowering");
     return ir_none();
   }
@@ -418,6 +502,39 @@ static int parse_int_literal(const char *s, int64_t *out) {
   return 0;
 }
 
+static int parse_double_value(const char *s, double *out) {
+  char *end = NULL;
+  double d;
+  if (!s || !*s || !out)
+    return -1;
+  d = strtod(s, &end);
+  if (end == s)
+    return -1;
+  while (*end == 'f' || *end == 'F' || *end == 'l' || *end == 'L')
+    end++;
+  if (*end)
+    return -1;
+  *out = d;
+  return 0;
+}
+
+static int parse_float_literal(const char *s, int is_float, int64_t *bits) {
+  double d;
+  if (parse_double_value(s, &d) != 0)
+    return -1;
+  if (is_float) {
+    float f = (float)d;
+    uint32_t u;
+    memcpy(&u, &f, sizeof u);
+    *bits = (int64_t)u;
+  } else {
+    uint64_t u;
+    memcpy(&u, &d, sizeof u);
+    *bits = (int64_t)u;
+  }
+  return 0;
+}
+
 static int eval_const_int(Node *node, int64_t *out) {
   int64_t a, b;
 
@@ -425,6 +542,8 @@ static int eval_const_int(Node *node, int64_t *out) {
     return -1;
   switch (node->kind) {
   case NODE_CONST:
+    if (node->type && TYPE_IS_FLOATING(node->type))
+      return -1;
     return parse_int_literal(node->v.value ? node->v.value->spelling : NULL,
       out);
   case NODE_SIZEOF: {
@@ -1491,7 +1610,9 @@ static IrValue lower_assignment(Lower *l, Node *node) {
       return ir_none();
     result = ir_temp(l->fn, it);
     bop = !strcmp(op, "inc") ? IR_ADD : IR_SUB;
-    if (ir_append(l->cur, bop, result, old, ir_imm(it, 1)) != 0) {
+    if (ir_append(l->cur, bop, result, old,
+          (it == IR_S || it == IR_D) ? float_bits_value(it, 1.0)
+                                     : ir_imm(it, 1)) != 0) {
       fail_at(l, node, "cannot lower increment");
       return ir_none();
     }
@@ -1606,6 +1727,8 @@ static IrValue lower_unary(Lower *l, Node *node) {
     neu = ir_temp(l->fn, it);
     if (it == IR_PTR)
       step = ir_imm(IR_PTR, delta);
+    else if (it == IR_S || it == IR_D)
+      step = float_bits_value(it, (double)delta);
     else
       step = ir_imm(it, delta);
     if (ir_append(l->cur, !strcmp(op, "inc") ? IR_ADD : IR_SUB, neu, old,
@@ -1973,12 +2096,19 @@ static IrValue lower_expr(Lower *l, Node *node) {
   switch (node->kind) {
   case NODE_CONST: {
     int64_t v;
-    IrType it;
-    if (parse_int_literal(node->v.value ? node->v.value->spelling : NULL, &v) != 0) {
+    IrType it = ir_type_of(node->type);
+    const char *sp = node->v.value ? node->v.value->spelling : NULL;
+    if (it == IR_S || it == IR_D) {
+      if (parse_float_literal(sp, it == IR_S, &v) != 0) {
+        fail_at(l, node, "unsupported floating constant in IR lowering");
+        return ir_none();
+      }
+      return ir_imm(it, v);
+    }
+    if (parse_int_literal(sp, &v) != 0) {
       fail_at(l, node, "unsupported constant in IR lowering");
       return ir_none();
     }
-    it = ir_type_of(node->type);
     if (it != IR_W && it != IR_L && it != IR_PTR) {
       fail_at(l, node, "unsupported constant type in IR lowering");
       return ir_none();
@@ -3035,6 +3165,52 @@ static int static_lvalue_addr(StaticInitCtx *ctx, Node *node,
   return -1;
 }
 
+static int eval_const_double(Node *node, double *out) {
+  double a, b;
+  if (!node || !out)
+    return -1;
+  switch (node->kind) {
+  case NODE_CONST:
+    if (node->type && TYPE_IS_FLOATING(node->type))
+      return parse_double_value(node->v.value ? node->v.value->spelling : NULL,
+        out);
+    {
+      int64_t v = 0;
+      if (eval_const_int(node, &v) != 0)
+        return -1;
+      *out = (double)v;
+      return 0;
+    }
+  case NODE_UNARY: {
+    const char *op = node->sem_op;
+    if (eval_const_double(node->e.lhs, &a) != 0)
+      return -1;
+    if (op && !strcmp(op, "neg")) { *out = -a; return 0; }
+    if (op && !strcmp(op, "pos")) { *out = a; return 0; }
+    return -1;
+  }
+  case NODE_BINARY: {
+    const char *op = node->sem_op;
+    if (eval_const_double(node->e.lhs, &a) != 0 ||
+        eval_const_double(node->e.rhs, &b) != 0)
+      return -1;
+    if (op && !strcmp(op, "add")) { *out = a + b; return 0; }
+    if (op && !strcmp(op, "sub")) { *out = a - b; return 0; }
+    if (op && !strcmp(op, "mul")) { *out = a * b; return 0; }
+    if (op && !strcmp(op, "div")) {
+      if (b == 0.0) return -1;
+      *out = a / b;
+      return 0;
+    }
+    return -1;
+  }
+  case NODE_TYPECAST:
+    return eval_const_double(node->e.lhs, out);
+  default:
+    return -1;
+  }
+}
+
 static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
   size_t offset) {
   if (!ctx || ctx->failed || !type)
@@ -3134,6 +3310,24 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
     if (!elt)
       return 0;
     return static_write_value(ctx, type, elt->init.value, offset);
+  }
+  if (TYPE_IS_FLOATING(type)) {
+    double d;
+    if (eval_const_double(init, &d) != 0)
+      return -1;
+    if (type->size == 4) {
+      float f = (float)d;
+      uint32_t u;
+      memcpy(&u, &f, sizeof u);
+      static_write_le(ctx, offset, 4, (int64_t)u);
+    } else if (type->size == 8) {
+      uint64_t u;
+      memcpy(&u, &d, sizeof u);
+      static_write_le(ctx, offset, 8, (int64_t)u);
+    } else {
+      return -1;
+    }
+    return 0;
   }
   if (type->kind & TYPE_POINTER) {
     Node *n = init;

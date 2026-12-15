@@ -63,6 +63,14 @@ static QbeVal qval(Emit *e, IrValue v) {
     return qbe_temp(qt, temp_name(e, v));
   if (v.type == IR_W)
     return qbe_imm_w(v.imm);
+  if (v.type == IR_S || v.type == IR_D) {
+    QbeVal imm;
+    imm.kind = QBE_VAL_IMM;
+    imm.type = qt;
+    imm.name = NULL;
+    imm.imm = v.imm;
+    return imm;
+  }
   return qbe_imm_l(v.imm);
 }
 
@@ -235,6 +243,40 @@ static int emit_function(QbeModule *qm, IrFunction *f, Emit *e) {
         if (qbe_trunc(qm, qf, dname, qop(qm, qf, e, i->a)) != 0)
           goto fail;
         break;
+      case IR_FEXT:
+        if (qbe_conv(qm, qf, QBE_EXTS, qbe_of(i->dest.type), dname,
+              qop(qm, qf, e, i->a)) != 0)
+          goto fail;
+        break;
+      case IR_FTRUNC:
+        if (qbe_conv(qm, qf, QBE_TRUNCD, qbe_of(i->dest.type), dname,
+              qop(qm, qf, e, i->a)) != 0)
+          goto fail;
+        break;
+      case IR_F2I:
+      case IR_F2UI: {
+        QbeConv cv;
+        if (i->a.type == IR_S)
+          cv = i->op == IR_F2UI ? QBE_STOUI : QBE_STOSI;
+        else
+          cv = i->op == IR_F2UI ? QBE_DTOUI : QBE_DTOSI;
+        if (qbe_conv(qm, qf, cv, qbe_of(i->dest.type), dname,
+              qop(qm, qf, e, i->a)) != 0)
+          goto fail;
+        break;
+      }
+      case IR_I2F:
+      case IR_I2FUI: {
+        QbeConv cv;
+        if (i->a.type == IR_W)
+          cv = i->op == IR_I2FUI ? QBE_UWTOF : QBE_SWTOF;
+        else
+          cv = i->op == IR_I2FUI ? QBE_ULTOF : QBE_SLTOF;
+        if (qbe_conv(qm, qf, cv, qbe_of(i->dest.type), dname,
+              qop(qm, qf, e, i->a)) != 0)
+          goto fail;
+        break;
+      }
       case IR_ALLOC: {
         QbeAlloc op;
         int sz = (int)i->b.imm;
