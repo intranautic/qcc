@@ -1,0 +1,108 @@
+AM_CPPFLAGS = -D_DEFAULT_SOURCE -I$(top_srcdir)/include
+AM_CFLAGS = -std=c99
+bin_PROGRAMS = qcc
+qcc_SOURCES = src/main.c
+# Keep the configured driver separate from plain Makefile objects and
+# recompile it when configure changes the backend selection.
+qcc_CPPFLAGS = $(AM_CPPFLAGS)
+src/qcc-main.$(OBJEXT): GNUmakefile
+qcc_LDADD = libqcc.a
+noinst_LIBRARIES = libqcc.a
+libqcc_a_SOURCES = src/ast.c \
+  src/cfg.c \
+  src/charlit.c \
+  src/codegen.c \
+  src/config.c \
+  src/dataflow.c \
+  src/directive.c \
+  src/error.c \
+  src/expand.c \
+  src/hashmap.c \
+  src/include.c \
+  src/ir_emit.c \
+  src/keyword.c \
+  src/lexer.c \
+  src/list.c \
+  src/literal.c \
+  src/llir.c \
+  src/logger.c \
+  src/lower.c \
+  src/macro.c \
+  src/optimize.c \
+  src/parser.c \
+  src/path.c \
+  src/ppexpr.c \
+  src/preprocess.c \
+  src/semantics.c \
+  src/source.c \
+  src/ssa.c \
+  src/symbol.c \
+  src/target.c \
+  src/token.c \
+  src/toolchain.c \
+  src/type.c \
+  src/unicode.c \
+  src/unit.c
+noinst_HEADERS = include/qcc/ast.h \
+  include/qcc/cfg.h \
+  include/qcc/charlit.h \
+  include/qcc/codegen.h \
+  include/qcc/color.h \
+  include/qcc/config.h \
+  include/qcc/dataflow.h \
+  include/qcc/error.h \
+  include/qcc/hashmap.h \
+  include/qcc/initalloc.h \
+  include/qcc/ir_emit.h \
+  include/qcc/keyword.h \
+  include/qcc/lexer.h \
+  include/qcc/list.h \
+  include/qcc/llir.h \
+  include/qcc/logger.h \
+  include/qcc/lopt.h \
+  include/qcc/lower.h \
+  include/qcc/macro.h \
+  include/qcc/optimize.h \
+  include/qcc/parser.h \
+  include/qcc/path.h \
+  include/qcc/preprocess.h \
+  include/qcc/qcc.h \
+  include/qcc/semantics.h \
+  include/qcc/source.h \
+  include/qcc/ssa.h \
+  include/qcc/symbol.h \
+  include/qcc/target.h \
+  include/qcc/token.h \
+  include/qcc/toolchain.h \
+  include/qcc/type.h \
+  include/qcc/unicode.h \
+  include/qcc/unit.h
+
+if BUNDLED_QBE
+QCC_BUNDLED = yes
+qcc_CPPFLAGS += -DQCC_BUNDLED_QBE
+nodist_bin_SCRIPTS = qcc-qbe
+qcc_DEPENDENCIES = libqcc.a qcc-qbe
+qcc-qbe: $(srcdir)/scripts/build-qbe.sh
+	+$(SHELL) $< "$(FETCH)" "$(HASH)" "$(MAKE)" "$(CC)"
+CLEANFILES = qcc-qbe
+distclean-local:
+	rm -rf .qbe-build
+endif
+
+check_PROGRAMS = build/pp_dump build/test_llir build/test_optimize build/test_config
+build_pp_dump_SOURCES = tests/pp_dump.c
+build_test_llir_SOURCES = tests/test_llir.c
+build_test_optimize_SOURCES = tests/test_optimize.c
+build_test_config_SOURCES = tests/test_config.c
+LDADD = libqcc.a
+EXTRA_DIST = LICENSE scripts/build-qbe.sh tools/run_tests.py tools/run_e2e.py test.c tests/e2e README.md
+
+.PHONY: tests e2e release
+release: qcc
+tests: qcc $(check_PROGRAMS)
+	./build/test_config
+	QCC_BUILD_DIR="$(abs_builddir)" $(PYTHON3) $(srcdir)/tools/run_tests.py
+e2e: qcc
+	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(abs_builddir)" $(PYTHON3) $(srcdir)/tools/run_e2e.py
+check-local: tests e2e

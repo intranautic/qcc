@@ -277,6 +277,28 @@ static char *find_program(const char *name, const char *paths) {
   }
 }
 
+/* Keep -B overrides first. A private backend moves with the driver, including
+ * when a staged installation is relocated from DESTDIR. */
+static char *qbe_program(const Config *config) {
+  char *path = find_program("qbe", config->prefix);
+  if (path)
+    return path;
+#ifdef QCC_BUNDLED_QBE
+  char exe[4096];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe);
+  if (n > 0 && (size_t)n < sizeof exe) {
+    exe[n] = '\0';
+    char *base = strrchr(exe, '/');
+    if (base && sizeof exe - (size_t)(base - exe) >= sizeof "/qcc-qbe") {
+      strcpy(base, "/qcc-qbe");
+      if (access(exe, X_OK) == 0)
+        return strdup(exe);
+    }
+  }
+#endif
+  return strdup("qbe");
+}
+
 /* GCC owns its own option ordering, phase selection, dry run and timing. */
 static int host_driver(const Config *config, char **argv) {
   if (config->mode == CONFIG_MODE_DUMP_AST || config->mode == CONFIG_MODE_DUMP_IR) {
@@ -284,9 +306,11 @@ static int host_driver(const Config *config, char **argv) {
     return 2;
   }
   if (config->program_query && !strcmp(config->program_query, "qbe")) {
-    char *path = find_program("qbe", config->prefix);
-    if (!path)
+    char *path = qbe_program(config);
+    if (path && !strcmp(path, "qbe")) {
+      free(path);
       path = find_program("qbe", getenv("PATH"));
+    }
     puts(path ? path : "qbe");
     free(path);
     return 0;
@@ -348,9 +372,7 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
   il = NULL;
 
 commands:
-  qbe_argv[0] = find_program("qbe", config->prefix);
-  if (!qbe_argv[0])
-    qbe_argv[0] = strdup("qbe");
+  qbe_argv[0] = qbe_program(config);
   if (!qbe_argv[0])
     goto done;
   qbe_argv[1] = (char *)"-t";

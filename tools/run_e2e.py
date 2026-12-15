@@ -12,7 +12,9 @@ import unittest
 from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-QCC = os.path.join(REPO, "qcc")
+BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
+QCC = os.path.join(BUILD, "qcc")
+QBE = os.path.join(BUILD, "qcc-qbe") if os.environ.get("QCC_BUNDLED") == "yes" else "qbe"
 FIXTURES = os.path.join(REPO, "tests", "e2e")
 LOCATED = re.compile(r"(^\S+:\d+:\d+: error: |^qcc: error: )")
 REJECT = {"reject_global_init.c"}
@@ -127,7 +129,7 @@ class E2E(unittest.TestCase):
             self.assertEqual(version.returncode, 0)
             self.assertEqual("qcc " + version.stdout, run([QCC, "--version"]).stdout)
             qbe = run([QCC, "-print-prog-name=qbe"], cwd=tmp)
-            self.assertTrue(os.path.samefile(qbe.stdout.strip(), shutil.which("qbe")))
+            self.assertTrue(os.path.samefile(qbe.stdout.strip(), shutil.which(QBE)))
             verbose = run([QCC, "-v", "--help"], cwd=tmp)
             self.assertEqual(verbose.returncode, 0, verbose.stderr)
             self.assertIn("--dump-ast", verbose.stdout)
@@ -142,12 +144,12 @@ class E2E(unittest.TestCase):
                     "case.c", "-o", "my program"]
             dry = run([QCC, "-###", *args], cwd=tmp, env=dict(os.environ, PATH=""))
             self.assertEqual(dry.returncode, 0, dry.stderr)
-            self.assertIn('"qbe"', dry.stderr)
+            self.assertIn(f'"{QBE}"', dry.stderr)
             self.assertIn('"my program"', dry.stderr)
             self.assertEqual(os.listdir(tmp), ["case.c"])
             build = run([QCC, "-time", "-v", *args], cwd=tmp)
             self.assertEqual(build.returncode, 0, build.stderr)
-            self.assertIn("# qbe ", build.stderr)
+            self.assertIn(f"# {QBE} ", build.stderr)
             self.assertEqual(build.stderr.count("# cc "), 2)
             self.assertTrue(Path(tmp, "link.map").is_file())
             self.assertEqual(run(["./my program"], cwd=tmp).returncode, 19)
@@ -246,7 +248,8 @@ class E2E(unittest.TestCase):
             p = run([QCC, src, "-o", out], cwd=tmp, env=env)
             self.assertGreater(p.returncode, 0)
             self.assertEqual(p.stdout, "")
-            self.assertIn("cannot run 'qbe'", p.stderr)
+            missing = "qbe" if QBE == "qbe" else "cc"
+            self.assertIn(f"cannot run '{missing}'", p.stderr)
             self.assertFalse(os.path.exists(out))
 
     def test_keep_temps(self):

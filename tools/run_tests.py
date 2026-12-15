@@ -18,8 +18,9 @@ import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-QCC = os.path.join(REPO, "qcc")
-PP_DUMP = os.path.join(REPO, "build", "pp_dump")
+BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
+QCC = os.path.join(BUILD, "qcc")
+PP_DUMP = os.path.join(BUILD, "build", "pp_dump")
 
 TIMEOUT = 5
 CASE = "case.c"
@@ -58,12 +59,14 @@ def _probe_sources():
 
 def ensure_probe():
     """Build `build/pp_dump` on demand so focused runs do not need `make tests`."""
+    if "QCC_BUILD_DIR" in os.environ:
+        return  # make tests has already built the probes
     newest = max((os.path.getmtime(p) for p in _probe_sources()), default=0.0)
     if os.path.exists(PP_DUMP) and os.path.getmtime(PP_DUMP) >= newest:
         return
     proc = subprocess.run(
         ["make", "-s", "-B", "build/pp_dump"],
-        cwd=REPO, capture_output=True, text=True,
+        cwd=BUILD, capture_output=True, text=True,
     )
     if proc.returncode != 0 or not os.path.exists(PP_DUMP):
         raise RuntimeError(
@@ -91,8 +94,9 @@ class Frontend(unittest.TestCase):
         self.assertEqual(invalid.stderr, help_result.stdout.splitlines(True)[0])
 
     def test_llir(self):
-        subprocess.run(["make", "build/test_llir"], cwd=REPO, check=True)
-        probe = subprocess.run(["build/test_llir"], cwd=REPO, capture_output=True,
+        if "QCC_BUILD_DIR" not in os.environ:
+            subprocess.run(["make", "build/test_llir"], cwd=BUILD, check=True)
+        probe = subprocess.run(["build/test_llir"], cwd=BUILD, capture_output=True,
                                timeout=TIMEOUT)
         self.assertEqual(probe.stderr, b"")
         self.assertEqual(probe.returncode, 0)
@@ -102,8 +106,9 @@ class Frontend(unittest.TestCase):
             b"function l $address() {\n@entry\n\t%t0 =l copy 0\n\tret %t0\n}\n"))
 
     def test_optimize(self):
-        subprocess.run(["make", "build/test_optimize"], cwd=REPO, check=True)
-        probe = subprocess.run(["build/test_optimize"], cwd=REPO,
+        if "QCC_BUILD_DIR" not in os.environ:
+            subprocess.run(["make", "build/test_optimize"], cwd=BUILD, check=True)
+        probe = subprocess.run(["build/test_optimize"], cwd=BUILD,
                                capture_output=True, timeout=TIMEOUT)
         self.assertEqual(probe.stderr, b"")
         self.assertEqual(probe.returncode, 0)

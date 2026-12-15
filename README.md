@@ -24,7 +24,7 @@ implemented and update this to keep track of progress + todo.
 
 ## Driver
 
-Build with `make`. Code generation requires QBE on PATH and the system
+Code generation requires QBE (installed or built below) and the system
 `cc` assembler and linker driver. The current target is x86-64 System V.
 
 ```sh
@@ -76,6 +76,38 @@ for subprocess help. Available sysroot suffixes and offload targets depend
 on the host GCC build.
 
 ## Build
+
+### Autotools
+
+From a Git checkout, install Autoconf, Automake, GNU Make, a C99 compiler
+and the usual archive tools. Run the following from the repository root.
+Release tarballs already contain `configure`, so skip `autoreconf` there.
+
+```sh
+autoreconf -fi
+mkdir -p build/autotools
+cd build/autotools
+../../configure --prefix="$HOME/.local"
+make -j4
+make check
+make install
+```
+
+The default `--with-qbe=auto` uses `qbe` from PATH. If it is absent, the
+first build downloads QBE 1.2 from Debian's source archive over HTTPS,
+verifies its pinned SHA-256 and builds `qcc-qbe` alongside `qcc`. This
+requires curl or wget, sha256sum or shasum, tar and xz. The verified
+archive is cached in the build directory until `make distclean`.
+Use `--with-qbe=system` to forbid downloads or `--with-qbe=bundled` to
+force the private backend. The private backend uses Linux
+`/proc/self/exe` to locate its sibling executable. Keep both files together.
+
+`make check` needs Python 3, GCC with C++ support and binutils.
+Use `make install DESTDIR=/path/to/stage` for packaging and
+`make uninstall` to remove installed files. Configure in a separate
+directory to keep the generated GNUmakefile separate from the plain build.
+
+### Plain Makefile (requires QBE on PATH)
 
 To build a development binary with debug information, run:
 
