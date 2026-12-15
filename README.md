@@ -83,16 +83,26 @@ To build the project run the following command.
 make
 ```
 
-If you want to compile and install qcc, run the following command with sudo
-in the root directory of the repository.
+To install qcc system-wide, run the installation target. It installs the
+binary under `$(PREFIX)/bin` (default `/usr/local/bin`) and supports
+`DESTDIR` for staged packaging.
+
+```sh
+sudo make install
+```
+
+Use `PREFIX` to choose another location, and `make uninstall` to remove it.
+
+```sh
+make install PREFIX="$HOME/.local"
+make uninstall PREFIX="$HOME/.local"
+```
+
+The `scripts/install.sh` wrapper runs the same targets and also accepts
+`--prefix DIR` and `--uninstall`.
 
 ```sh
 sudo ./scripts/install.sh
-```
-
-You can uninstall the project by passing the `--uninstall` flag to `install.sh`.
-
-```sh
 sudo ./scripts/install.sh --uninstall
 ```
 

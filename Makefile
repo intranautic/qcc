@@ -13,6 +13,11 @@ OBJS       = $(SRCS:%.c=%.o)
 # every project object except the driver entry point
 LIB_OBJS   = $(filter-out $(SRC_DIR)/main.o,$(OBJS))
 
+PREFIX     ?= /usr/local
+BINDIR     ?= $(PREFIX)/bin
+DESTDIR    ?=
+INSTALL    ?= install
+
 BUILD_DIR  = build
 PP_DUMP    = $(BUILD_DIR)/pp_dump
 PP_DUMP_OBJ = $(BUILD_DIR)/pp_dump.o
@@ -25,6 +30,13 @@ all: $(MAIN)
 
 $(MAIN): $(OBJS)
 	$(CC) $(CFLAGS) $(OBJS) -o $(MAIN)
+
+install: $(MAIN)
+	$(INSTALL) -d -m 755 "$(DESTDIR)$(BINDIR)"
+	$(INSTALL) -m 755 "$(MAIN)" "$(DESTDIR)$(BINDIR)/$(MAIN)"
+
+uninstall:
+	rm -f "$(DESTDIR)$(BINDIR)/$(MAIN)"
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -58,4 +70,4 @@ e2e: $(MAIN)
 format:
 	clang-format -i $(SRCS) $(HEADERS)
 
-.PHONY: clean debug tests e2e format
+.PHONY: all clean debug install uninstall tests e2e format
