@@ -10,6 +10,13 @@ CFLAGS     = -D_DEFAULT_SOURCE $(DEBUG) -std=c99 -I include -g
 SRCS       = $(wildcard src/*.c)
 OBJS       = $(SRCS:%.c=%.o)
 
+# every project object except the driver entry point
+LIB_OBJS   = $(filter-out $(SRC_DIR)/main.o,$(OBJS))
+
+BUILD_DIR  = build
+PP_DUMP    = $(BUILD_DIR)/pp_dump
+PP_DUMP_OBJ = $(BUILD_DIR)/pp_dump.o
+
 TESTS_DIR  = tests
 TESTS_SRCS = $(wildcard tests/*.c)
 TESTS_BINS = $(patsubst %.c,%,$(TESTS_SRCS))
@@ -19,6 +26,15 @@ all: $(MAIN)
 $(MAIN): $(OBJS)
 	$(CC) $(CFLAGS) $(OBJS) -o $(MAIN)
 
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+$(PP_DUMP_OBJ): $(TESTS_DIR)/pp_dump.c $(HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(PP_DUMP): $(PP_DUMP_OBJ) $(LIB_OBJS)
+	$(CC) $(CFLAGS) $^ -o $@
+
 clean:
 	rm -rf $(MAIN) $(OBJS)
 	find . -name "*~" -exec rm {} \;
@@ -27,8 +43,8 @@ clean:
 debug: clean
 	$(MAKE) all DEBUG=-DQCC_DEBUG
 
-tests:
-	@echo 'TODO: implement unit tests'
+tests: $(MAIN) $(PP_DUMP)
+	python3 tools/run_tests.py
 
 format:
 	clang-format -i $(SRCS) $(HEADERS)

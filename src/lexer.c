@@ -22,6 +22,8 @@
 #define SUFFIX_L(c) (c == 'l' || c == 'L')
 #define SUFFIX_LL(ptr) (SUFFIX_L(*ptr) && SUFFIX_L(NEXT(ptr)))
 
+static void lexer_pp_reset(Lexer* lexer);
+
 static int handle_ignore(Source* source) {
   while (*source->cursor) {
     int skip=0;
@@ -495,6 +497,10 @@ Lexer* lexer_create(void) {
   lexer->macros = hashmap_create();
   // load pre defined macro map
   lexer->expand = NULL;
+  lexer->pp_tokens = NULL;
+  lexer->pp_count = 0;
+  lexer->pp_capacity = 0;
+  lexer->pp_index = 0;
   return lexer;
 }
 
@@ -503,6 +509,7 @@ void lexer_destroy(Lexer* lexer) {
   if (lexer) {
     if (lexer->cache)
       token_destroy(lexer->cache);
+    lexer_pp_reset(lexer);
     hashmap_destroy(lexer->keywords);
     hashmap_destroy(lexer->macros);
     list_destroy(lexer->expand);
@@ -563,5 +570,281 @@ int lexer_advance(Lexer* lexer) {
     return kind;
   }
   return -1;
+}
+
+/* --- preprocessing token scan (C99 5.1.1.2 phases 1-3, 5.2.1.1, 6.4) --- */
+
+/* C99 6.4.6 punctuators, longest spelling first so the first hit is the
+   longest match; digraphs included */
+static const char* const pp_punctuators[] = {
+  "%:%:",
+  "...", "<<=", ">>=",
+  "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
+  "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "##",
+  "<:", ":>", "<%", "%>", "%:",
+  "[", "]", "(", ")", "{", "}", ".", "&", "*", "+", "-", "~", "!",
+  "/", "%", "<", ">", "=", "^", "|", "?", ":", ";", ",", "#",
+  NULL
+};
+
+static void lexer_pp_reset(Lexer* lexer) {
+  if (!lexer)
+    return;
+  for (size_t i = 0; i < lexer->pp_count; ++i)
+    token_destroy(lexer->pp_tokens[i]);
+  free(lexer->pp_tokens);
+  lexer->pp_tokens = NULL;
+  lexer->pp_count = 0;
+  lexer->pp_capacity = 0;
+  lexer->pp_index = 0;
+  return;
+}
+
+static int lexer_pp_push(Lexer* lexer, Token* token) {
+  if (lexer->pp_count == lexer->pp_capacity) {
+    size_t capacity = lexer->pp_capacity ? lexer->pp_capacity * 2 : 64;
+    Token** grown = realloc(lexer->pp_tokens, capacity * sizeof(Token*));
+    if (!grown)
+      return -1;
+    lexer->pp_tokens = grown;
+    lexer->pp_capacity = capacity;
+  }
+  lexer->pp_tokens[lexer->pp_count++] = token;
+  return 0;
+}
+
+/* length of a universal character name at `i`, 0 when there is none */
+static size_t pp_ucn_length(const char* text, size_t i, size_t n) {
+  if (i + 1 >= n || text[i] != '\\')
+    return 0;
+  size_t digits = 0;
+  if (text[i + 1] == 'u')
+    digits = 4;
+  else if (text[i + 1] == 'U')
+    digits = 8;
+  else
+    return 0;
+  if (i + 2 + digits > n)
+    return 0;
+  for (size_t k = 0; k < digits; ++k)
+    if (!isxdigit((unsigned char)text[i + 2 + k]))
+      return 0;
+  return 2 + digits;
+}
+
+/* C99 6.4.2.1 identifier-nondigit, universal character names included */
+static bool pp_is_ident_nondigit(const char* text, size_t i, size_t n) {
+  unsigned char c = (unsigned char)text[i];
+  if (isalpha(c) || c == '_' || c >= 0x80)
+    return true;
+  return pp_ucn_length(text, i, n) != 0;
+}
+
+static bool pp_is_digit(char c) {
+  return isdigit((unsigned char)c) != 0;
+}
+
+/* C99 6.4.8 pp-number, unvalidated: the whole spelling is one token */
+static size_t pp_scan_number(const char* text, size_t i, size_t n) {
+  size_t j = i + 1;
+  for (;;) {
+    if (j + 1 < n
+      && (text[j] == 'e' || text[j] == 'E' || text[j] == 'p' || text[j] == 'P')
+      && (text[j + 1] == '+' || text[j + 1] == '-')) {
+      j += 2;
+      continue;
+    }
+    if (j < n && (pp_is_digit(text[j]) || text[j] == '.'
+      || pp_is_ident_nondigit(text, j, n))) {
+      size_t ucn = pp_ucn_length(text, j, n);
+      j += ucn ? ucn : 1;
+      continue;
+    }
+    break;
+  }
+  return j;
+}
+
+/*
+ * Scan a character constant or string literal whose opening quote sits at
+ * `i`.  Returns the offset just past the closing quote, 0 when the literal is
+ * not terminated on its logical line.
+ */
+static size_t pp_scan_quoted(const char* text, size_t i, size_t n, char quote) {
+  for (size_t j = i + 1; j < n; ++j) {
+    if (text[j] == '\\' && j + 1 < n) {
+      j += 1; /* an escape never terminates the literal */
+      continue;
+    }
+    if (text[j] == quote)
+      return j + 1;
+    if (text[j] == '\n')
+      return 0;
+  }
+  return 0;
+}
+
+static size_t pp_punctuator_length(const char* text, size_t i, size_t n) {
+  for (int k = 0; pp_punctuators[k]; ++k) {
+    size_t len = strlen(pp_punctuators[k]);
+    if (i + len <= n && !strncmp(text + i, pp_punctuators[k], len))
+      return len;
+  }
+  return 0;
+}
+
+static int lexer_pp_fail(Source* source, size_t logical, const char* message) {
+  int line = 1;
+  int column = 1;
+  source_position(source, source->phys_start[logical], &line, &column);
+  return source_error(source, line, column, "%s", message);
+}
+
+int lexer_scan_pp(Lexer* lexer, Source* source) {
+  if (!lexer || !source)
+    return -1;
+
+  lexer_pp_reset(lexer);
+
+  if (!source->contents)
+    source_fill(source);
+  if (!source->contents)
+    return source_error(source, 1, 1, "cannot read source file");
+
+  if (source_translate(source) != 0)
+    return source_error(source, 1, 1, "out of memory while translating source");
+
+  const char* text = source->logical;
+  size_t n = source->logical_size;
+  bool space = false;
+  bool line_start = true;
+
+  for (size_t i = 0; i < n;) {
+    char c = text[i];
+
+    if (c == '\n') {
+      Token* tok = token_create_pp(TOKEN_PP_NEWLINE, text + i, 1);
+      if (!tok)
+        return source_error(source, 1, 1, "out of memory while scanning");
+      tok->phys_start = source->phys_start[i];
+      tok->phys_end = source->phys_end[i];
+      source_position(source, tok->phys_start, &tok->line, &tok->column);
+      source_position(source, tok->phys_end, &tok->end_line, &tok->end_column);
+      tok->leading_space = space;
+      tok->line_start = line_start;
+      if (lexer_pp_push(lexer, tok) != 0) {
+        token_destroy(tok);
+        return source_error(source, 1, 1, "out of memory while scanning");
+      }
+      space = false;
+      line_start = true;
+      i += 1;
+      continue;
+    }
+
+    if (c == ' ' || c == '\t' || c == '\v' || c == '\f' || c == '\r') {
+      space = true;
+      i += 1;
+      continue;
+    }
+
+    /* phase 3: a comment becomes white space, so it separates tokens */
+    if (c == '/' && i + 1 < n && text[i + 1] == '*') {
+      size_t j = i + 2;
+      bool closed = false;
+      while (j + 1 < n) {
+        if (text[j] == '*' && text[j + 1] == '/') {
+          j += 2;
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (!closed) {
+        int status = lexer_pp_fail(source, i, "unterminated comment");
+        lexer_pp_reset(lexer);
+        return status;
+      }
+      space = true;
+      i = j;
+      continue;
+    }
+
+    if (c == '/' && i + 1 < n && text[i + 1] == '/') {
+      size_t j = i + 2;
+      while (j < n && text[j] != '\n')
+        j += 1;
+      space = true;
+      i = j;
+      continue;
+    }
+
+    size_t start = i;
+    size_t end = i;
+    int kind = TOKEN_PP_OTHER;
+
+    if ((c == 'L' && i + 1 < n && (text[i + 1] == '"' || text[i + 1] == '\''))
+      || c == '"' || c == '\'') {
+      size_t quote_at = (c == 'L') ? i + 1 : i;
+      char quote = text[quote_at];
+      size_t closed = pp_scan_quoted(text, quote_at, n, quote);
+      if (!closed) {
+        int status = lexer_pp_fail(source, start,
+          quote == '"' ? "unterminated string literal"
+                        : "unterminated character constant");
+        lexer_pp_reset(lexer);
+        return status;
+      }
+      end = closed;
+      kind = (quote == '"') ? TOKEN_PP_STRING : TOKEN_PP_CHARACTER;
+    } else if (pp_is_ident_nondigit(text, i, n)) {
+      end = i;
+      while (end < n) {
+        size_t ucn = pp_ucn_length(text, end, n);
+        if (ucn) {
+          end += ucn;
+          continue;
+        }
+        if (!pp_is_digit(text[end]) && !pp_is_ident_nondigit(text, end, n))
+          break;
+        end += 1;
+      }
+      kind = TOKEN_PP_IDENTIFIER;
+    } else if (pp_is_digit(c)
+      || (c == '.' && i + 1 < n && pp_is_digit(text[i + 1]))) {
+      end = pp_scan_number(text, i, n);
+      kind = TOKEN_PP_NUMBER;
+    } else {
+      size_t len = pp_punctuator_length(text, i, n);
+      end = i + (len ? len : 1);
+      kind = len ? TOKEN_PP_PUNCTUATOR : TOKEN_PP_OTHER;
+    }
+
+    Token* tok = token_create_pp(kind, text + start, end - start);
+    if (!tok)
+      return source_error(source, 1, 1, "out of memory while scanning");
+    tok->phys_start = source->phys_start[start];
+    tok->phys_end = source->phys_end[end - 1];
+    source_position(source, tok->phys_start, &tok->line, &tok->column);
+    source_position(source, tok->phys_end, &tok->end_line, &tok->end_column);
+    tok->leading_space = space;
+    tok->line_start = line_start;
+    if (lexer_pp_push(lexer, tok) != 0) {
+      token_destroy(tok);
+      return source_error(source, 1, 1, "out of memory while scanning");
+    }
+
+    space = false;
+    line_start = false;
+    i = end;
+  }
+
+  return 0;
+}
+
+const Token* lexer_next_pp(Lexer* lexer) {
+  if (!lexer || lexer->pp_index >= lexer->pp_count)
+    return NULL;
+  return lexer->pp_tokens[lexer->pp_index++];
 }
 

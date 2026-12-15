@@ -12,6 +12,14 @@ Token* token_create(int kind, char* loc, int line, int length) {
   token->length = length;
   // init to null
   token->value.i = 0;
+  token->spelling = NULL;
+  token->phys_start = 0;
+  token->phys_end = 0;
+  token->column = 0;
+  token->end_line = 0;
+  token->end_column = 0;
+  token->leading_space = false;
+  token->line_start = false;
   return token;
 }
 
@@ -19,6 +27,22 @@ Token* token_construct(Token* token2) {
   Token* token = malloc(sizeof(Token));
   // shallow copy
   *token = *token2;
+  // a shallow copy never owns a spelling, only lexer_scan_pp allocates one
+  token->spelling = NULL;
+  return token;
+}
+
+Token* token_create_pp(int kind, const char* spelling, size_t length) {
+  Token* token = token_create(kind, NULL, 0, (int)length);
+  if (!token)
+    return NULL;
+  token->spelling = malloc(length + 1);
+  if (!token->spelling) {
+    free(token);
+    return NULL;
+  }
+  memcpy(token->spelling, spelling, length);
+  token->spelling[length] = '\0';
   return token;
 }
 
@@ -30,6 +54,7 @@ void token_destroy(Token* token) {
         break;
       default: break;
     }
+    free(token->spelling);
     free(token);
   }
   return;
@@ -119,9 +144,29 @@ const char* token_tostring(int kind) {
     [TOKEN_PPCHAR] = "TOKEN_PPCHAR",
     [TOKEN_PPSTRING] = "TOKEN_PPSTRING",
     [TOKEN_EOF] = "TOKEN_EOF",
-    [TOKEN_NONE] = "TOKEN_NONE"
+    [TOKEN_NONE] = "TOKEN_NONE",
+    [TOKEN_PP_IDENTIFIER] = "TOKEN_PP_IDENTIFIER",
+    [TOKEN_PP_NUMBER] = "TOKEN_PP_NUMBER",
+    [TOKEN_PP_CHARACTER] = "TOKEN_PP_CHARACTER",
+    [TOKEN_PP_STRING] = "TOKEN_PP_STRING",
+    [TOKEN_PP_PUNCTUATOR] = "TOKEN_PP_PUNCTUATOR",
+    [TOKEN_PP_NEWLINE] = "TOKEN_PP_NEWLINE",
+    [TOKEN_PP_OTHER] = "TOKEN_PP_OTHER"
   };
   return tok_map[kind];
+}
+
+const char* token_ppname(int kind) {
+  switch (kind) {
+    case TOKEN_PP_IDENTIFIER: return "ident";
+    case TOKEN_PP_NUMBER: return "number";
+    case TOKEN_PP_CHARACTER: return "char";
+    case TOKEN_PP_STRING: return "string";
+    case TOKEN_PP_PUNCTUATOR: return "punct";
+    case TOKEN_PP_NEWLINE: return "newline";
+    case TOKEN_PP_OTHER: return "other";
+    default: return token_tostring(kind);
+  }
 }
 
 void token_dump(Token* token) {
