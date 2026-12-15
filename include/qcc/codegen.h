@@ -164,8 +164,9 @@ int qbe_load(QbeModule* m, QbeFunc* f, QbeLoad op, const char* res,
 /* val type per QbeStore; `addr` is an l temp or a global. */
 int qbe_store(QbeModule* m, QbeFunc* f, QbeStore op, QbeVal val,
               QbeVal addr);
-/* res type is l. */
-int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, const char* res);
+/* res type is l; `size` is an immediate (w or l) or an l temp. */
+int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
+              const char* res);
 /* res type is l; operand is w or l. */
 int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a);
 /* `rtype`/`res` are both NULL for a call without a result.  When the
