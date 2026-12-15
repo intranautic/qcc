@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#include "qcc/color.h"
 #include "qcc/error.h"
 
 /* the name diagnostics report for a Source: a #line rename (6.10.4p3)
@@ -31,6 +33,24 @@ bool qcc_error_render_enabled(void) {
 
 /* tab stop width used when measuring and echoing source lines */
 #define RENDER_TAB_WIDTH 8
+
+/*
+ * Color reaches only the caret line of the opt-in rendering, and only on
+ * a terminal: NO_COLOR of any value disables it and a dumb TERM has no
+ * escape sequences.  An unset TERM keeps color available, like gcc.
+ */
+static bool render_color(void) {
+  const char* term;
+
+  if (!g_render)
+    return false;
+  if (getenv("NO_COLOR"))
+    return false;
+  term = getenv("TERM");
+  if (term && strcmp(term, "dumb") == 0)
+    return false;
+  return isatty(fileno(stderr)) != 0;
+}
 
 /*
  * Visual width of `count` bytes of `text`, whose first byte sits at visual
@@ -172,6 +192,7 @@ static void render_context(Source* source, const char* path, int line,
   char* heap = NULL;
   size_t size = 0;
   long length = -1;
+  bool color;
   int pad;
   int width;
   int i;
@@ -211,11 +232,16 @@ static void render_context(Source* source, const char* path, int line,
   pad = render_width(line_text, 0, column - 1);
   width = render_width(line_text + column - 1, pad, span);
 
+  color = render_color();
+  if (color)
+    fputs(BRED, stderr);
   while (pad-- > 0)
     fputc(' ', stderr);
   fputc('^', stderr);
   for (i = 1; i < width; i++)
     fputc('~', stderr);
+  if (color)
+    fputs(COLOR_RESET, stderr);
   fputc('\n', stderr);
 
 done:
