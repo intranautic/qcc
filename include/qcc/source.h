@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef struct source Source;
 struct source {
@@ -13,6 +14,14 @@ struct source {
   char* cursor;
   size_t size;
   int line;
+
+  /* phase 1+2 translation of `contents` (C99 5.1.1.2), see source_translate */
+  char* logical;        /* owned, NUL terminated logical character sequence */
+  size_t logical_size;  /* number of logical characters, excluding the NUL */
+  size_t* phys_start;   /* phys_start[i]: offset in `contents` of logical[i] */
+  size_t* phys_end;     /* phys_end[i]: offset in `contents` just past logical[i] */
+  size_t* line_starts;  /* offsets in `contents` of each physical line start */
+  size_t line_count;    /* number of physical lines */
 };
 
 /* constructor/fill/destructor methods for source, fairly simple */
@@ -20,4 +29,22 @@ Source* source_create(const char* path);
 int source_fill(Source* source);
 void source_destroy(Source* source);
 void source_dump(Source* source);
+
+/*
+ * Translate `contents` into the logical character sequence of C99 5.1.1.2
+ * phases 1 and 2: normalize line endings, replace trigraphs, then delete every
+ * backslash-newline splice exactly once.  The physical position map is filled
+ * in so that any logical offset can be mapped back to a physical line/column.
+ * Idempotent; returns 0 on success and -1 on failure.
+ */
+int source_translate(Source* source);
+
+/* map a physical byte offset in `contents` to a 1-based line and column */
+void source_position(Source* source, size_t offset, int* line, int* column);
+
+/*
+ * Located diagnostic: `path:line:column: error: message` on stderr.
+ * Always returns 1 so callers can `return source_error(...)`.
+ */
+int source_error(Source* source, int line, int column, const char* fmt, ...);
 #endif // SOURCE_H_

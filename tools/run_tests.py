@@ -1,16 +1,131 @@
-import multiprocessing
-import argparse
+#!/usr/bin/env python3
+"""qcc frontend test harness.
+
+Runs the built `qcc` driver (or the test-only `build/pp_dump` preprocessing
+probe) over a fixture written to `case.c` in a temporary directory and checks
+both captured streams.
+
+    python3 tools/run_tests.py              # every test
+    python3 tools/run_tests.py Frontend.test_lex
+"""
+
+import glob
 import os
 import subprocess
-from sys import argv
+import sys
+import tempfile
+import unittest
 
-if __name__ == '__main__':
-  parser = argparse.ArgumentParser(
-    prog = argv[0],
-    description = 'Helper for qcc unit test suite',
-  )
-  parser.add_argument('path', type=str)
-  args = parser.parse_args()
-  tests = [path for path in os.listdir(args.path) if path.startswith('unit_')]
-  print(tests)
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+QCC = os.path.join(REPO, "qcc")
+PP_DUMP = os.path.join(REPO, "build", "pp_dump")
 
+TIMEOUT = 5
+CASE = "case.c"
+
+
+def _probe_sources():
+    paths = glob.glob(os.path.join(REPO, "src", "*.c"))
+    paths += glob.glob(os.path.join(REPO, "include", "qcc", "*.h"))
+    paths.append(os.path.join(REPO, "tests", "pp_dump.c"))
+    paths.append(os.path.join(REPO, "Makefile"))
+    return [p for p in paths if os.path.exists(p)]
+
+
+def ensure_probe():
+    """Build `build/pp_dump` on demand so focused runs do not need `make tests`."""
+    newest = max((os.path.getmtime(p) for p in _probe_sources()), default=0.0)
+    if os.path.exists(PP_DUMP) and os.path.getmtime(PP_DUMP) >= newest:
+        return
+    proc = subprocess.run(
+        ["make", "-s", "-B", "build/pp_dump"],
+        cwd=REPO, capture_output=True, text=True,
+    )
+    if proc.returncode != 0 or not os.path.exists(PP_DUMP):
+        raise RuntimeError(
+            "could not build build/pp_dump:\n" + proc.stdout + proc.stderr)
+
+
+class Frontend(unittest.TestCase):
+    def check(self, src, *, out=(), error=None, mode="ast"):
+        """Run `src` through the frontend and check both streams.
+
+        `mode="ast"` drives `qcc`; `mode="pp"` drives the test-only
+        preprocessing probe and asserts complete output lines.
+        `out` is an ordered sequence of substrings (ast) or of complete
+        expected lines (pp).  `error` is a `line:column: error: message`
+        prefix expected on stderr after `case.c:`.
+        """
+        if mode == "pp":
+            ensure_probe()
+            binary = PP_DUMP
+        elif mode == "ast":
+            binary = QCC
+        else:
+            self.fail("unknown mode %r" % (mode,))
+
+        if not os.path.exists(binary):
+            self.fail("missing driver %s; run `make -B` first" % binary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, CASE)
+            with open(path, "w", newline="") as handle:
+                handle.write(src if src.endswith("\n") else src + "\n")
+            try:
+                proc = subprocess.run(
+                    [binary, CASE], cwd=tmp, capture_output=True,
+                    text=True, timeout=TIMEOUT,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail("driver timed out after %ds" % TIMEOUT)
+
+        stdout, stderr = proc.stdout, proc.stderr
+
+        if error is not None:
+            self.assertGreater(
+                proc.returncode, 0,
+                "expected a positive failure status, got %d\nstdout:\n%s\nstderr:\n%s"
+                % (proc.returncode, stdout, stderr))
+            self.assertIn("%s:%s" % (CASE, error), stderr)
+            if mode == "pp":
+                self.assertEqual(
+                    stdout, "",
+                    "no successful output expected on stdout\nstderr:\n%s" % stderr)
+            return
+
+        self.assertEqual(
+            proc.returncode, 0,
+            "expected status zero, got %d\nstdout:\n%s\nstderr:\n%s"
+            % (proc.returncode, stdout, stderr))
+
+        if mode == "pp":
+            lines = stdout.splitlines()
+            self.assertEqual(
+                lines, list(out),
+                "preprocessing token sequence mismatch")
+            return
+
+        at = 0
+        for expected in out:
+            found = stdout.find(expected, at)
+            self.assertNotEqual(
+                found, -1,
+                "missing %r after offset %d in stdout:\n%s" % (expected, at, stdout))
+            at = found + len(expected)
+
+    def test_lex(self):
+        # A trigraph-generated backslash splices line 1 onto line 2 before
+        # comments are recognized; the comment between `a` and `b` keeps them
+        # apart; `1e+foo` stays one unvalidated pp-number.
+        self.check("in??/\nt a/**/b 1e+foo", mode="pp",
+                   out=("1:1 ident int", "2:3 ident a",
+                        "2:8 ident b", "2:10 number 1e+foo"))
+        # The same splice inside a `//` comment swallows the next line.
+        self.check("// hide ??/\nstill hidden\nx", mode="pp",
+                   out=("3:1 ident x",))
+        self.check("/* open", mode="pp",
+                   error="1:1: error: unterminated comment")
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]] + sys.argv[1:])
