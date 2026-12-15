@@ -3,7 +3,7 @@
 **Track ID:** ir-ssa_20261214
 **Spec:** [spec.md](./spec.md)
 **Created:** 2026-12-14
-**Status:** [ ] Not Started
+**Status:** [~] In Progress
 
 ## Overview
 
@@ -25,13 +25,44 @@ Confirm the declarator/type-model raise has landed before any lowering work.
 
 ### Tasks
 
-- [ ] Task 0.1: Confirm `docs/superpowers/plans/2026-12-14-declarators.md` is
+- [~] Task 0.1: Confirm `docs/superpowers/plans/2026-12-14-declarators.md` is
       fully implemented on the working branch: multi-token specifiers with
       `long long`, pointer declarators, storage classes, `sizeof`,
       `has_prototype`, statement validation, recorded spec types on AST nodes.
 - [ ] Task 0.2: Record the green gate evidence for that plan (exact commands
       and exit codes) in this track's notes; if it is not green, stop the
       track and report the gap instead of starting Phase 1.
+
+### Gate evidence (2026-12-14) — NOT green
+
+Checked at HEAD `1aa7c3e`. Commands (read-only, all exit 0):
+`git log --oneline -8`;
+`git show HEAD:src/semantics.c | sed -n '1300,1345p'`;
+`git show HEAD:src/semantics.c | grep -nE 'declaration_spec|decl_storage_class'`;
+`git show HEAD:src/parser.c | grep -n 'node->type = '`;
+`grep -nE '^- \[.\] Task' conductor/tracks/declarator-raise_20261214/plan.md`.
+
+Landed and verified: `384f2c9` multi-token specifiers and `long long`;
+`16f43dd` pointer declarators, storage classes and `has_prototype`;
+`3470f0c` `sizeof` and shift typing. Each passed `make -B`, its focus test,
+`make tests`, the `./qcc test.c` smoke dump and the gcc oracle comparison.
+
+Missing, so the gate fails:
+
+- Statement validation. At HEAD `src/semantics.c` returns immediately for
+  `NODE_GOTO`, `NODE_BREAK` and `NODE_CONTINUE` (lines 1325-1328) and checks
+  `NODE_CASE` with no enclosing-`switch`, duplicate-constant or
+  constant-operand rule (lines 1314-1318). SDD Task 12 is raise Task 2.2 and
+  is still in flight, with no commit on the branch.
+- Recorded spec types. The parser records `node->type` (`src/parser.c:610`),
+  but the checker still rescans pp-tokens through `declaration_spec`
+  (`src/semantics.c:157`, used at 909 and 1080) and `decl_storage_class`
+  (`src/semantics.c:213`, used at 1163); Task 12 removes both.
+- The raise's integration gate (raise Task 3.1: `verify_frontend.sh`, gcc
+  comparison over all four families, integration program, ASAN+UBSAN sweep,
+  oracle end-of-pass gate) has not run.
+
+Verdict: stop the track here. Phase 1 was not started.
 
 ### Verification
 

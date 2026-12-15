@@ -1,0 +1,16 @@
+{
+  "id": "e2e-pipeline_20261214",
+  "title": "End-to-End Compile Pipeline",
+  "type": "feature",
+  "status": "pending",
+  "created": "2026-12-14T00:00:00Z",
+  "updated": "2026-12-14T00:00:00Z",
+  "phases": {
+    "total": 5,
+    "completed": 0
+  },
+  "tasks": {
+    "total": 13,
+    "completed": 0
+  }
+}

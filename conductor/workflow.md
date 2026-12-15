@@ -28,6 +28,9 @@ No manual verification checkpoints. Verification is automated:
   nothing on stdout, writes `path:line:column: error: ...` on stderr and exits
   with a positive status. Check the output, not just the exit status.
 
+Phase gates are not interactive: continue through phases automatically and
+report results instead of asking for approval.
+
 ## Task Lifecycle
 
 1. Define the scope of the change and its acceptance evidence.
