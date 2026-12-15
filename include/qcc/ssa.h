@@ -4,13 +4,12 @@
 #include "qcc/llir.h"
 
 /*
- * Put every function of `module` into SSA form for its scalar temporaries.
- * The lowering already keeps automatic objects in memory slots and gives
- * every value temp a single definition; this pass validates that invariant
- * (single definition per temp, dominated/defined uses, terminated blocks) and
- * accepts phi nodes produced by short-circuit and conditional lowering.
+ * Verify SSA form: every temp has one definition, every operand belongs to its
+ * function, blocks are terminated, and every reachable use is dominated by its
+ * definition (phi arguments are checked on the incoming CFG edge).
  * Returns 0 on success and -1 when the module violates SSA structure.
  */
 int ssa_construct(IrModule *module);
+int ssa_verify(IrModule *module);
 
 #endif /* SSA_H_ */

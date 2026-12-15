@@ -46,7 +46,10 @@ debug: clean
 $(BUILD_DIR)/test_llir: tests/test_llir.c src/llir.c include/qcc/llir.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) tests/test_llir.c src/llir.c -o $@
 
-tests: $(MAIN) $(PP_DUMP) $(BUILD_DIR)/test_llir
+$(BUILD_DIR)/test_optimize: tests/test_optimize.c src/llir.c src/cfg.c src/ssa.c src/optimize.c $(HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) tests/test_optimize.c src/llir.c src/cfg.c src/ssa.c src/optimize.c -o $@
+
+tests: $(MAIN) $(PP_DUMP) $(BUILD_DIR)/test_llir $(BUILD_DIR)/test_optimize
 	python3 tools/run_tests.py
 
 e2e: $(MAIN)

@@ -9,6 +9,7 @@
 #include "qcc/lower.h"
 #include "qcc/cfg.h"
 #include "qcc/ssa.h"
+#include "qcc/optimize.h"
 
 Unit* unit_create(void) {
   Unit* unit = (Unit*)calloc(1, sizeof(Unit));
@@ -183,6 +184,12 @@ int unit_lower(Unit* unit) {
     return status > 0 ? status : 1;
   if (cfg_build(module) != 0 || ssa_construct(module) != 0) {
     source_error(unit->source, 1, 1, "IR verification failed");
+    ir_module_destroy(module);
+    return 1;
+  }
+  if (opt_run_default(module) != 0 || cfg_build(module) != 0 ||
+      ssa_construct(module) != 0) {
+    source_error(unit->source, 1, 1, "IR optimization failed");
     ir_module_destroy(module);
     return 1;
   }
