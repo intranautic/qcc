@@ -374,14 +374,40 @@ out_of_memory:
 }
 
 /*
+ * Push a copy of a replacement-list token primed with the invocation use
+ * site (C99 6.10.3.4): tokens copied out of a replacement list keep the
+ * definition position, but anything that consumes them before the use-site
+ * rewrite — the argument collection of a nested invocation, a predefined
+ * name inside a nested argument — must see the use site.  Physical offsets
+ * stay as copied; rewrite_use_site fixes them on the produced tokens.
+ */
+static int push_primed_copy(PpTokenList* list, const Token* t,
+  const Token* use) {
+  if (push_copy(list, t) != 0)
+    return -1;
+  if (use) {
+    Token* copy = list->items[list->count - 1];
+    copy->line = use->line;
+    copy->column = use->column;
+    copy->end_line = use->end_line;
+    copy->end_column = use->end_column;
+    copy->origin = use->origin;
+  }
+  return 0;
+}
+
+/*
  * Substitute the arguments into the replacement list (C99 6.10.3.1-3):
  * # stringizes the raw spelling, ## pastes raw spellings (an empty side is
  * deleted), and every other parameter carries the fully prescanned
- * argument.  Returns 0, a positive status after a located diagnostic, -1
- * when out of memory.
+ * argument.  Replacement tokens other than parameters are pushed primed
+ * with the use site so nested invocations see it in their arguments.
+ * Returns 0, a positive status after a located diagnostic, -1 when out of
+ * memory.
  */
 static int substitute_invocation(Lexer* lexer, const Macro* macro,
-  PpTokenList* raw_args, PpTokenList* expanded, PpTokenList* subst) {
+  PpTokenList* raw_args, PpTokenList* expanded, PpTokenList* subst,
+  const Token* use) {
   Source* source = lexer->pp_source;
   Token** rep = macro->replacement;
   size_t rcount = macro->count;
@@ -503,7 +529,7 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
       continue;
     }
 
-    if (push_copy(subst, t) != 0)
+    if (push_primed_copy(subst, t, use) != 0)
       return -1;
     left_placemarker = false;
     ++k;
@@ -583,7 +609,8 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
     }
   }
 
-  status = substitute_invocation(lexer, macro, raw_args, expanded, &subst);
+  status = substitute_invocation(lexer, macro, raw_args, expanded, &subst,
+    use ? use : name);
   if (status != 0)
     goto done;
 
@@ -621,7 +648,7 @@ done:
  * status after a located diagnostic, or -1 when out of memory.
  */
 static int paste_object_replacement(Lexer* lexer, const Macro* macro,
-  PpTokenList* out) {
+  PpTokenList* out, const Token* use) {
   Source* source = lexer->pp_source;
   for (size_t k = 0; k < macro->count; ++k) {
     const Token* t = macro->replacement[k];
@@ -654,7 +681,7 @@ static int paste_object_replacement(Lexer* lexer, const Macro* macro,
       ++k;
       continue;
     }
-    if (push_copy(out, t) != 0)
+    if (push_primed_copy(out, t, use) != 0)
       return -1;
   }
   return 0;
@@ -720,14 +747,27 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
       int sub;
       if (pastes) {
         PpTokenList joined = { NULL, 0, 0 };
-        sub = paste_object_replacement(lexer, macro, &joined);
+        sub = paste_object_replacement(lexer, macro, &joined,
+          use ? use : tok);
         if (sub == 0)
           sub = expand_range(lexer, joined.items, 0, joined.count,
             &node, out, &ignored, depth + 1, use ? use : tok);
         pp_token_list_destroy(&joined);
       } else {
-        sub = expand_range(lexer, macro->replacement, 0, macro->count,
+        /* the rescan input must carry the use site so a nested
+           invocation's arguments (and predefined names in them) resolve
+           there, not at the definition (6.10.3.4) */
+        PpTokenList primed = { NULL, 0, 0 };
+        for (size_t k = 0; k < macro->count; ++k) {
+          if (push_primed_copy(&primed, macro->replacement[k],
+              use ? use : tok) != 0) {
+            pp_token_list_destroy(&primed);
+            return -1;
+          }
+        }
+        sub = expand_range(lexer, primed.items, 0, primed.count,
           &node, out, &ignored, depth + 1, use ? use : tok);
+        pp_token_list_destroy(&primed);
       }
       if (sub != 0)
         return sub;

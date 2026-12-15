@@ -259,11 +259,13 @@ class Frontend(unittest.TestCase):
         self.check("#define F(x) x##", mode="pp",
                    error="1:15: error: ## at the start or end of a replacement list")
         # A chain of distinct macro names nests one frame each; crossing
-        # the cap is a located error instead of unbounded recursion.
+        # the cap is a located error instead of unbounded recursion. The
+        # too-deep token is a primed replacement copy, so the error is
+        # reported at the chain's use site (601:1, the A1 invocation).
         chain = "\n".join("#define A%d A%d" % (k, k + 1)
                          for k in range(1, 601)) + "\nA1"
         self.check(chain, mode="pp",
-                   error="512:14: error: macro expansion too deep")
+                   error="601:1: error: macro expansion too deep")
         # An identifier produced by a function-like macro reports the use
         # site.
         self.check("#define BAD(x) x\nint f(void){return BAD(missing);}",
@@ -600,6 +602,21 @@ class Frontend(unittest.TestCase):
                    out=("NODE_CONST 2 constant int 2",
                         "NODE_CONST 3 constant int 3",
                         "NODE_CONST 2 constant int 2"))
+        # Gate attempt 3, blocker: a predefined name used as a macro
+        # argument that originates from an enclosing macro's replacement
+        # list resolves at the invocation use site (6.10.3.4), not at the
+        # definition of the enclosing macro.
+        self.check('#define M(x) x\n#define OUT M(__LINE__)\nint y = OUT;',
+                   mode="pp",
+                   out=('3:1 ident int', '3:5 ident y', '3:7 punct =',
+                        '3:9 number 3', '3:12 punct ;'))
+        self.check('#include "ffh.h"\nint y = OUT;', mode="pp",
+                   files={"ffh.h": "#define M(x) x\n#define OUT M(__FILE__)"},
+                   out=('2:1 ident int', '2:5 ident y', '2:7 punct =',
+                        '2:9 string "case.c"', '2:12 punct ;'))
+        self.check('#define M(x) x\n#define OUT M(__LINE__)\n'
+                   '#if OUT == 3\nint ok;\n#else\n#error wrong line\n#endif',
+                   out=("NODE_OBJECT ok",))
 
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
