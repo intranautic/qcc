@@ -563,6 +563,44 @@ class Frontend(unittest.TestCase):
         self.check("#if 1\n#endif junk", mode="pp",
                    error="2:8: error: extra tokens after #endif")
 
+        # Gate attempt 2, blocker 1: a paste chain whose left operands are
+        # placemarkers keeps the placemarker (6.10.3.3p3).  `x ## y ## z`
+        # with both arguments empty expands to `z` (crashed before).
+        self.check("#define F(x,y) x ## y ## z\nint F(,);",
+                   out=("NODE_OBJECT z",))
+        # With a real token to the left, each placemarker deletes only
+        # its own paste: `1 x ## y ## 2` expands to `1 2`, invalid C.
+        self.check("#define G(x,y) 1 x ## y ## 2\nint a = G(,);",
+                   error="2:9: error: expected ';'")
+
+        # Gate attempt 2, blocker 2: __LINE__/__FILE__ inside a macro
+        # replacement resolve at the use site, not the definition
+        # (6.10.3.4, 6.10.4p3-4).
+        self.check("#define L __LINE__\nint x = L;", mode="pp",
+                   out=("2:1 ident int", "2:5 ident x", "2:7 punct =",
+                        "2:9 number 2", "2:10 punct ;"))
+        self.check("#line 100\n#define L __LINE__\nint x = L;", mode="pp",
+                   out=("101:1 ident int", "101:5 ident x", "101:7 punct =",
+                        "101:9 number 101", "101:10 punct ;"))
+        # A function-like macro's replacement __LINE__ is the call site;
+        # argument tokens keep their own positions.
+        self.check("#define M(a) a + __LINE__\nint y = M(1);",
+                   out=("NODE_BINARY + add int",
+                        "NODE_CONST 1 constant int 1",
+                        "NODE_CONST 2 constant int 2"))
+        # A macro defined in a header reports the file it is used in.
+        self.check('#include "fh2.h"\nint x = F;', mode="pp",
+                   files={"fh2.h": "#define F __FILE__"},
+                   out=('2:1 ident int', '2:5 ident x', '2:7 punct =',
+                        '2:9 string "case.c"', '2:10 punct ;'))
+        # Header-defined __LINE__ macro: the value follows the use site,
+        # inside the header and in the includer alike.
+        self.check('#include "wh.h"\nint c = L;',
+                   files={"wh.h": "#define L __LINE__\nint a = L;\nint b = __LINE__;"},
+                   out=("NODE_CONST 2 constant int 2",
+                        "NODE_CONST 3 constant int 3",
+                        "NODE_CONST 2 constant int 2"))
+
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
         with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:

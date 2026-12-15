@@ -118,7 +118,8 @@ static void rewrite_use_site(Token** items, size_t first, size_t after,
  * Returns 1 when an expansion token was appended, 0 when `at` spells no
  * predefined name, -1 when out of memory.
  */
-static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
+static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
+  const Token* use) {
   const char* name = at->spelling;
   char text[32];
   Token* tok = NULL;
@@ -126,8 +127,11 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
   if (!strcmp(name, "__LINE__")) {
     /* the spelling reports the presumed line (6.10.4): the #line delta
        of the file applies to __LINE__ itself, while the driver adjusts
-       the result token's line fields separately */
-    int presumed = at->line + (at->origin ? at->origin->line_delta : 0);
+       the result token's line fields separately.  Inside a macro
+       replacement the value comes from the use site (the invocation
+       token), not the definition site. */
+    const Token* ref = use ? use : at;
+    int presumed = ref->line + (ref->origin ? ref->origin->line_delta : 0);
     snprintf(text, sizeof text, "%d", presumed);
     tok = token_create_pp(TOKEN_PP_NUMBER, text, strlen(text));
   } else if (!strcmp(name, "__STDC__")) {
@@ -138,8 +142,10 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__FILE__")) {
     /* a token of a spliced header names its own file (6.10.8); a #line
-       rename is the presumed file (6.10.4p3) */
-    const Source* home = at->origin ? at->origin : lexer->pp_source;
+       rename is the presumed file (6.10.4p3); inside a macro replacement
+       the value comes from the use site */
+    const Token* ref = use ? use : at;
+    const Source* home = ref->origin ? ref->origin : lexer->pp_source;
     const char* path =
       home ? (home->line_name ? home->line_name : home->path) : "";
     size_t n = strlen(path);
@@ -411,8 +417,9 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
       if (macro_param_index(macro, right, &p)) {
         right_arg = &raw_args[p];
         if (right_arg->count == 0) {
-          /* an empty argument is deleted together with the ## */
-          left_placemarker = false;
+          /* an empty argument is deleted together with the ##; if the
+             left operand was a placemarker too, the result of
+             placemarker ## placemarker stays a placemarker (6.10.3.3) */
           k += 2;
           continue;
         }
@@ -421,9 +428,10 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         right_spelling = right->spelling;
       }
 
-      if (left_placemarker) {
-        /* the left operand was an empty argument: its placemarker
-           deletes the paste and only the right operand remains */
+      if (left_placemarker || subst->count == 0) {
+        /* the left operand was an empty argument (or nothing was
+           substituted yet): its placemarker deletes the paste and only
+           the right operand remains */
         if (right_arg) {
           for (size_t m = 0; m < right_arg->count; ++m)
             if (push_copy(subst, right_arg->items[m]) != 0)
@@ -514,7 +522,7 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
 static int expand_function_invocation(Lexer* lexer, const Macro* macro,
   const Token* name, Token** toks, size_t count, size_t lparen_index,
   const PpHideSet* set, unsigned depth, PpTokenList* out,
-  size_t* next_index) {
+  size_t* next_index, const Token* use) {
   Source* source = lexer->pp_source;
   PpTokenList* raw_args = NULL;
   size_t raw_arg_count = 0;
@@ -565,8 +573,11 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
       if (!plain[p])
         continue;
       size_t ignored = 0;
+      /* argument tokens carry their own true source positions, so a
+         predefined name inside an argument resolves there, not at the
+         invocation site (6.10.3.1 prescan) */
       status = expand_range(lexer, raw_args[p].items, 0, raw_args[p].count,
-        set, &expanded[p], &ignored, depth + 1);
+        set, &expanded[p], &ignored, depth + 1, NULL);
       if (status != 0)
         goto done;
     }
@@ -583,7 +594,7 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
     size_t first = out->count;
     size_t ignored = 0;
     status = expand_range(lexer, subst.items, 0, subst.count, &node,
-      out, &ignored, depth + 1);
+      out, &ignored, depth + 1, use ? use : name);
     if (status == 0) {
       rewrite_use_site(out->items, first, out->count, name);
       *next_index = after;
@@ -650,7 +661,8 @@ static int paste_object_replacement(Lexer* lexer, const Macro* macro,
 }
 
 int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
-  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth) {
+  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth,
+  const Token* use) {
   Source* source = lexer->pp_source;
   size_t i = begin;
 
@@ -675,7 +687,7 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
       if (tok->kind == TOKEN_PP_IDENTIFIER
         && !pp_hide_set_contains(set, tok->spelling)) {
         size_t first = out->count;
-        int dyn = predefined_push(lexer, out, tok);
+        int dyn = predefined_push(lexer, out, tok, use);
         if (dyn < 0)
           return -1;
         if (dyn > 0) {
@@ -711,11 +723,11 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
         sub = paste_object_replacement(lexer, macro, &joined);
         if (sub == 0)
           sub = expand_range(lexer, joined.items, 0, joined.count,
-            &node, out, &ignored, depth + 1);
+            &node, out, &ignored, depth + 1, use ? use : tok);
         pp_token_list_destroy(&joined);
       } else {
         sub = expand_range(lexer, macro->replacement, 0, macro->count,
-          &node, out, &ignored, depth + 1);
+          &node, out, &ignored, depth + 1, use ? use : tok);
       }
       if (sub != 0)
         return sub;
@@ -737,7 +749,7 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
     }
 
     int sub = expand_function_invocation(lexer, macro, tok, toks, end, j,
-      set, depth, out, &i);
+      set, depth, out, &i, use ? use : tok);
     if (sub != 0)
       return sub;
   }

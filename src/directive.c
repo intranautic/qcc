@@ -386,7 +386,8 @@ static int eval_condition(Lexer* lexer, Source* source, Token** toks,
        inside the expression may reach across the newline */
     size_t next = expr;
     int expanded_status = expand_range(lexer, toks, expr, lexer->pp_count,
-      name_count ? &hidden[name_count - 1] : NULL, &expanded, &next, 0);
+      name_count ? &hidden[name_count - 1] : NULL, &expanded, &next, 0,
+      NULL);
     if (expanded_status != 0) {
       status = expanded_status;
       goto done;
