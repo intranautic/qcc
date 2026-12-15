@@ -61,15 +61,11 @@ dkms.conf
 .slim/deepwork/
 
 # Autotools
-/aclocal.m4
 /autom4te.cache/
-/build-aux/
-/configure
 /configure~
 /config.log
 /config.status
 /GNUmakefile
-/GNUmakefile.in
 /.qbe-build/
 /qcc-qbe
 .deps/

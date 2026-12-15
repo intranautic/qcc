@@ -2,7 +2,16 @@
 # Called in the build directory. Never execute a downloaded Makefile before
 # checking the upstream source archive against its pinned SHA-256.
 set -eu
+# GNU Make executes recursive recipes even under -n, -q and -t.
+flags=${MAKEFLAGS-}
+case ${flags%% *} in
+  *[nqt]*) exit 0 ;;
+esac
 fetch=$1 hash=$2 make=$3 cc=$4
+if test "$#" -eq 5; then
+  mkdir -p "$5"
+  cd "$5"
+fi
 version=1.2
 digest=a6d50eb952525a234bf76ba151861f73b7a382ac952d985f2b9af1df5368225d
 url=https://deb.debian.org/debian/pool/main/q/qbe/qbe_${version}.orig.tar.xz

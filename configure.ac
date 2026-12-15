@@ -3,6 +3,7 @@ AC_INIT([qcc], [0.1.0])
 AC_CONFIG_SRCDIR([src/main.c])
 AC_CONFIG_AUX_DIR([build-aux])
 AM_INIT_AUTOMAKE([foreign subdir-objects])
+AM_MAINTAINER_MODE([disable])
 AC_PROG_CC
 AC_PROG_RANLIB
 AC_PROG_INSTALL

@@ -1,89 +1,116 @@
-CC         ?= gcc
-MAIN       = qcc
+# Standalone GNU Make build. After ./configure, GNUmakefile takes precedence.
+CC              ?= cc
+CFLAGS          ?= -g
+RELEASE_CFLAGS  ?= -O2 -DNDEBUG
+PYTHON3         ?= python3
+INSTALL         ?= install
+prefix          ?= /usr/local
+PREFIX          ?= $(prefix)
+BINDIR          ?= $(PREFIX)/bin
+QBE             ?= auto
+FETCH           ?= $(shell command -v curl >/dev/null && echo curl || echo wget)
+HASH            ?= $(shell command -v sha256sum >/dev/null && echo sha256sum || echo shasum)
 
-SRC_DIR    = src
-HEADER_DIR = include
+SOURCES := $(wildcard src/*.c)
+HEADERS := $(wildcard include/qcc/*.h)
+OBJDIR := build/plain
+RELEASE := build/release
+OBJECTS := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
+RELEASE_OBJECTS := $(patsubst src/%.c,$(RELEASE)/obj/%.o,$(SOURCES))
+PROBES := build/pp_dump build/test_llir build/test_optimize build/test_config
+COMMON := -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP
+SYSTEM_QBE := $(shell command -v qbe 2>/dev/null)
+BACKEND := $(QBE)
+ifeq ($(QBE),auto)
+BACKEND := $(if $(SYSTEM_QBE),system,bundled)
+endif
 
-HEADERS    = $(wildcard include/$(MAIN)/*.h)
-CFLAGS     = -D_DEFAULT_SOURCE $(DEBUG) -std=c99 -I include -g
-RELEASE_CFLAGS ?= -D_DEFAULT_SOURCE -std=c99 -I include -O2 -DNDEBUG
+.PHONY: all release debug check tests e2e install uninstall clean distclean format
+all: qcc
+release: $(RELEASE)/qcc
+debug: DEBUG = -DQCC_DEBUG
+debug: qcc
 
-SRCS       = $(wildcard src/*.c)
-OBJS       = $(SRCS:%.c=%.o)
+ifeq ($(BACKEND),bundled)
+QBE_FLAGS := -DQCC_BUNDLED_QBE
+QCC_BUNDLED := yes
+qcc: qcc-qbe
+$(RELEASE)/qcc: $(RELEASE)/qcc-qbe
 
-# every project object except the driver entry point
-LIB_OBJS   = $(filter-out $(SRC_DIR)/main.o,$(OBJS))
+# Share the verified archive and backend between development and release.
+$(OBJDIR)/qcc-qbe: scripts/build-qbe.sh
+	$(SHELL) "$<" "$(FETCH)" "$(HASH)" "$(MAKE)" "$(CC)" "$(@D)"
 
-PREFIX     ?= /usr/local
-BINDIR     ?= $(PREFIX)/bin
-DESTDIR    ?=
-INSTALL    ?= install
+qcc-qbe $(RELEASE)/qcc-qbe: $(OBJDIR)/qcc-qbe
+	@mkdir -p "$(@D)"
+	$(INSTALL) -m 755 "$<" "$@"
+else ifeq ($(BACKEND),system)
+ifeq ($(SYSTEM_QBE),)
+.PHONY: missing-qbe
+qcc $(RELEASE)/qcc: | missing-qbe
+missing-qbe:
+	@echo 'QBE=system requires qbe on PATH' >&2; exit 1
+endif
+else
+$(error QBE must be auto, system or bundled)
+endif
 
-BUILD_DIR  = build
-RELEASE_DIR = $(BUILD_DIR)/release
-RELEASE_OBJ_DIR = $(RELEASE_DIR)/obj
-RELEASE_BIN = $(RELEASE_DIR)/$(MAIN)
-RELEASE_OBJS = $(patsubst $(SRC_DIR)/%.c,$(RELEASE_OBJ_DIR)/%.o,$(SRCS))
-PP_DUMP    = $(BUILD_DIR)/pp_dump
-PP_DUMP_OBJ = $(BUILD_DIR)/pp_dump.o
+# Only recompile when the effective flags change, including DEBUG and QBE.
+.PHONY: FORCE
+FORCE:
+$(OBJDIR)/flags: private FLAGS = $(CFLAGS) $(DEBUG)
+$(RELEASE)/obj/flags: private FLAGS = $(RELEASE_CFLAGS)
+# Preserve single quotes in command-line macro definitions.
+flag_string = $(CC) $(COMMON) $(CPPFLAGS) $(FLAGS) $(QBE_FLAGS) $(LDFLAGS) $(LDLIBS)
+$(OBJDIR)/flags $(RELEASE)/obj/flags: FORCE
+	@mkdir -p "$(@D)"
+	@printf '%s\n' '$(subst ','"'"',$(flag_string))' > "$@.tmp"
+	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 
-TESTS_DIR  = tests
-TESTS_SRCS = $(wildcard tests/*.c)
-TESTS_BINS = $(patsubst %.c,%,$(TESTS_SRCS))
+$(OBJDIR)/%.o: src/%.c $(OBJDIR)/flags
+	$(CC) $(COMMON) $(CPPFLAGS) $(QBE_FLAGS) $(CFLAGS) $(DEBUG) -c "$<" -o "$@"
 
-all: $(MAIN)
+$(RELEASE)/obj/%.o: src/%.c $(RELEASE)/obj/flags
+	$(CC) $(COMMON) $(CPPFLAGS) $(QBE_FLAGS) $(RELEASE_CFLAGS) -c "$<" -o "$@"
 
-$(MAIN): $(OBJS)
-	$(CC) $(CFLAGS) $(OBJS) -o $(MAIN)
+qcc: $(OBJECTS)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o "$@"
 
-$(RELEASE_OBJ_DIR):
-	mkdir -p "$@"
-
-$(RELEASE_OBJ_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS) | $(RELEASE_OBJ_DIR)
-	$(CC) $(RELEASE_CFLAGS) -c "$<" -o "$@"
-
-$(RELEASE_BIN): $(RELEASE_OBJS)
-	$(CC) $(RELEASE_CFLAGS) $(RELEASE_OBJS) -o "$@"
-
-release: $(RELEASE_BIN)
+$(RELEASE)/qcc: $(RELEASE_OBJECTS)
+	$(CC) $(RELEASE_CFLAGS) $(LDFLAGS) $(RELEASE_OBJECTS) $(LDLIBS) -o "$@"
 
 install: release
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(BINDIR)"
-	$(INSTALL) -m 755 "$(RELEASE_BIN)" "$(DESTDIR)$(BINDIR)/$(MAIN)"
+ifeq ($(BACKEND),bundled)
+	$(INSTALL) -m 755 $(RELEASE)/qcc-qbe "$(DESTDIR)$(BINDIR)/qcc-qbe"
+endif
+	$(INSTALL) -m 755 $(RELEASE)/qcc "$(DESTDIR)$(BINDIR)/qcc"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/$(MAIN)"
+	$(RM) "$(DESTDIR)$(BINDIR)/qcc" "$(DESTDIR)$(BINDIR)/qcc-qbe"
 
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
+$(PROBES): build/%: tests/%.c $(filter-out $(OBJDIR)/main.o,$(OBJECTS))
+	$(CC) $(COMMON) $(CPPFLAGS) $(CFLAGS) $(DEBUG) $(LDFLAGS) $< \
+	  $(filter %.o,$^) $(LDLIBS) -o "$@"
 
-$(PP_DUMP_OBJ): $(TESTS_DIR)/pp_dump.c $(HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+-include $(OBJECTS:.o=.d) $(RELEASE_OBJECTS:.o=.d) $(addsuffix .d,$(PROBES))
 
-$(PP_DUMP): $(PP_DUMP_OBJ) $(LIB_OBJS)
-	$(CC) $(CFLAGS) $^ -o $@
+check: tests e2e
+tests: qcc $(PROBES)
+	./build/test_config
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_tests.py
+
+e2e: qcc
+	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_e2e.py
 
 clean:
-	rm -rf $(MAIN) $(RELEASE_DIR) $(OBJS)
-	find . -name "*~" -exec rm {} \;
-	find . -name "*.o" -exec rm {} \;
+	$(RM) qcc qcc-qbe $(PROBES) $(addsuffix .d,$(PROBES))
+	$(RM) $(OBJDIR)/*.o $(OBJDIR)/*.d $(OBJDIR)/flags $(OBJDIR)/qcc-qbe
+	$(RM) $(RELEASE)/qcc $(RELEASE)/qcc-qbe
+	$(RM) -r $(RELEASE)/obj
 
-debug: clean
-	$(MAKE) all DEBUG=-DQCC_DEBUG
-
-$(BUILD_DIR)/test_llir: tests/test_llir.c src/llir.c include/qcc/llir.h | $(BUILD_DIR)
-	$(CC) $(CFLAGS) tests/test_llir.c src/llir.c -o $@
-
-$(BUILD_DIR)/test_optimize: tests/test_optimize.c src/llir.c src/cfg.c src/ssa.c src/optimize.c $(HEADERS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) tests/test_optimize.c src/llir.c src/cfg.c src/ssa.c src/optimize.c -o $@
-
-tests: $(MAIN) $(PP_DUMP) $(BUILD_DIR)/test_llir $(BUILD_DIR)/test_optimize
-	python3 tools/run_tests.py
-
-e2e: $(MAIN)
-	python3 tools/run_e2e.py
+distclean: clean
+	$(RM) -r $(OBJDIR)/.qbe-build
 
 format:
-	clang-format -i $(SRCS) $(HEADERS)
-
-.PHONY: all clean debug release install uninstall tests e2e format
+	clang-format -i $(SOURCES) $(HEADERS)

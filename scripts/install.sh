@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-prefix=${PREFIX:-/usr/local}
+prefix=${PREFIX:-}
 destdir=${DESTDIR:-}
 uninstall=0
 
@@ -34,7 +34,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+target=install
 if [ "$uninstall" -eq 1 ]; then
-  exec make -C "$repo" uninstall PREFIX="$prefix" DESTDIR="$destdir"
+  target=uninstall
 fi
-exec make -C "$repo" install PREFIX="$prefix" DESTDIR="$destdir"
+set -- -C "$repo" "$target" DESTDIR="$destdir"
+if [ -n "$prefix" ]; then
+  set -- "$@" prefix="$prefix" PREFIX="$prefix"
+fi
+exec make "$@"

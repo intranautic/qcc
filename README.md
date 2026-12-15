@@ -79,12 +79,11 @@ on the host GCC build.
 
 ### Autotools
 
-From a Git checkout, install Autoconf, Automake, GNU Make, a C99 compiler
-and the usual archive tools. Run the following from the repository root.
-Release tarballs already contain `configure`, so skip `autoreconf` there.
+The checkout includes an executable `configure` script. With GNU Make, a
+C99 compiler and the usual archive tools installed, run `./configure`
+and `make` in the repository root, or use a separate build directory:
 
 ```sh
-autoreconf -fi
 mkdir -p build/autotools
 cd build/autotools
 ../../configure --prefix="$HOME/.local"
@@ -107,7 +106,22 @@ Use `make install DESTDIR=/path/to/stage` for packaging and
 `make uninstall` to remove installed files. Configure in a separate
 directory to keep the generated GNUmakefile separate from the plain build.
 
-### Plain Makefile (requires QBE on PATH)
+After editing `configure.ac` or `GNUmakefile.am`, run `autoreconf -fi` with
+Autoconf and Automake installed. Include the regenerated files with your
+changes. Use `--enable-maintainer-mode` for automatic regeneration during
+development.
+
+### Plain Makefile
+
+Without a configured GNUmakefile, GNU Make uses the standalone Makefile.
+It shares the verified QBE download script with Autotools. The default
+`QBE=auto` uses the system backend when available. Use `make QBE=system`
+to require it or `make QBE=bundled` to build a private copy. Pass the same
+selection to `make install` if overriding the default. Development and
+release builds share the backend cache in `build/plain/.qbe-build`.
+
+`make clean` keeps the download cache. `make distclean` removes it too.
+Both leave separate Autotools builds and unrelated object files alone.
 
 To build a development binary with debug information, run:
 
@@ -145,11 +159,12 @@ sudo ./scripts/install.sh
 sudo ./scripts/install.sh --uninstall
 ```
 
-For the unit tests, there is a tool provided which automatically tests the
-project. To do so run the following command.
+Use `make check` to run both suites. The individual targets are
+`make tests` for configuration and frontend checks and `make e2e` for
+end-to-end compilation and execution.
 
 ```sh
-make tests
+make check
 ```
 
 ## License
