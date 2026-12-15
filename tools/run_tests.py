@@ -710,6 +710,122 @@ class Frontend(unittest.TestCase):
         self.check("int g;\nlong g;",
                    error="2:6: error: conflicting types for 'g'")
 
+    def test_decl(self):
+        # Task 10: pointer declarator chains, storage classes (6.2.2) and
+        # the has_prototype bit separating `f()` from `f(void)`.
+        # A declarator is a plain `*` chain: chains of any depth record a
+        # pointer type; the base still has to be in the checked slice.
+        self.check("char *s;",
+                   out=("NODE_OBJECT s #1",
+                        "pointer size=8 align=8 linkage=external duration=static"))
+        self.check("char **p;",
+                   out=("NODE_OBJECT p #1", "pointer size=8 align=8"))
+        self.check("void *v;",
+                   out=("NODE_OBJECT v #1",
+                        "pointer size=8 align=8 linkage=external duration=static"))
+        # Pointer parameters and returns ride the same chain rule.
+        self.check("int f(char *s){return 0;}",
+                   out=("NODE_FUNCTION f #1 function int params=1",
+                        "parameter s #2", "return int"))
+        # `int *f(void);` declares a function returning a pointer, not a
+        # pointer to a function: the dump shows the function with a
+        # pointer return type.
+        self.check("int *f(void);",
+                   out=("NODE_PROTOTYPE f #1",
+                        "function pointer params=0 linkage=external duration=static"))
+        # Assigning between identical pointer chains is plain movement;
+        # compound operators stay in the integer slice.
+        self.check("int main(void){char *p; char *q; p = q; return 0;}",
+                   out=("NODE_OBJECT p #2", "NODE_OBJECT q #3",
+                        "NODE_ASSIGN = assign pointer",
+                        "lvalue pointer p #2", "load pointer q #3"))
+        # Storage classes at file scope (6.2.2): `static` gives internal
+        # linkage, `extern` after `static` keeps it, and a second `static`
+        # merges like a tentative definition.
+        self.check("static int x;",
+                   out=("NODE_OBJECT x #1",
+                        "int size=4 align=4 linkage=internal duration=static"))
+        self.check("static int x;\nstatic int x;",
+                   out=("NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static",
+                        "NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static"))
+        self.check("static int x;\nextern int x;",
+                   out=("NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static",
+                        "NODE_OBJECT x #1 int size=4 align=4 linkage=internal duration=static"))
+        # A function declared without a storage class behaves as `extern`
+        # (6.2.2p5), so plain redeclarations follow a prior `static`.
+        self.check("static int f(void);\nint f(void);\nint f(void){return 0;}",
+                   out=("NODE_PROTOTYPE f #1 function int params=0 linkage=internal duration=static",
+                        "NODE_PROTOTYPE f #1 function int params=0 linkage=internal duration=static",
+                        "NODE_FUNCTION f #1 function int params=0 linkage=internal duration=static"))
+        # Block scope: `static` keeps static duration with no linkage and
+        # `extern` refers to the file-scope binding.
+        self.check("int main(void){static int x; return 0;}",
+                   out=("NODE_OBJECT x #2",
+                        "int size=4 align=4 linkage=none duration=static"))
+        self.check("int main(void){extern int x; return 0;}",
+                   out=("NODE_OBJECT x #2",
+                        "int size=4 align=4 linkage=external duration=static"))
+        # has_prototype separates the empty parameter list `()` from a
+        # prototype: a later prototype refines an earlier `f()` in one
+        # direction only (6.7.5.3p14-like composite rule).
+        self.check("int f();\nint f(int);\nint f(int x){return x;}",
+                   out=("NODE_PROTOTYPE f #1 function int params=0",
+                        "NODE_PROTOTYPE f #1 function int params=1",
+                        "NODE_FUNCTION f #1 function int params=1",
+                        "load int x #2"))
+        self.check("int f();\nint f(void);",
+                   out=("NODE_PROTOTYPE f #1 function int params=0 linkage=external duration=static",
+                        "NODE_PROTOTYPE f #1 function int params=0 linkage=external duration=static"))
+        # Mixing static with non-static linkage is an error in both orders
+        # for objects; a function redeclared `static` after a visible
+        # external declaration is the same 6.2.2p7 violation.
+        self.check("int x;\nstatic int x;",
+                   error="2:12: error: static declaration of 'x' follows non-static declaration")
+        self.check("static int x;\nint x;",
+                   error="2:5: error: non-static declaration of 'x' follows static declaration")
+        self.check("extern int g(void);\nstatic int g(void);",
+                   error="2:12: error: static declaration of 'g' follows non-static declaration")
+        # The has_prototype composite runs one way only: a prototype
+        # after `f()` refines it, but `f()` after a prototype withdraws
+        # parameter information and conflicts.
+        self.check("int f(int);\nint f();",
+                   error="2:5: error: conflicting types for 'f'")
+        # Out-of-pass declarator shapes reject with located
+        # "unsupported declarator" wording, never "expected identifier".
+        self.check("int const x;",
+                   error="1:5: error: unsupported declarator: type qualifier 'const'")
+        self.check("const int x;",
+                   error="1:1: error: unsupported declarator: type qualifier 'const'")
+        self.check("int * const p;",
+                   error="1:7: error: unsupported declarator: type qualifier 'const'")
+        self.check("int a[3];",
+                   error="1:6: error: unsupported declarator: array declarator")
+        self.check("int (*fp)(void);",
+                   error="1:5: error: unsupported declarator: parenthesized declarator")
+        self.check("typedef int t;",
+                   error="1:1: error: unsupported declarator: 'typedef'")
+        self.check("int f(int, ...);",
+                   error="1:12: error: unsupported variadic parameter list")
+        # Storage classes belong on declarations, not parameters, and a
+        # specifier sequence still needs a type.
+        self.check("int f(static int x){return 0;}",
+                   error="1:7: error: storage class specified for parameter")
+        self.check("static x;",
+                   error="1:1: error: expected a type specifier in the declaration specifiers")
+        # Non-integer bases stay outside the checked slice, including
+        # through pointers, for objects, returns and parameters.
+        self.check("float *p;",
+                   error="1:1: error: unsupported declaration specifier 'float'")
+        self.check("void x;",
+                   error="1:1: error: unsupported declaration specifier 'void'")
+        self.check("int f(float);",
+                   error="1:7: error: unsupported parameter type 'float'")
+        # Pointer assignment requires identical chains and no compound.
+        self.check("int main(void){int *p; char *c; p = c; return 0;}",
+                   error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
+        self.check("int main(void){int *p; p += 1; return 0;}",
+                   error="1:26: error: unsupported operand for '+=': this slice checks int expressions only (unsupported is not invalid C)")
+
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
         with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:

@@ -92,6 +92,10 @@ struct type {
       bool is_inline;
       bool is_local;
       bool is_variadic;
+      /* whether the declarator carried a parameter-type list: "f()" is an
+         old-style declaration without a prototype, "f(void)" and any
+         named-parameter list are prototypes (6.2.1/6.5.4.7) */
+      bool has_prototype;
       /* stack size calculated after parsing params/locals */
       int stacksz;
       List* params;
@@ -155,8 +159,9 @@ Type* type_ptrfrom(Type* type);
 Type* type_array(Type* type, int length);
 Type* type_struct(void);
 
-/* function constructor: copies `count` parameter types */
-Type* type_func(Type* rtype, Type** params, int count);
+/* function constructor: copies `count` parameter types; `has_prototype`
+   distinguishes "f()" (0) from "f(void)"/parameter lists (1) */
+Type* type_func(Type* rtype, Type** params, int count, int has_prototype);
 
 /* type checking functionality, check if two types are compatible*/
 int type_iseq(Type* t1, Type* t2);

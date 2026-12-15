@@ -222,7 +222,7 @@ Type* type_struct(void) {
   return type;
 }
 
-Type* type_func(Type* rtype, Type** params, int count) {
+Type* type_func(Type* rtype, Type** params, int count, int has_prototype) {
   Type* type;
 
   if (!rtype || count < 0)
@@ -234,6 +234,7 @@ Type* type_func(Type* rtype, Type** params, int count) {
 
   type->kind = TYPE_FUNCTION;
   type->ty_func.rtype = rtype;
+  type->ty_func.has_prototype = has_prototype ? true : false;
   type->param_count = count;
 
   if (count > 0 && params) {
@@ -263,6 +264,11 @@ int type_iseq(Type* t1, Type* t2) {
 
   if (t1->kind & TYPE_FUNCTION) {
     if (!type_iseq(t1->ty_func.rtype, t2->ty_func.rtype))
+      return 0;
+    /* a prototype declaration is not the same type as an old-style "()"
+       declaration; compatibility across the difference is a checker-level
+       composite rule, not silent type identity */
+    if (t1->ty_func.has_prototype != t2->ty_func.has_prototype)
       return 0;
     if (t1->param_count != t2->param_count)
       return 0;

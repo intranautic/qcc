@@ -179,6 +179,125 @@ static int is_int_specifier(const Token* spec) {
   return spec && spec->spelling && strcmp(spec->spelling, "int") == 0;
 }
 
+/*
+ * Strip the pointer chain of a declarator type down to its base: the parser
+ * builds one TYPE_POINTER level per '*' of the declarator.
+ */
+static const Type* decl_base_type(const Type* type) {
+  while (type && (type->kind & TYPE_POINTER))
+    type = type->ty_ptr;
+  return type;
+}
+
+/*
+ * The slice still checks integer declarations only, but a pointer decorated
+ * with any number of '*' is usable in full as long as its base is an integer
+ * type, or 'void' for the generic pointer the standard calls "pointer to
+ * void" (the base itself must never be used as a value).
+ */
+static int base_type_supported(const Type* type) {
+  const Type* base = decl_base_type(type);
+
+  if (TYPE_IS_INTEGER(base))
+    return 1;
+  return base != type && (base->kind & TYPE_VOID);
+}
+
+/*
+ * The parser records the position of the declaration specifier on the node
+ * but not the token itself, so re-find the storage class in the preprocessing
+ * token stream the same way declaration_spec() re-finds the specifier: walk
+ * from the specifier position up to the declared name and report the storage
+ * class token, if any.  Task 12 will record this on the node instead.
+ */
+static int decl_storage_class(const Checker* checker, const Node* node) {
+  Lexer* lexer = checker->unit->lexer;
+  size_t i;
+  size_t start = 0;
+  int storage = 0;
+
+  if (!lexer || !node || !node->decl.name)
+    return 0;
+
+  for (i = 0; i < lexer->pp_count; i++) {
+    const Token* token = lexer->pp_tokens[i];
+
+    if (token && token->line == node->line && token->column == node->column) {
+      start = i;
+      break;
+    }
+  }
+  for (i = start; i < lexer->pp_count; i++) {
+    const Token* token = lexer->pp_tokens[i];
+
+    if (!token)
+      continue;
+    if (token->line == node->decl.name->line &&
+        token->column == node->decl.name->column)
+      break;
+    if (!storage && token->spelling && strcmp(token->spelling, "static") == 0)
+      storage = 1;
+    else if (!storage && token->spelling && strcmp(token->spelling, "extern") == 0)
+      storage = 2;
+  }
+  return storage;
+}
+
+/*
+ * The parser builds derived types itself (pointer chains and function types)
+ * while the checker owns the unit's type list, so adopt every parser-made
+ * type exactly once: function types adopt their return type and parameter
+ * chains, pointer chains adopt their own levels, and specifier singletons
+ * (never heap allocated) stop the walk.  Parameters are adopted through the
+ * function type that references them, never through the parameter node.
+ */
+static int adopt_decl_type(Unit* unit, Type* type) {
+  int status;
+
+  if (!type)
+    return 0;
+  if (type->kind & TYPE_FUNCTION) {
+    int i;
+
+    status = unit_own_type(unit, type);
+    if (status != 0)
+      return status;
+    status = adopt_decl_type(unit, type->ty_func.rtype);
+    if (status != 0)
+      return status;
+    for (i = 0; i < type->param_count; i++) {
+      status = adopt_decl_type(unit, type->param_types[i]);
+      if (status != 0)
+        return status;
+    }
+    return 0;
+  }
+  if (type->kind & TYPE_POINTER) {
+    status = unit_own_type(unit, type);
+    if (status != 0)
+      return status;
+    return adopt_decl_type(unit, type->ty_ptr);
+  }
+  return 0;
+}
+
+/*
+ * Composite type rule for redeclarations, one direction only: a function
+ * declared without a prototype accepts any later compatible prototype and
+ * adopts it, but a function already declared with a prototype rejects a
+ * later prototype-less declaration, so 'int f(); int f(int);' is accepted
+ * while 'int f(int); int f();' still conflicts.
+ */
+static int types_compatible(const Symbol* existing, Type* type) {
+  if (type_iseq(existing->type, type))
+    return 1;
+  if ((existing->type->kind & TYPE_FUNCTION) && (type->kind & TYPE_FUNCTION) &&
+      !existing->type->ty_func.has_prototype && type->ty_func.has_prototype &&
+      type_iseq(existing->type->ty_func.rtype, type->ty_func.rtype))
+    return 2;
+  return 0;
+}
+
 static int type_assignable(Type* dst, Type* src) {
   if (!dst || !src)
     return 0;
@@ -579,7 +698,11 @@ static Type* check_assign(Checker* checker, Node* node) {
   if (checker->failed)
     return NULL;
 
-  if (!ltype || !rtype || !TYPE_IS_INTEGER(ltype) || !TYPE_IS_INTEGER(rtype)) {
+  /* plain assignment also moves a pointer value between identical pointer
+   * types; compound operators stay in the integer slice */
+  if (!ltype || !rtype ||
+      (!(TYPE_IS_INTEGER(ltype) && TYPE_IS_INTEGER(rtype)) &&
+       !(strcmp(op, "=") == 0 && (ltype->kind & TYPE_POINTER) && (rtype->kind & TYPE_POINTER)))) {
     fail_token(checker, node->e.op,
       "unsupported operand for '%s': this slice checks int expressions only "
       "(unsupported is not invalid C)", op);
@@ -773,25 +896,54 @@ static int collect_param_types(Checker* checker, Node* params,
 }
 
 /*
- * Bind a name in the current scope.
+ * Bind a name in the current scope.  'storage' is 0 for no storage class,
+ * 1 for 'static' and 2 for 'extern'.
  *
- * At file scope a redeclaration is legal as long as the types are compatible:
- * tentative definitions merge into one binding and a second definition is an
- * error.  In a block scope a second declaration of the same name is a
+ * At file scope a redeclaration is legal as long as the types are compatible
+ * (6.2.2): an 'extern' redeclaration follows the prior linkage, while mixing
+ * 'static' with non-static declarations of the same name is an error.
+ * Tentative definitions merge into one binding and a second definition is
+ * an error.  In a block scope a second declaration of the same name is a
  * redeclaration, except for a compatible function declaration.
  */
 static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
-                               int kind, int is_parameter, int has_definition) {
+                               int kind, int is_parameter, int has_definition,
+                                int storage) {
   Scope* scope = checker->table->current;
   int file_scope = (scope == checker->table->global);
   Symbol* existing = scope_lookup_local(scope, (Token *)name);
   Symbol* symbol;
 
   if (existing) {
+    int compatible;
+
     if (file_scope) {
-      if (existing->kind != kind || !type_iseq(existing->type, type)) {
+      /* 6.2.2: an 'extern' redeclaration keeps the prior linkage, so it is
+       * accepted after 'static'; a second 'static' keeps the internal
+       * linkage.  A function declared without a storage class behaves as
+       * 'extern' (6.2.2p5), while a plain object is a tentative definition
+       * with external linkage and conflicts with the prior internal one. */
+      if (storage == 0 && kind == SYMBOL_OBJECT &&
+          existing->linkage == SYMBOL_LINKAGE_INTERNAL) {
+        fail_token(checker, name,
+          "non-static declaration of '%s' follows static declaration",
+          token_text(name));
+        return NULL;
+      }
+      if (storage == 1 && existing->linkage != SYMBOL_LINKAGE_INTERNAL) {
+        fail_token(checker, name,
+          "static declaration of '%s' follows non-static declaration",
+          token_text(name));
+        return NULL;
+      }
+      compatible = types_compatible(existing, type);
+      if (existing->kind != kind || !compatible) {
         fail_token(checker, name, "conflicting types for '%s'", token_text(name));
         return NULL;
+      }
+      if (compatible == 2) {
+        /* adopt the composite prototype: the old type stays unit-owned */
+        existing->type = type;
       }
       if (has_definition && existing->defined) {
         fail_token(checker, name, "redefinition of '%s'", token_text(name));
@@ -805,8 +957,14 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
     }
 
     if (existing->kind == SYMBOL_FUNCTION && kind == SYMBOL_FUNCTION &&
-        !has_definition && type_iseq(existing->type, type))
-      return existing;
+        !has_definition) {
+      compatible = types_compatible(existing, type);
+      if (compatible) {
+        if (compatible == 2)
+          existing->type = type;
+        return existing;
+      }
+    }
 
     fail_token(checker, name,
       "redeclaration of '%s' in the same scope", token_text(name));
@@ -814,7 +972,8 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
   }
 
   symbol = symbol_create(
-    (file_scope || kind == SYMBOL_FUNCTION) ? STORE_EXTERN : STORE_AUTO,
+    storage == 1 ? STORE_STATIC
+    : ((file_scope || kind == SYMBOL_FUNCTION) ? STORE_EXTERN : STORE_AUTO),
     type, (Token *)name);
   if (!symbol) {
     fail_token(checker, name, "out of memory");
@@ -822,13 +981,19 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
   }
 
   symbol->kind = kind;
-  symbol->linkage = (file_scope || kind == SYMBOL_FUNCTION)
-    ? SYMBOL_LINKAGE_EXTERNAL : SYMBOL_LINKAGE_NONE;
-  symbol->duration = (file_scope || kind == SYMBOL_FUNCTION)
+  if (storage == 1)
+    symbol->linkage = file_scope ? SYMBOL_LINKAGE_INTERNAL : SYMBOL_LINKAGE_NONE;
+  else if (storage == 2)
+    symbol->linkage = SYMBOL_LINKAGE_EXTERNAL;
+  else
+    symbol->linkage = (file_scope || kind == SYMBOL_FUNCTION)
+      ? SYMBOL_LINKAGE_EXTERNAL : SYMBOL_LINKAGE_NONE;
+  symbol->duration = (storage != 0 || file_scope || kind == SYMBOL_FUNCTION)
     ? SYMBOL_DURATION_STATIC : SYMBOL_DURATION_AUTOMATIC;
   symbol->is_parameter = is_parameter ? true : false;
   symbol->defined = has_definition ? true : false;
-  symbol->tentative = (!has_definition && file_scope && kind == SYMBOL_OBJECT)
+  symbol->tentative = (!has_definition && storage != 2 && file_scope &&
+                       kind == SYMBOL_OBJECT)
     ? true : false;
   symbol->id = checker->next_id++;
 
@@ -850,6 +1015,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   Type* type;
   Symbol* symbol = NULL;
   Node* param;
+  int storage = 0;
 
   if (checker->failed)
     return;
@@ -871,34 +1037,69 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       return;
     }
     spec_type = pred_int;
-  } else if (!TYPE_IS_INTEGER(spec_type)) {
-    fail_node(checker, node,
-      "unsupported declaration specifier '%s': this slice checks int "
-      "declarations only (unsupported is not invalid C)",
-      type_name(spec_type));
-    return;
   }
 
   if (is_function) {
-    Type** params = NULL;
-    int count = 0;
+    if (type_isfunc(spec_type)) {
+      /* the parser built the function type: gate the return type and the
+         parameter chains on their base types, then adopt the whole type
+         tree into the unit exactly once */
+      type = spec_type;
+      if (!base_type_supported(type->ty_func.rtype)) {
+        fail_node(checker, node,
+          "unsupported declaration specifier '%s': this slice checks int "
+          "declarations only (unsupported is not invalid C)",
+          type_name(decl_base_type(type->ty_func.rtype)));
+        return;
+      }
+      for (param = node->decl.params; param; param = param->next) {
+        if (!param->type || !base_type_supported(param->type)) {
+          fail_node(checker, param,
+            "unsupported parameter type '%s': this slice checks int "
+            "parameters only (unsupported is not invalid C)",
+            type_name(decl_base_type(param->type)));
+          return;
+        }
+      }
+      if (adopt_decl_type(checker->unit, type) != 0) {
+        fail_node(checker, node, "out of memory");
+        return;
+      }
+      /* the body checks returns against the return type, not the function */
+      spec_type = type->ty_func.rtype;
+    } else {
+      Type** params = NULL;
+      int count = 0;
 
-    if (!collect_param_types(checker, node->decl.params, &params, &count))
-      return;
+      if (!collect_param_types(checker, node->decl.params, &params, &count))
+        return;
 
-    type = type_func(spec_type, params, count);
-    free(params);
-    if (!type) {
-      fail_node(checker, node, "out of memory");
-      return;
-    }
-    if (unit_own_type(checker->unit, type) != 0) {
-      type_free(type);
-      fail_node(checker, node, "out of memory");
-      return;
+      type = type_func(spec_type, params, count, count > 0);
+      free(params);
+      if (!type) {
+        fail_node(checker, node, "out of memory");
+        return;
+      }
+      if (adopt_decl_type(checker->unit, type) != 0) {
+        fail_node(checker, node, "out of memory");
+        return;
+      }
     }
   } else {
+    if (!base_type_supported(spec_type)) {
+      fail_node(checker, node,
+        "unsupported declaration specifier '%s': this slice checks int "
+        "declarations only (unsupported is not invalid C)",
+        type_name(decl_base_type(spec_type)));
+      return;
+    }
     type = spec_type;
+    /* parameter chains are adopted through the function type that
+       references them, never through the parameter node */
+    if (!is_parameter && adopt_decl_type(checker->unit, type) != 0) {
+      fail_node(checker, node, "out of memory");
+      return;
+    }
   }
 
   has_definition = (node->kind == NODE_FUNCTION) ||
@@ -907,9 +1108,10 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   /* the binding of a function is visible to its own body, so it is created
      before the parameters of that function */
   if (name) {
+    storage = is_parameter ? 0 : decl_storage_class(checker, node);
     symbol = declare_binding(checker, name, type,
                              is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT,
-                             is_parameter, has_definition);
+                             is_parameter, has_definition, storage);
     if (checker->failed)
       return;
   }
