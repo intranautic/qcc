@@ -43,7 +43,10 @@ clean:
 debug: clean
 	$(MAKE) all DEBUG=-DQCC_DEBUG
 
-tests: $(MAIN) $(PP_DUMP)
+$(BUILD_DIR)/test_llir: tests/test_llir.c src/llir.c include/qcc/llir.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) tests/test_llir.c src/llir.c -o $@
+
+tests: $(MAIN) $(PP_DUMP) $(BUILD_DIR)/test_llir
 	python3 tools/run_tests.py
 
 format:
