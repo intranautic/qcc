@@ -301,7 +301,6 @@ static void test_mutation_helpers(void) {
   ir_module_destroy(m);
 }
 
-<<<<<<< Updated upstream
 static IrFunction *private_fn(IrModule *m, const char *name) {
   IrFunction *f = ir_function(m, name, IR_VOID);
   assert(f && ir_set_export(f, 0) == 0);
@@ -410,8 +409,6 @@ static void test_global_initializers(void) {
   assert(next && strcmp(next, live) && m->data_last->name == next);
   ir_module_destroy(m);
 }
-=======
->>>>>>> Stashed changes
 
 static int phi_has_pred(IrBlock *block, IrBlock *pred) {
   IrInst *i;
