@@ -782,12 +782,8 @@ static int parse_declaration(Parser* parser, const Token* spec,
         return 0;
       }
 
-      if (!tok_is_punct(token, ";")) {
-        parser_fail(parser, token, "expected ';'");
-        return -1;
-      }
-      parser_take(parser);
-
+      /* prototype declarator: the shared declarator-list tail below
+         handles ',' (another declarator) and ';' (end of declaration) */
       node = parser_node(parser, NODE_PROTOTYPE, spec);
       if (!node)
         return -1;
@@ -795,18 +791,12 @@ static int parse_declaration(Parser* parser, const Token* spec,
       node->decl.params = params;
       node->type = ftype;
       node->storage_class = storage;
-      node_span_end(node, parser_last(parser));
       list_append(out, node);
-      return 0;
-    }
-
-    if (tok_is_punct(token, "[")) {
+    } else if (tok_is_punct(token, "[")) {
       parser_fail(parser, token, "unsupported declarator: array declarator");
       return -1;
-    }
-
-    /* object declarator with an optional scalar initializer */
-    {
+    } else {
+      /* object declarator with an optional scalar initializer */
       Node* init = NULL;
 
       if (tok_is_punct(token, "=")) {
