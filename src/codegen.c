@@ -1259,8 +1259,12 @@ static void print_instr(FILE* out, QbeInstr* i) {
   case QBE_I_CMP: {
     const char* nm = i->kind == QBE_I_BINOP ? op_names[i->op]
                                             : cmp_names[i->op];
-    fprintf(out, "%%%s =%c %s ", i->res.name, kind_char(i->res.type->kind),
+    fprintf(out, "%%%s =%c %s", i->res.name, kind_char(i->res.type->kind),
             nm);
+    /* Comparisons carry the operand type as a suffix (csltw, ceql). */
+    if (i->kind == QBE_I_CMP)
+      fputc(kind_char(i->a.type->kind), out);
+    fputc(' ', out);
     print_val(out, i->a);
     fputs(", ", out);
     print_val(out, i->b);
