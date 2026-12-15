@@ -32,10 +32,12 @@ extern Type* pred_char;
 extern Type* pred_short;
 extern Type* pred_int;
 extern Type* pred_long;
+extern Type* pred_llong;
 extern Type* pred_uchar;
 extern Type* pred_ushort;
 extern Type* pred_uint;
 extern Type* pred_ulong;
+extern Type* pred_ullong;
 extern Type* pred_float;
 extern Type* pred_double;
 extern Type* pred_ldouble;
@@ -60,6 +62,9 @@ struct type {
     TYPE_SHORT    = 1 << 2,
     TYPE_INTEGER  = 1 << 3,
     TYPE_LONG     = 1 << 4,
+    /* the spare bit inside the TYPE_CAT_INTEGER mask, so the category
+       tests cover long long without renumbering the other kinds */
+    TYPE_LLONG    = 1 << 1,
     TYPE_FLOAT    = 1 << 5,
     TYPE_DOUBLE   = 1 << 6,
     TYPE_LDOUBLE  = 1 << 7,
