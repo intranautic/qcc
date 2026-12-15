@@ -1,14 +1,24 @@
 /*
  * Directive dispatch (C99 6.10): the #define/#undef/null handling moved
  * from preprocess.c, now also parsing function-like definitions
- * (6.10.3p9): name(params) with no space before the '('.
+ * (6.10.3p9): name(params) with no space before the '('.  Conditional
+ * groups (6.10.1) live here too: the stack of open groups is consulted
+ * by the preprocess_run driver through conditional_active(), and the
+ * controlling expressions of #if/#elif are macro-expanded with the
+ * operands of `defined` protected, then evaluated by ppexpr.c.
  */
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "qcc/preprocess.h"
+#include "qcc/source.h"
+
+/* the controlling-expression evaluator (ppexpr.c); the header list for
+   this task is closed, so the prototype lives here */
+int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
 
 /* the replacement lists must agree token for token (6.10.3p2) */
 static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
@@ -248,6 +258,343 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
   return 0;
 }
 
+/* ---- conditional compilation (C99 6.10.1) ---- */
+
+#define COND_MAX 64
+
+typedef struct {
+  bool dead;            /* the enclosing group was skipped when this opened */
+  bool taken;           /* an arm of this group has already been active */
+  bool in_else;         /* #else was seen for this group */
+  bool active;          /* the tokens of this arm are kept */
+  const Token* opener;  /* the #if/#ifdef/#ifndef token, for diagnostics */
+} CondLevel;
+
+static CondLevel cond_stack[COND_MAX];
+static size_t cond_depth = 0;
+
+/* the #line adjustment (6.10.4p4); the driver applies it while copying */
+static int line_delta = 0;
+static char* line_file = NULL; /* owned; the Source borrows it */
+
+void conditional_reset(void) {
+  cond_depth = 0;
+  line_delta = 0;
+  /* `line_file` stays allocated: a Source may still borrow it.  At most
+     one small string per #line-with-file lives for the process. */
+}
+
+bool conditional_active(void) {
+  return cond_depth == 0 || cond_stack[cond_depth - 1].active;
+}
+
+int linecontrol_delta(void) {
+  return line_delta;
+}
+
+int conditional_finish(Source* source) {
+  if (cond_depth == 0)
+    return 0;
+  const Token* opener = cond_stack[cond_depth - 1].opener;
+  char message[48];
+  snprintf(message, sizeof message, "unterminated #%s group",
+    opener->spelling);
+  return pp_located_error(source, opener, message);
+}
+
+/*
+ * Macro-expand the controlling expression of #if/#elif, keeping the
+ * operands of `defined` unexpanded (6.10.1p4), then evaluate it.  The
+ * expression occupies toks[expr..end).  Returns 0 with *result set, a
+ * positive status after a located diagnostic, -1 when out of memory.
+ */
+static int eval_condition(Lexer* lexer, Source* source, Token** toks,
+  size_t expr, size_t end, const Token* directive, long* result) {
+  /* first pass: collect the operands of `defined` on the unexpanded line */
+  const char** names = NULL;
+  size_t name_count = 0;
+  size_t name_capacity = 0;
+  PpHideSet* hidden = NULL;
+  PpTokenList expanded = { NULL, 0, 0 };
+  int status = 0;
+
+  for (size_t i = expr; i < end;) {
+    const Token* tok = toks[i];
+    if (tok->kind != TOKEN_PP_IDENTIFIER
+      || strcmp(tok->spelling, "defined")) {
+      ++i;
+      continue;
+    }
+    const Token* operand = NULL;
+    size_t step = 1;
+    if (i + 1 < end && toks[i + 1]->kind == TOKEN_PP_IDENTIFIER) {
+      operand = toks[i + 1];
+      step = 2;
+    } else if (i + 3 < end && pp_is_lparen_token(toks[i + 1])
+      && toks[i + 2]->kind == TOKEN_PP_IDENTIFIER
+      && !strcmp(toks[i + 3]->spelling, ")")) {
+      operand = toks[i + 2];
+      step = 4;
+    } else {
+      status = pp_located_error(source, tok,
+        "operator 'defined' requires an identifier");
+      goto done;
+    }
+    if (name_count == name_capacity) {
+      size_t grown_capacity = name_capacity ? name_capacity * 2 : 4;
+      const char** grown = realloc(names,
+        grown_capacity * sizeof(const char*));
+      if (!grown) {
+        status = -1;
+        goto done;
+      }
+      names = grown;
+      name_capacity = grown_capacity;
+    }
+    names[name_count++] = operand->spelling;
+    i += step;
+  }
+
+  /* chain the operands into one hide set, in a single allocation */
+  if (name_count) {
+    hidden = malloc(name_count * sizeof(PpHideSet));
+    if (!hidden) {
+      status = -1;
+      goto done;
+    }
+    for (size_t k = 0; k < name_count; ++k) {
+      hidden[k].name = names[k];
+      hidden[k].next = k ? &hidden[k - 1] : NULL;
+    }
+  }
+
+  {
+    /* the full token array is the bound: a function-like invocation
+       inside the expression may reach across the newline */
+    size_t next = expr;
+    int expanded_status = expand_range(lexer, toks, expr, lexer->pp_count,
+      name_count ? &hidden[name_count - 1] : NULL, &expanded, &next, 0);
+    if (expanded_status != 0) {
+      status = expanded_status;
+      goto done;
+    }
+  }
+
+  /* the line's newline marker closes the expansion; drop it */
+  size_t eval_count = expanded.count;
+  while (eval_count && expanded.items[eval_count - 1]->kind
+    == TOKEN_PP_NEWLINE)
+    --eval_count;
+  if (eval_count == 0) {
+    status = pp_located_error(source, directive,
+      "missing controlling expression");
+    goto done;
+  }
+
+  status = ppexpr_eval(lexer, expanded.items, eval_count, result);
+
+done:
+  free(names);
+  free(hidden);
+  pp_token_list_destroy(&expanded);
+  return status;
+}
+
+/*
+ * The six conditional directives.  They are processed even inside skipped
+ * groups so the nesting stays balanced (6.10.1p6); inside a dead group
+ * only the nesting is tracked and no controlling expression is evaluated.
+ */
+static int conditional_process(Lexer* lexer, Source* source, Token** toks,
+  size_t end, size_t name_index) {
+  const Token* directive = toks[name_index];
+  const char* name = directive->spelling;
+
+  if (!strcmp(name, "endif")) {
+    if (cond_depth == 0)
+      return pp_located_error(source, directive, "#endif without #if");
+    --cond_depth;
+    return 0;
+  }
+
+  if (!strcmp(name, "else")) {
+    if (cond_depth == 0)
+      return pp_located_error(source, directive, "#else without #if");
+    CondLevel* level = &cond_stack[cond_depth - 1];
+    if (level->in_else)
+      return pp_located_error(source, directive, "duplicate #else");
+    level->in_else = true;
+    level->active = !level->dead && !level->taken;
+    level->taken = true;
+    return 0;
+  }
+
+  if (!strcmp(name, "elif")) {
+    if (cond_depth == 0)
+      return pp_located_error(source, directive, "#elif without #if");
+    CondLevel* level = &cond_stack[cond_depth - 1];
+    if (level->in_else)
+      return pp_located_error(source, directive, "#elif after #else");
+    /* once an arm was taken, or the group is dead, the rest is skipped
+       without evaluation (6.10.1p6) */
+    if (level->dead || level->taken) {
+      level->active = false;
+      return 0;
+    }
+    long result = 0;
+    int status = eval_condition(lexer, source, toks, name_index + 1, end,
+      directive, &result);
+    if (status != 0)
+      return status;
+    level->active = result != 0;
+    if (level->active)
+      level->taken = true;
+    return 0;
+  }
+
+  /* #if / #ifdef / #ifndef */
+  bool condition = false;
+  if (!strcmp(name, "if")) {
+    long result = 0;
+    int status = eval_condition(lexer, source, toks, name_index + 1, end,
+      directive, &result);
+    if (status != 0)
+      return status;
+    condition = result != 0;
+  } else {
+    if (name_index + 1 >= end)
+      return pp_located_error(source, directive, "missing macro name");
+    const Token* operand = toks[name_index + 1];
+    if (operand->kind != TOKEN_PP_IDENTIFIER)
+      return pp_located_error(source, operand, "invalid macro name");
+    bool defined = macro_table_find(lexer->pp_macros, operand->spelling)
+      != NULL;
+    condition = !strcmp(name, "ifdef") ? defined : !defined;
+  }
+
+  if (cond_depth == COND_MAX)
+    return pp_located_error(source, directive,
+      "conditional nesting too deep");
+  bool dead = cond_depth > 0 && !cond_stack[cond_depth - 1].active;
+  CondLevel* level = &cond_stack[cond_depth++];
+  level->dead = dead;
+  level->active = !dead && condition;
+  level->taken = level->active;
+  level->in_else = false;
+  level->opener = directive;
+  return 0;
+}
+
+/*
+ * #error (6.10.4p3): the operand spellings are the diagnostic.
+ */
+static int handle_error(Source* source, Token** toks, size_t end,
+  size_t i) {
+  const Token* at = toks[i - 1];
+  size_t size = sizeof "#error";
+  for (size_t k = i; k < end; ++k)
+    size += strlen(toks[k]->spelling) + 1;
+  char* message = malloc(size);
+  if (!message)
+    return pp_located_error(source, at,
+      "out of memory while handling #error");
+  size_t used = 0;
+  for (size_t k = i; k < end; ++k) {
+    if (used)
+      message[used++] = ' ';
+    size_t length = strlen(toks[k]->spelling);
+    memcpy(message + used, toks[k]->spelling, length);
+    used += length;
+  }
+  if (!used)
+    memcpy(message, "#error", sizeof "#error");
+  else
+    message[used] = '\0';
+  /* source_error rather than pp_located_error: the spellings are data */
+  int status = source_error(source, at->line, at->column, "%s", message);
+  free(message);
+  return status;
+}
+
+/*
+ * #line digits ["file"] (6.10.4p4): the next logical line reports
+ * `digits`, and the file name, when given, replaces the one diagnostics
+ * report.  The number adjustment is exported through linecontrol_delta
+ * for the driver; the file name is installed in the Source, whose `path`
+ * is borrowed storage the source never frees.
+ */
+static int handle_line(Lexer* lexer, Source* source, Token** toks,
+  size_t end, size_t i) {
+  if (i >= end)
+    return pp_located_error(source, toks[i - 1],
+      "missing line number in #line");
+
+  const Token* digits = toks[i];
+  if (digits->kind != TOKEN_PP_NUMBER)
+    return pp_located_error(source, digits, "invalid line number in #line");
+  unsigned long value = 0;
+  for (const char* p = digits->spelling; *p; ++p) {
+    if (*p < '0' || *p > '9'
+      || value > ((unsigned long)2147483647 - (unsigned long)(*p - '0'))
+        / 10)
+      return pp_located_error(source, digits,
+        "invalid line number in #line");
+    value = value * 10 + (unsigned long)(*p - '0');
+  }
+  if (value == 0)
+    return pp_located_error(source, digits, "invalid line number in #line");
+  ++i;
+
+  if (i < end) {
+    const Token* file = toks[i];
+    if (file->kind != TOKEN_PP_STRING)
+      return pp_located_error(source, file, "extra tokens in #line");
+    ++i;
+    if (i < end)
+      return pp_located_error(source, toks[i], "extra tokens in #line");
+    const char* spelling = file->spelling;
+    size_t length = strlen(spelling);
+    if (length < 2 || spelling[0] != '"' || spelling[length - 1] != '"')
+      return pp_located_error(source, file, "invalid file name in #line");
+    char* copy = malloc(length - 1);
+    if (!copy)
+      return pp_located_error(source, file,
+        "out of memory while handling #line");
+    memcpy(copy, spelling + 1, length - 2);
+    copy[length - 2] = '\0';
+    free(line_file);
+    line_file = copy;
+    source->path = copy;
+  }
+
+  /* the logical line after the directive reports `value`; the newline
+     token of the directive line starts on its last physical line (its
+     end already spills onto the following line) */
+  int following = (end < lexer->pp_count)
+    ? (int)toks[end]->line + 1
+    : (int)toks[end - 1]->end_line + 1;
+  line_delta = (int)value - following;
+  return 0;
+}
+
+/* the predefined names are reserved (6.10.8p3); Task 3 registers them */
+static bool is_predefined_name(const char* name) {
+  static const char* const names[] = {
+    "__LINE__", "__FILE__", "__DATE__", "__TIME__",
+    "__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__",
+  };
+  for (size_t k = 0; k < sizeof names / sizeof names[0]; ++k)
+    if (!strcmp(names[k], name))
+      return true;
+  return false;
+}
+
+static bool is_conditional_name(const char* name) {
+  return !strcmp(name, "if") || !strcmp(name, "ifdef")
+    || !strcmp(name, "ifndef") || !strcmp(name, "elif")
+    || !strcmp(name, "else") || !strcmp(name, "endif");
+}
+
 int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
   size_t end) {
   size_t i = begin + 1;
@@ -255,23 +602,47 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
     return 0; /* the null directive (6.10.7) */
 
   const Token* directive = toks[i];
-  if (directive->kind != TOKEN_PP_IDENTIFIER)
+  const char* name = directive->kind == TOKEN_PP_IDENTIFIER
+    ? directive->spelling : NULL;
+
+  /* conditionals are processed even inside skipped groups (6.10.1p6) */
+  if (name && is_conditional_name(name))
+    return conditional_process(lexer, source, toks, end, i);
+
+  /* everything else in a skipped group is dropped silently; #pragma is
+     accepted and ignored there too (6.10.6) */
+  if (!conditional_active())
+    return 0;
+
+  if (!name)
     return pp_located_error(source, directive, "unsupported directive");
-  int defining = !strcmp(directive->spelling, "define");
-  if (!defining && strcmp(directive->spelling, "undef"))
+  if (!strcmp(name, "pragma"))
+    return 0; /* accepted and ignored (6.10.6) */
+  if (!strcmp(name, "error"))
+    return handle_error(source, toks, end, i + 1);
+  if (!strcmp(name, "line"))
+    return handle_line(lexer, source, toks, end, i + 1);
+
+  int defining = !strcmp(name, "define");
+  if (!defining && strcmp(name, "undef"))
     return pp_located_error(source, directive, "unsupported directive");
 
   ++i;
   if (i >= end)
     return pp_located_error(source, directive, "missing macro name");
-  const Token* name = toks[i];
-  if (name->kind != TOKEN_PP_IDENTIFIER)
-    return pp_located_error(source, name, "invalid macro name");
+  const Token* subject = toks[i];
+  if (subject->kind != TOKEN_PP_IDENTIFIER)
+    return pp_located_error(source, subject, "invalid macro name");
   ++i;
 
+  /* the predefined names cannot be redefined or undefined (6.10.8p3) */
+  if (is_predefined_name(subject->spelling))
+    return pp_located_error(source, subject,
+      "cannot define or undef a predefined macro");
+
   if (!defining) {
-    macro_table_remove(lexer->pp_macros, name->spelling);
+    macro_table_remove(lexer->pp_macros, subject->spelling);
     return 0;
   }
-  return handle_define(lexer, source, toks, end, name, i);
+  return handle_define(lexer, source, toks, end, subject, i);
 }
