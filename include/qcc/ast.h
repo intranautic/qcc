@@ -34,6 +34,7 @@ struct node {
     // statement
     NODE_LABEL,
     NODE_BLOCK,
+    NODE_NULL,
     NODE_EXPR,
     NODE_IF,
     NODE_ELSE,
@@ -137,13 +138,25 @@ struct node {
   Node* next;
 
   /*
-   * Semantic annotations, filled in by semantics_check().  They are borrowed
-   * references: a type is a canonical predicate type or a type owned by the
-   * translation unit, a symbol is owned by the symbol table.
+   * Semantic annotations.  They are borrowed references: a type is a canonical
+   * predicate type or a type owned by the translation unit, a symbol is owned
+   * by the symbol table.
+   *
+   * The parser fills `type` on declaration nodes (NODE_OBJECT,
+   * NODE_PROTOTYPE, NODE_FUNCTION and parameters): a predicate type, a
+   * parser-built chain borrowed until the checker adopts it into the unit,
+   * or an already-adopted function type.  On every other node `type` is NULL
+   * until semantics_check() fills it.  `operand_type` and `storage_class`
+   * are parser-filled as noted below; `symbol`, `binding_id`, `sem_flags`
+   * and `sem_op` are filled in by semantics_check().
    */
-  Type* type;            /* type of the construct, NULL before checking */
+  Type* type;            /* type of the construct; parser-built on
+                            declaration nodes, NULL before checking on the
+                            rest */
   Type* operand_type;    /* NODE_SIZEOF: type-name operand the parser built,
                             NULL when e.lhs holds the operand expression */
+  int storage_class;     /* declaration storage: 1 static, 2 extern, 0 auto;
+                            parser-filled on declaration nodes */
   Symbol* symbol;        /* binding a declaration or identifier refers to */
   int binding_id;        /* stable binding id, 0 when the node binds nothing */
   unsigned sem_flags;    /* SEM_* */

@@ -22,6 +22,7 @@ const char* ast_kindname(int kind) {
     case NODE_IDENT: return "NODE_IDENT";
     case NODE_LABEL: return "NODE_LABEL";
     case NODE_BLOCK: return "NODE_BLOCK";
+    case NODE_NULL: return "NODE_NULL";
     case NODE_EXPR: return "NODE_EXPR";
     case NODE_IF: return "NODE_IF";
     case NODE_ELSE: return "NODE_ELSE";
@@ -91,7 +92,6 @@ static void dump_children(const Node* node, int depth) {
       dump_list(node->c.elnode, depth);
       break;
     case NODE_WHILE:
-    case NODE_DO:
     case NODE_SWITCH:
     case NODE_CASE:
     case NODE_DEFAULT:
@@ -99,6 +99,12 @@ static void dump_children(const Node* node, int depth) {
     case NODE_RETURN:
       dump_list(node->c.cond, depth);
       dump_list(node->c.ifnode, depth);
+      break;
+    // `do` runs its body before re-testing the condition; the body leads
+    // the dump so the printed order matches the execution order.
+    case NODE_DO:
+      dump_list(node->c.ifnode, depth);
+      dump_list(node->c.cond, depth);
       break;
     // `label` and `c.cond` share the first union slot: only the statement of
     // a labelled statement lives in a child field.

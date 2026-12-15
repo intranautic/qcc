@@ -22,6 +22,33 @@
  * violation.
  */
 
+/* a `case` value seen once in one switch body (6.8.1p4) */
+typedef struct case_value {
+  long long value;
+  struct case_value* next;
+} CaseValue;
+
+/* per-switch case bookkeeping: values are distinct, one `default` at most */
+typedef struct {
+  CaseValue* values;
+  int has_default;
+} SwitchContext;
+
+/* a label or a goto, remembered with the statement that spelled it */
+typedef struct label_ref {
+  const Token* name;
+  const Node* node;
+  struct label_ref* next;
+} LabelRef;
+
+/* labels and gotos of one function body; label names are function-scoped
+   (6.8.1p3), so each body resolves within itself */
+typedef struct function_labels {
+  LabelRef* labels;
+  LabelRef* gotos;
+  struct function_labels* next;
+} FunctionLabels;
+
 typedef struct {
   Unit* unit;
   Source* source;
@@ -30,6 +57,10 @@ typedef struct {
   Type* return_type;   /* return type of the function being checked */
   int next_id;         /* next binding id, ids start at 1 */
   int failed;          /* a diagnostic has been reported */
+  int loop_depth;      /* iteration statements enclosing this one */
+  SwitchContext* switch_ctx; /* innermost enclosing switch, NULL outside */
+  FunctionLabels* function; /* body being walked, NULL outside one */
+  FunctionLabels* functions; /* every walked body, resolved at unit end */
 } Checker;
 
 static void check_items(Checker* checker, Node* items);
@@ -131,54 +162,6 @@ static const Token* node_token(const Node* node) {
   }
 }
 
-static int is_decl_specifier(const char* spelling) {
-  static const char* specifiers[] = {
-    "void", "char", "short", "int", "long", "float", "double",
-    "signed", "unsigned", "_Bool", NULL
-  };
-  int i;
-
-  if (!spelling)
-    return 0;
-  for (i = 0; specifiers[i]; i++) {
-    if (strcmp(specifiers[i], spelling) == 0)
-      return 1;
-  }
-  return 0;
-}
-
-/*
- * The parser records the position of the declaration specifier on the node
- * but not the token itself, so find it again in the preprocessing token
- * stream.  A macro expansion rewrites the position of the tokens it produced
- * to the use site, so several tokens may share a position: prefer the one
- * that actually spells a declaration specifier.
- */
-static const Token* declaration_spec(Checker* checker, const Node* node) {
-  Lexer* lexer = checker->unit->lexer;
-  const Token* first = NULL;
-  size_t i;
-
-  if (!lexer || !node)
-    return NULL;
-
-  for (i = 0; i < lexer->pp_count; i++) {
-    const Token* token = lexer->pp_tokens[i];
-
-    if (!token || token->line != node->line || token->column != node->column)
-      continue;
-    if (!first)
-      first = token;
-    if (is_decl_specifier(token->spelling))
-      return token;
-  }
-  return first;
-}
-
-static int is_int_specifier(const Token* spec) {
-  return spec && spec->spelling && strcmp(spec->spelling, "int") == 0;
-}
-
 /*
  * Strip the pointer chain of a declarator type down to its base: the parser
  * builds one TYPE_POINTER level per '*' of the declarator.
@@ -201,46 +184,6 @@ static int base_type_supported(const Type* type) {
   if (TYPE_IS_INTEGER(base))
     return 1;
   return base != type && (base->kind & TYPE_VOID);
-}
-
-/*
- * The parser records the position of the declaration specifier on the node
- * but not the token itself, so re-find the storage class in the preprocessing
- * token stream the same way declaration_spec() re-finds the specifier: walk
- * from the specifier position up to the declared name and report the storage
- * class token, if any.  Task 12 will record this on the node instead.
- */
-static int decl_storage_class(const Checker* checker, const Node* node) {
-  Lexer* lexer = checker->unit->lexer;
-  size_t i;
-  size_t start = 0;
-  int storage = 0;
-
-  if (!lexer || !node || !node->decl.name)
-    return 0;
-
-  for (i = 0; i < lexer->pp_count; i++) {
-    const Token* token = lexer->pp_tokens[i];
-
-    if (token && token->line == node->line && token->column == node->column) {
-      start = i;
-      break;
-    }
-  }
-  for (i = start; i < lexer->pp_count; i++) {
-    const Token* token = lexer->pp_tokens[i];
-
-    if (!token)
-      continue;
-    if (token->line == node->decl.name->line &&
-        token->column == node->decl.name->column)
-      break;
-    if (!storage && token->spelling && strcmp(token->spelling, "static") == 0)
-      storage = 1;
-    else if (!storage && token->spelling && strcmp(token->spelling, "extern") == 0)
-      storage = 2;
-  }
-  return storage;
 }
 
 /*
@@ -891,7 +834,6 @@ static int collect_param_types(Checker* checker, Node* params,
   int i = 0;
 
   for (param = params; param; param = param->next) {
-    const Token* spec;
     Type* spec_type;
 
     if (param->kind != NODE_OBJECT) {
@@ -901,24 +843,13 @@ static int collect_param_types(Checker* checker, Node* params,
       return 0;
     }
 
-    /* the parser records the derived specifier type on the parameter;
-       without it (Task 12 removes this scan) the token stream decides */
+    /* the parser records the derived specifier type on the parameter */
     spec_type = param->type;
-    spec = NULL;
     if (!spec_type) {
-      spec = declaration_spec(checker, param);
-      if (!spec) {
-        fail_node(checker, param, "cannot resolve the type of a parameter");
-        return 0;
-      }
-      if (!is_int_specifier(spec)) {
-        fail_token(checker, spec,
-          "unsupported parameter type '%s': this slice checks int parameters "
-          "only (unsupported is not invalid C)", token_text(spec));
-        return 0;
-      }
-      spec_type = pred_int;
-    } else if (!TYPE_IS_INTEGER(spec_type)) {
+      fail_node(checker, param, "cannot resolve the type of a parameter");
+      return 0;
+    }
+    if (!TYPE_IS_INTEGER(spec_type)) {
       fail_node(checker, param,
         "unsupported parameter type '%s': this slice checks int parameters "
         "only (unsupported is not invalid C)", type_name(spec_type));
@@ -940,7 +871,7 @@ static int collect_param_types(Checker* checker, Node* params,
   }
 
   for (param = params; param; param = param->next)
-    types[i++] = param->type ? param->type : pred_int;
+    types[i++] = param->type;
 
   *out_types = types;
   *out_count = count;
@@ -1059,7 +990,6 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
 }
 
 static void check_decl(Checker* checker, Node* node, int is_parameter) {
-  const Token* spec;
   const Token* name = node->decl.name;
   int is_function = (node->kind == NODE_PROTOTYPE || node->kind == NODE_FUNCTION);
   int has_definition;
@@ -1072,23 +1002,11 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   if (checker->failed)
     return;
 
-  /* the parser records the derived specifier type on the node; without it
-     (Task 12 removes this scan) the token stream decides */
+  /* the parser records the derived specifier type on the node */
   spec_type = node->type;
-  spec = NULL;
   if (!spec_type) {
-    spec = declaration_spec(checker, node);
-    if (!spec) {
-      fail_node(checker, node, "cannot resolve the declaration specifier");
-      return;
-    }
-    if (!is_int_specifier(spec)) {
-      fail_token(checker, spec,
-        "unsupported declaration specifier '%s': this slice checks int "
-        "declarations only (unsupported is not invalid C)", token_text(spec));
-      return;
-    }
-    spec_type = pred_int;
+    fail_node(checker, node, "cannot resolve the declaration specifier");
+    return;
   }
 
   if (is_function) {
@@ -1160,7 +1078,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   /* the binding of a function is visible to its own body, so it is created
      before the parameters of that function */
   if (name) {
-    storage = is_parameter ? 0 : decl_storage_class(checker, node);
+    storage = is_parameter ? 0 : node->storage_class;
     symbol = declare_binding(checker, name, type,
                              is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT,
                              is_parameter, has_definition, storage);
@@ -1187,7 +1105,21 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
 
     if (!checker->failed && node->kind == NODE_FUNCTION) {
       Type* saved = checker->return_type;
+      FunctionLabels* saved_function = checker->function;
+      FunctionLabels* walked;
       Node* body = node->decl.body;
+
+      /* the labels of a body are function-scoped (6.8.1p3): collect them
+         with the body and resolve them once the unit is checked */
+      walked = (FunctionLabels *)calloc(1, sizeof(*walked));
+      if (!walked) {
+        fail_node(checker, node, "out of memory");
+        symtab_leave(checker->table);
+        return;
+      }
+      walked->next = checker->functions;
+      checker->functions = walked;
+      checker->function = walked;
 
       checker->return_type = spec_type;
       if (body && body->kind == NODE_BLOCK)
@@ -1195,6 +1127,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       else if (body)
         check_statement(checker, body);
       checker->return_type = saved;
+      checker->function = saved_function;
     }
     symtab_leave(checker->table);
     return;
@@ -1215,6 +1148,130 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
 
 /* --- statements -------------------------------------------------------- */
 
+static int eval_const_not(Checker* checker, const Node* node) {
+  fail_node(checker, node, "case label is not an integer constant expression");
+  return 0;
+}
+
+/*
+ * Integer constant expression of a case label (6.8.1p4): a recursive walk
+ * over the checked expression tree.  Identifiers, calls and `sizeof` do not
+ * fold -- the operand size is never recorded -- and neither does a division
+ * or modulo by zero (6.6p3-4), so each is diagnosed as non-constant, at the
+ * node that stopped the fold.
+ */
+static int eval_const_expr(Checker* checker, const Node* node,
+                           long long* out) {
+  const char* spelling;
+  long long lhs;
+  long long rhs;
+
+  if (!node)
+    return eval_const_not(checker, node);
+
+  switch (node->kind) {
+    case NODE_CONST: {
+      const Token* token = node->v.value;
+
+      /* the checker has already validated the literal (6.4.4.1) */
+      if (token && token->spelling) {
+        *out = (long long)strtoull(token->spelling, NULL, 0);
+        return 1;
+      }
+      return eval_const_not(checker, node);
+    }
+    case NODE_UNARY:
+      if (!node->e.lhs)
+        return eval_const_not(checker, node);
+      if (!eval_const_expr(checker, node->e.lhs, &lhs))
+        return 0;
+      spelling = node->e.op ? node->e.op->spelling : NULL;
+      if (spelling && strcmp(spelling, "-") == 0)
+        *out = -lhs;
+      else if (spelling && strcmp(spelling, "+") == 0)
+        *out = lhs;
+      else if (spelling && strcmp(spelling, "~") == 0)
+        *out = ~lhs;
+      else if (spelling && strcmp(spelling, "!") == 0)
+        *out = !lhs;
+      else
+        return eval_const_not(checker, node);
+      return 1;
+    case NODE_BINARY:
+      if (!node->e.lhs || !node->e.rhs)
+        return eval_const_not(checker, node);
+      if (!eval_const_expr(checker, node->e.lhs, &lhs))
+        return 0;
+      if (!eval_const_expr(checker, node->e.rhs, &rhs))
+        return 0;
+      spelling = node->e.op ? node->e.op->spelling : NULL;
+      if (!spelling)
+        return eval_const_not(checker, node);
+      if (strcmp(spelling, "+") == 0)
+        *out = lhs + rhs;
+      else if (strcmp(spelling, "-") == 0)
+        *out = lhs - rhs;
+      else if (strcmp(spelling, "*") == 0)
+        *out = lhs * rhs;
+      else if (strcmp(spelling, "/") == 0) {
+        if (rhs == 0)
+          return eval_const_not(checker, node);
+        *out = lhs / rhs;
+      } else if (strcmp(spelling, "%") == 0) {
+        if (rhs == 0)
+          return eval_const_not(checker, node);
+        *out = lhs % rhs;
+      } else if (strcmp(spelling, "<<") == 0)
+        *out = lhs << rhs;
+      else if (strcmp(spelling, ">>") == 0)
+        *out = lhs >> rhs;
+      else if (strcmp(spelling, "&") == 0)
+        *out = lhs & rhs;
+      else if (strcmp(spelling, "^") == 0)
+        *out = lhs ^ rhs;
+      else if (strcmp(spelling, "|") == 0)
+        *out = lhs | rhs;
+      else if (strcmp(spelling, "&&") == 0)
+        *out = lhs && rhs;
+      else if (strcmp(spelling, "||") == 0)
+        *out = lhs || rhs;
+      else if (strcmp(spelling, "<") == 0)
+        *out = lhs < rhs;
+      else if (strcmp(spelling, ">") == 0)
+        *out = lhs > rhs;
+      else if (strcmp(spelling, "<=") == 0)
+        *out = lhs <= rhs;
+      else if (strcmp(spelling, ">=") == 0)
+        *out = lhs >= rhs;
+      else if (strcmp(spelling, "==") == 0)
+        *out = lhs == rhs;
+      else if (strcmp(spelling, "!=") == 0)
+        *out = lhs != rhs;
+      else
+        /* the comma operator is no part of a constant expression (6.6p3) */
+        return eval_const_not(checker, node);
+      return 1;
+    case NODE_TERNARY: {
+      long long then_value = 0;
+      long long else_value = 0;
+
+      if (!node->c.cond || !node->c.ifnode || !node->c.elnode)
+        return eval_const_not(checker, node);
+      if (!eval_const_expr(checker, node->c.cond, &lhs))
+        return 0;
+      /* both arms must fold: only the taken one supplies the value */
+      if (!eval_const_expr(checker, node->c.ifnode, &then_value))
+        return 0;
+      if (!eval_const_expr(checker, node->c.elnode, &else_value))
+        return 0;
+      *out = lhs ? then_value : else_value;
+      return 1;
+    }
+    default:
+      return eval_const_not(checker, node);
+  }
+}
+
 static void check_statement(Checker* checker, Node* node) {
   if (!node || checker->failed)
     return;
@@ -1224,6 +1281,9 @@ static void check_statement(Checker* checker, Node* node) {
       symtab_enter(checker->table);
       check_items(checker, node->c.ifnode);
       symtab_leave(checker->table);
+      return;
+
+    case NODE_NULL:
       return;
 
     case NODE_EXPR: {
@@ -1269,7 +1329,12 @@ static void check_statement(Checker* checker, Node* node) {
     case NODE_WHILE:
     case NODE_DO:
     case NODE_SWITCH: {
-      Type* type = check_expr(checker, node->c.cond);
+      Type* type;
+      SwitchContext* saved_switch = NULL;
+      SwitchContext ctx;
+      int is_loop = (node->kind == NODE_WHILE || node->kind == NODE_DO);
+
+      type = check_expr(checker, node->c.cond);
 
       if (checker->failed)
         return;
@@ -1281,9 +1346,29 @@ static void check_statement(Checker* checker, Node* node) {
       }
 
       node->type = type;
+      /* a switch body sees its own case bookkeeping; the body of an
+         iteration statement satisfies `break` and `continue` (6.8.6) */
+      if (node->kind == NODE_SWITCH) {
+        ctx.values = NULL;
+        ctx.has_default = 0;
+        saved_switch = checker->switch_ctx;
+        checker->switch_ctx = &ctx;
+      }
+      if (is_loop)
+        checker->loop_depth++;
       check_statement(checker, node->c.ifnode);
       if (node->kind == NODE_IF)
         check_statement(checker, node->c.elnode);
+      if (is_loop)
+        checker->loop_depth--;
+      if (node->kind == NODE_SWITCH) {
+        checker->switch_ctx = saved_switch;
+        while (ctx.values) {
+          CaseValue* next_case = ctx.values->next;
+          free(ctx.values);
+          ctx.values = next_case;
+        }
+      }
       return;
     }
 
@@ -1305,26 +1390,112 @@ static void check_statement(Checker* checker, Node* node) {
       }
       if (!checker->failed && node->loop.step)
         check_expr(checker, node->loop.step);
-      if (!checker->failed)
+      if (!checker->failed) {
+        checker->loop_depth++;
         check_statement(checker, node->loop.body);
+        checker->loop_depth--;
+      }
       symtab_leave(checker->table);
       return;
     }
 
-    case NODE_CASE:
+    case NODE_CASE: {
+      CaseValue* case_value;
+      long long value = 0;
+
+      if (!checker->switch_ctx) {
+        fail_node(checker, node, "case label not within a switch statement");
+        return;
+      }
       check_expr(checker, node->c.cond);
-      if (!checker->failed)
-        check_statement(checker, node->c.ifnode);
+      if (checker->failed)
+        return;
+      /* 6.8.1p4: the value is an integer constant expression */
+      if (!eval_const_expr(checker, node->c.cond, &value))
+        return;
+      for (case_value = checker->switch_ctx->values; case_value;
+           case_value = case_value->next) {
+        if (case_value->value == value) {
+          fail_node(checker, node, "duplicate case value");
+          return;
+        }
+      }
+      case_value = (CaseValue *)calloc(1, sizeof(*case_value));
+      if (!case_value) {
+        fail_node(checker, node, "out of memory");
+        return;
+      }
+      case_value->value = value;
+      case_value->next = checker->switch_ctx->values;
+      checker->switch_ctx->values = case_value;
+      check_statement(checker, node->c.ifnode);
       return;
+    }
 
     case NODE_DEFAULT:
-    case NODE_LABEL:
+      if (!checker->switch_ctx) {
+        fail_node(checker, node,
+          "default label not within a switch statement");
+        return;
+      }
+      if (checker->switch_ctx->has_default) {
+        fail_node(checker, node, "multiple default labels in one switch");
+        return;
+      }
+      checker->switch_ctx->has_default = 1;
       check_statement(checker, node->c.ifnode);
       return;
 
-    case NODE_GOTO:
+    case NODE_LABEL: {
+      LabelRef* ref;
+
+      /* remember the label with its body; the unit-end pass rejects a
+         duplicate name and resolves every goto of the same body */
+      if (checker->function) {
+        ref = (LabelRef *)calloc(1, sizeof(*ref));
+        if (!ref) {
+          fail_node(checker, node, "out of memory");
+          return;
+        }
+        ref->name = node->label;
+        ref->node = node;
+        ref->next = checker->function->labels;
+        checker->function->labels = ref;
+      }
+      check_statement(checker, node->c.ifnode);
+      return;
+    }
+
+    case NODE_GOTO: {
+      LabelRef* ref;
+
+      if (checker->function) {
+        ref = (LabelRef *)calloc(1, sizeof(*ref));
+        if (!ref) {
+          fail_node(checker, node, "out of memory");
+          return;
+        }
+        ref->name = node->label;
+        ref->node = node;
+        ref->next = checker->function->gotos;
+        checker->function->gotos = ref;
+      }
+      return;
+    }
+
     case NODE_BREAK:
+      /* 6.8.6.3: `break` also exits a switch, not only a loop */
+      if (!checker->loop_depth && !checker->switch_ctx) {
+        fail_node(checker, node, "break statement not within loop or switch");
+        return;
+      }
+      return;
+
     case NODE_CONTINUE:
+      if (!checker->loop_depth) {
+        fail_node(checker, node, "continue statement not within loop");
+        return;
+      }
       return;
 
     default:
@@ -1357,6 +1528,64 @@ static void check_items(Checker* checker, Node* items) {
 
 /* --- entry point ------------------------------------------------------- */
 
+/*
+ * Resolve the labels of every walked function body (6.8.1p3): names are
+ * function-scoped, a duplicate name in one body is an error, and every
+ * goto must name a label of its own body.
+ */
+static void resolve_labels(Checker* checker) {
+  FunctionLabels* fn;
+  LabelRef* label;
+  LabelRef* other;
+
+  for (fn = checker->functions; fn; fn = fn->next) {
+    for (label = fn->labels; label; label = label->next) {
+      for (other = label->next; other; other = other->next) {
+        if (strcmp(token_text(label->name), token_text(other->name)) == 0) {
+          /* the list is newest-first, so `label` re-declares `other` */
+          fail_node(checker, label->node, "duplicate label '%s'",
+                    token_text(label->name));
+          return;
+        }
+      }
+    }
+    for (label = fn->gotos; label; label = label->next) {
+      LabelRef* target;
+
+      for (target = fn->labels; target; target = target->next) {
+        if (strcmp(token_text(label->name), token_text(target->name)) == 0)
+          break;
+      }
+      if (!target) {
+        fail_node(checker, label->node, "label '%s' used but not defined",
+                  token_text(label->name));
+        return;
+      }
+    }
+  }
+}
+
+static void free_label_refs(LabelRef* head) {
+  while (head) {
+    LabelRef* next = head->next;
+    free(head);
+    head = next;
+  }
+}
+
+static void free_function_labels(Checker* checker) {
+  FunctionLabels* fn = checker->functions;
+
+  while (fn) {
+    FunctionLabels* next = fn->next;
+    free_label_refs(fn->labels);
+    free_label_refs(fn->gotos);
+    free(fn);
+    fn = next;
+  }
+  checker->functions = NULL;
+}
+
 int semantics_check(Unit* unit) {
   Checker checker;
   Node* items;
@@ -1372,6 +1601,10 @@ int semantics_check(Unit* unit) {
   checker.return_type = NULL;
   checker.next_id = 1;
   checker.failed = 0;
+  checker.loop_depth = 0;
+  checker.switch_ctx = NULL;
+  checker.function = NULL;
+  checker.functions = NULL;
 
   /* a previous run of the same unit must not leak its bindings */
   symtab_reset(checker.table);
@@ -1381,6 +1614,11 @@ int semantics_check(Unit* unit) {
     : unit->tree;
 
   check_items(&checker, items);
+
+  /* labels resolve at the end of the unit: every body is known by then */
+  if (!checker.failed)
+    resolve_labels(&checker);
+  free_function_labels(&checker);
 
   return checker.failed ? 1 : 0;
 }

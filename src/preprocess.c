@@ -9,13 +9,6 @@
 
 #include "qcc/preprocess.h"
 
-/* The conditional-group state lives in directive.c; this task's file list
-   is closed, so the driver declares the hooks here.  The #line adjustment
-   is per-Source state (source->line_delta, 6.10.4p4). */
-extern void conditional_reset(void);
-extern bool conditional_active(void);
-extern int conditional_finish(Source* source);
-
 int preprocess_directive(Lexer* lexer) {
   /*
    * Parser facing hook: the legacy token path calls this when it meets a

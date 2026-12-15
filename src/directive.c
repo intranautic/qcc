@@ -16,11 +16,8 @@
 #include "qcc/preprocess.h"
 #include "qcc/source.h"
 
-/* the controlling-expression evaluator (ppexpr.c); the header list for
-   this task is closed, so the prototype lives here */
-int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
-
-/* the quoted-include splice driver (include.c); same closed header list */
+/* the quoted-include splice driver (include.c); its header list is closed,
+   so the prototype lives here */
 int include_process(Lexer* lexer, Source* includer,
   const Token* directive, const char* filename);
 

@@ -888,6 +888,78 @@ class Frontend(unittest.TestCase):
                    out=("NODE_TRANSLATION_UNIT", "NODE_FUNCTION main",
                         "NODE_WHILE", "NODE_IF", "NODE_RETURN"))
 
+    def test_stmts(self):
+        # Jump statements resolve against their enclosing construct:
+        # `break` and `continue` need an iteration statement (6.8.6),
+        # `case` and `default` need a switch, and a case value is an
+        # integer constant expression distinct in its switch (6.8.1p4).
+        self.check("int main(void) { break; return 0; }",
+                   error="1:18: error: break statement not within loop or switch")
+        self.check("int main(void) { continue; return 0; }",
+                   error="1:18: error: continue statement not within loop")
+        self.check("int main(void) { case 1: ; return 0; }",
+                   error="1:18: error: case label not within a switch statement")
+        self.check("int main(void) { default: ; return 0; }",
+                   error="1:18: error: default label not within a switch statement")
+        # `break` also exits a switch (6.8.6.3).
+        self.check("int main(void) { switch (1) { case 1: break; } return 0; }",
+                   out=("NODE_SWITCH", "NODE_CASE", "NODE_BREAK"))
+        self.check("int main(void) { while (1) break; return 0; }",
+                   out=("NODE_WHILE", "NODE_BREAK"))
+        self.check("int main(void) { int i = 0; while (i < 5) { i = i + 1; if (i == 2) continue; i = 9; } return i; }",
+                   out=("NODE_WHILE", "NODE_CONTINUE"))
+        # A case label folds to an integer; a variable, a division by
+        # zero and a duplicate value reject, while folded expressions
+        # with distinct values accept.
+        self.check("int main(void) { int x = 1; switch (1) { case x: ; } return 0; }",
+                   error="1:47: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 1/0: ; } return 0; }",
+                   error="1:37: error: case label is not an integer constant expression")
+        self.check("int main(void) { switch (1) { case 1: ; case 1: ; } return 0; }",
+                   error="1:41: error: duplicate case value")
+        self.check("int main(void) { switch (3) { case 1+2: return 5; case 7-2: return 6; default: return 9; } }",
+                   out=("NODE_CASE", "NODE_CONST 5", "NODE_CASE",
+                        "NODE_CONST 6", "NODE_DEFAULT"))
+        self.check("int main(void) { switch (1) { default: ; default: ; } return 0; }",
+                   error="1:42: error: multiple default labels in one switch")
+        # Case values live in their own switch: two bodies may repeat one.
+        self.check("int main(void) { switch (1) { case 1: ; } switch (2) { case 1: ; } return 0; }",
+                   out=("NODE_SWITCH", "NODE_SWITCH"))
+        # Labels are function-scoped (6.8.1p3): a duplicate name in one
+        # body rejects, the same name in two bodies coexists, and every
+        # goto names a label of its own body, forward or into a block.
+        self.check("int main(void) { done: return 0; done: ; }",
+                   error="1:34: error: duplicate label 'done'")
+        self.check("int main(void) { goto nowhere; return 0; }",
+                   error="1:18: error: label 'nowhere' used but not defined")
+        self.check("int main(void) { goto done; done: return 0; }",
+                   out=("NODE_GOTO", "NODE_LABEL done", "NODE_RETURN"))
+        self.check("int main(void) { goto in; { in: ; } return 0; }",
+                   out=("NODE_GOTO", "NODE_BLOCK", "NODE_LABEL in"))
+        self.check("int f(void) { done: return 0; }\nint g(void) { goto done; done: return 1; }",
+                   out=("NODE_FUNCTION f", "NODE_LABEL done", "NODE_FUNCTION g",
+                        "NODE_GOTO"))
+        # The null statement carries no scope (6.8.3) and dumps as its
+        # own node; a `do` body runs before its condition is re-tested,
+        # and the dump follows the execution order.
+        self.check("int main(void) { ; ; { ; } return 0; }",
+                   out=("NODE_NULL", "NODE_NULL", "NODE_BLOCK", "NODE_NULL"))
+        self.check("int main(void) { int i = 0; do i = i + 1; while (i < 3); return i; }",
+                   out=("NODE_DO", "NODE_ASSIGN", "NODE_BINARY <"))
+        # A `for` loop declaration is an implicit block declaration, so
+        # no storage class may appear in it (6.8.5p3); an ordinary one
+        # still checks, and so does a loop declaration.
+        self.check("int main(void) { for (static int i = 0;;) break; return 0; }",
+                   error="1:23: error: storage class specified in 'for' loop declaration")
+        self.check("int main(void) { for (int i = 0; i < 3; i = i + 1) { if (i == 2) break; } return 0; }",
+                   out=("NODE_FOR", "NODE_OBJECT i", "NODE_BREAK"))
+        # A bare `void` parameter is out of this slice and says so at
+        # its specifier, in a definition and in a prototype alike.
+        self.check("int f(void, int) { return 0; }\nint main(void) { return f(1,2); }",
+                   error="1:7: error: unsupported parameter type 'void'")
+        self.check("int f(void, int);\nint main(void) { return 0; }",
+                   error="1:7: error: unsupported parameter type 'void'")
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]] + sys.argv[1:])
