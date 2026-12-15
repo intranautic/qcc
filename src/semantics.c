@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "qcc/semantics.h"
+#include "qcc/charlit.h"
 #include "qcc/target.h"
 #include "qcc/error.h"
 
@@ -410,10 +411,14 @@ static Type* check_constant(Checker* checker, Node* node) {
   }
 
   if (token->cclass == TOKEN_CLASS_CHAR) {
-    fail_token(checker, token,
-      "unsupported character constant '%s': this slice checks int expressions "
-      "only (unsupported is not invalid C)", spelling);
-    return NULL;
+    int64_t value;
+    if (char_literal_eval(spelling, &value) != 0) {
+      fail_token(checker, token, "invalid character constant '%s'", spelling);
+      return NULL;
+    }
+    (void)value;
+    node->type = pred_int;
+    return pred_int;
   }
 
   if (strchr(spelling, '.')) {

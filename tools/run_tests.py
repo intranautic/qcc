@@ -378,8 +378,9 @@ class Frontend(unittest.TestCase):
                    error="1:7: error: trailing tokens in controlling expression")
         self.check("#if 1.5",
                    error="1:5: error: floating constant in controlling expression")
-        self.check("#if 'a'",
-                   error="1:5: error: character constant in controlling expression")
+        # Character constants are integer values in controlling expressions.
+        self.check("#if 'a' == 97 && '\\n' == 10 && L'\\0' == 0\nyes\n#endif",
+                   mode="pp", out=("2:1 ident yes",))
         self.check("#if 1/0",
                    error="1:6: error: division by zero in controlling expression")
         # Groups must close; #else/#elif have structural rules.

@@ -101,4 +101,8 @@ Symbol* scope_lookup(Scope* scope, Token* ident);
 
 /* look a name up in `scope` alone, without walking the enclosing scopes */
 Symbol* scope_lookup_local(Scope* scope, Token* ident);
+
+/* typedef names live in each scope's typeref map */
+int scope_typedef_install(Scope* scope, const char* name, Type* type);
+Type* scope_typedef_lookup(Scope* scope, const char* name);
 #endif // SYMBOL_H_
