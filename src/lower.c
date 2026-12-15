@@ -1430,6 +1430,8 @@ static void lower_stmt(Lower *l, Node *node) {
     return;
   }
   case NODE_OBJECT:
+    if (node->storage_class == 3)
+      return;
     lower_object(l, node);
     return;
   case NODE_IF: {
@@ -1809,6 +1811,8 @@ int lower_unit(Unit *unit, IrModule **out) {
     GlobalEnt *g = NULL;
     IrType gt;
     if (n->kind != NODE_OBJECT)
+      continue;
+    if (n->storage_class == 3)
       continue;
     if (!n->symbol || n->symbol->kind != SYMBOL_OBJECT || !n->symbol->ident ||
         !n->symbol->ident->spelling || !n->type) {

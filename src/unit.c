@@ -42,6 +42,9 @@ void unit_set_config(Unit* unit, const Config* config) {
 }
 
 int unit_own_type(Unit* unit, Type* type) {
+  for (size_t i = 0; i < unit->owned_count; i++)
+    if (unit->owned_types[i] == type)
+      return 0;
   if (!unit || !type)
     return -1;
 
