@@ -12,7 +12,7 @@ Navigation hub for project context.
 
 ## Active Tracks
 
-- [declarator-raise_20261214 — Declarator and Type-Model Raise](./tracks/declarator-raise_20261214/index.md) — in progress; unblocks ir-ssa_20261214
+- [declarator-raise_20261214 — Declarator and Type-Model Raise](./tracks/declarator-raise_20261214/index.md) — complete; gate closed on orchestrator verification after three oracle reviews; unblocks expr-completeness_20261214 and ir-ssa_20261214
 - [ir-ssa_20261214 — IR Lowering and SSA Construction](./tracks/ir-ssa_20261214/index.md) — in progress, stopped at the Phase 0 gate: the declarator raise is incomplete (Task 2.2 in flight, Task 3.1 not run)
 - [arrays-typedef_20261214 — Arrays and Typedef](./tracks/arrays-typedef_20261214/index.md) — pending, starts after declarator-raise_20261214 lands
 - [aggregates-enums_20261214 — Aggregates and Enums](./tracks/aggregates-enums_20261214/index.md) — pending, starts after declarator-raise_20261214 and arrays-typedef_20261214 land
