@@ -470,13 +470,12 @@ noinst_HEADERS = include/qcc/ast.h \
 @BUNDLED_QBE_TRUE@QCC_BUNDLED = yes
 @BUNDLED_QBE_TRUE@nodist_bin_SCRIPTS = qcc-qbe
 @BUNDLED_QBE_TRUE@qcc_DEPENDENCIES = libqcc.a qcc-qbe
-@BUNDLED_QBE_TRUE@CLEANFILES = qcc-qbe
 build_pp_dump_SOURCES = tests/pp_dump.c
 build_test_llir_SOURCES = tests/test_llir.c
 build_test_optimize_SOURCES = tests/test_optimize.c
 build_test_config_SOURCES = tests/test_config.c
 LDADD = libqcc.a
-EXTRA_DIST = LICENSE scripts/build-qbe.sh tools/run_tests.py tools/run_e2e.py test.c tests/e2e README.md
+EXTRA_DIST = LICENSE scripts/clean-build.sh scripts/build-qbe.sh tools/run_tests.py tools/run_e2e.py test.c tests/e2e README.md
 all: all-am
 
 .SUFFIXES:
@@ -704,11 +703,6 @@ uninstall-nodist_binSCRIPTS:
 	files=`for p in $$list; do echo "$$p"; done | \
 	       sed -e 's,.*/,,;$(transform)'`; \
 	dir='$(DESTDIR)$(bindir)'; $(am__uninstall_files_from_dir)
-
-mostlyclean-compile:
-	-rm -f *.$(OBJEXT)
-	-rm -f src/*.$(OBJEXT)
-	-rm -f tests/*.$(OBJEXT)
 
 distclean-compile:
 	-rm -f *.tab.c
@@ -1051,7 +1045,6 @@ install-strip:
 mostlyclean-generic:
 
 clean-generic:
-	-$(am__rm_f) $(CLEANFILES)
 
 distclean-generic:
 	-$(am__rm_f) $(CONFIG_CLEAN_FILES)
@@ -1065,11 +1058,10 @@ distclean-generic:
 maintainer-clean-generic:
 	@echo "This command is intended for maintainers to use"
 	@echo "it deletes files that may require special tools to rebuild."
-@BUNDLED_QBE_FALSE@distclean-local:
 clean: clean-am
 
 clean-am: clean-binPROGRAMS clean-checkPROGRAMS clean-generic \
-	clean-noinstLIBRARIES mostlyclean-am
+	clean-local clean-noinstLIBRARIES mostlyclean-am
 
 distclean: distclean-am
 	-rm -f $(am__CONFIG_DISTCLEAN_FILES)
@@ -1115,7 +1107,7 @@ distclean: distclean-am
 	-rm -f tests/$(DEPDIR)/test_optimize.Po
 	-rm -f GNUmakefile
 distclean-am: clean-am distclean-compile distclean-generic \
-	distclean-local distclean-tags
+	distclean-tags
 
 dvi: dvi-am
 
@@ -1221,16 +1213,16 @@ uninstall-am: uninstall-binPROGRAMS uninstall-nodist_binSCRIPTS
 
 .PHONY: CTAGS GTAGS TAGS all all-am am--depfiles am--refresh check \
 	check-am check-local clean clean-binPROGRAMS \
-	clean-checkPROGRAMS clean-cscope clean-generic \
+	clean-checkPROGRAMS clean-cscope clean-generic clean-local \
 	clean-noinstLIBRARIES cscope cscopelist-am ctags ctags-am dist \
 	dist-all dist-bzip2 dist-gzip dist-lzip dist-shar dist-tarZ \
 	dist-xz dist-zip dist-zstd distcheck distclean \
-	distclean-compile distclean-generic distclean-local \
-	distclean-tags distcleancheck distdir distuninstallcheck dvi \
-	dvi-am html html-am info info-am install install-am \
-	install-binPROGRAMS install-data install-data-am install-dvi \
-	install-dvi-am install-exec install-exec-am install-html \
-	install-html-am install-info install-info-am install-man \
+	distclean-compile distclean-generic distclean-tags \
+	distcleancheck distdir distuninstallcheck dvi dvi-am html \
+	html-am info info-am install install-am install-binPROGRAMS \
+	install-data install-data-am install-dvi install-dvi-am \
+	install-exec install-exec-am install-html install-html-am \
+	install-info install-info-am install-man \
 	install-nodist_binSCRIPTS install-pdf install-pdf-am \
 	install-ps install-ps-am install-strip installcheck \
 	installcheck-am installdirs maintainer-clean \
@@ -1243,8 +1235,14 @@ uninstall-am: uninstall-binPROGRAMS uninstall-nodist_binSCRIPTS
 src/qcc-main.$(OBJEXT): GNUmakefile
 @BUNDLED_QBE_TRUE@qcc-qbe: $(srcdir)/scripts/build-qbe.sh
 @BUNDLED_QBE_TRUE@	+$(SHELL) $< "$(FETCH)" "$(HASH)" "$(MAKE)" "$(CC)"
-@BUNDLED_QBE_TRUE@distclean-local:
-@BUNDLED_QBE_TRUE@	rm -rf .qbe-build
+
+# Automake's default wildcard also removes objects supplied by the user.
+mostlyclean-compile:
+	$(RM) $(qcc_OBJECTS) $(libqcc_a_OBJECTS) $(build_pp_dump_OBJECTS) \
+	  $(build_test_llir_OBJECTS) $(build_test_optimize_OBJECTS) $(build_test_config_OBJECTS)
+
+clean-local:
+	$(SHELL) "$(srcdir)/scripts/clean-build.sh"
 
 .PHONY: tests e2e release
 release: qcc

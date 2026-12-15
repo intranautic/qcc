@@ -104,13 +104,10 @@ e2e: qcc
 	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_e2e.py
 
 clean:
-	$(RM) qcc qcc-qbe $(PROBES) $(addsuffix .d,$(PROBES))
-	$(RM) $(OBJDIR)/*.o $(OBJDIR)/*.d $(OBJDIR)/flags $(OBJDIR)/qcc-qbe
-	$(RM) $(RELEASE)/qcc $(RELEASE)/qcc-qbe
-	$(RM) -r $(RELEASE)/obj
+	$(SHELL) scripts/clean-build.sh
 
 distclean: clean
-	$(RM) -r $(OBJDIR)/.qbe-build
+	$(RM) config.status config.cache GNUmakefile
 
 format:
 	clang-format -i $(SOURCES) $(HEADERS)

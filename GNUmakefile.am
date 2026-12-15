@@ -85,10 +85,15 @@ nodist_bin_SCRIPTS = qcc-qbe
 qcc_DEPENDENCIES = libqcc.a qcc-qbe
 qcc-qbe: $(srcdir)/scripts/build-qbe.sh
 	+$(SHELL) $< "$(FETCH)" "$(HASH)" "$(MAKE)" "$(CC)"
-CLEANFILES = qcc-qbe
-distclean-local:
-	rm -rf .qbe-build
 endif
+
+# Automake's default wildcard also removes objects supplied by the user.
+mostlyclean-compile:
+	$(RM) $(qcc_OBJECTS) $(libqcc_a_OBJECTS) $(build_pp_dump_OBJECTS) \
+	  $(build_test_llir_OBJECTS) $(build_test_optimize_OBJECTS) $(build_test_config_OBJECTS)
+
+clean-local:
+	$(SHELL) "$(srcdir)/scripts/clean-build.sh"
 
 check_PROGRAMS = build/pp_dump build/test_llir build/test_optimize build/test_config
 build_pp_dump_SOURCES = tests/pp_dump.c
@@ -96,7 +101,7 @@ build_test_llir_SOURCES = tests/test_llir.c
 build_test_optimize_SOURCES = tests/test_optimize.c
 build_test_config_SOURCES = tests/test_config.c
 LDADD = libqcc.a
-EXTRA_DIST = LICENSE scripts/build-qbe.sh tools/run_tests.py tools/run_e2e.py test.c tests/e2e README.md
+EXTRA_DIST = LICENSE scripts/clean-build.sh scripts/build-qbe.sh tools/run_tests.py tools/run_e2e.py test.c tests/e2e README.md
 
 .PHONY: tests e2e release
 release: qcc

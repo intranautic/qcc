@@ -96,7 +96,7 @@ The default `--with-qbe=auto` uses `qbe` from PATH. If it is absent, the
 first build downloads QBE 1.2 from Debian's source archive over HTTPS,
 verifies its pinned SHA-256 and builds `qcc-qbe` alongside `qcc`. This
 requires curl or wget, sha256sum or shasum, tar and xz. The verified
-archive is cached in the build directory until `make distclean`.
+archive is cached in the build directory until `make clean`.
 Use `--with-qbe=system` to forbid downloads or `--with-qbe=bundled` to
 force the private backend. The private backend uses Linux
 `/proc/self/exe` to locate its sibling executable. Keep both files together.
@@ -111,6 +111,16 @@ Autoconf and Automake installed. Include the regenerated files with your
 changes. Use `--enable-maintainer-mode` for automatic regeneration during
 development.
 
+### Cleaning
+
+`make clean` removes compiler and test binaries, object files, dependency
+metadata, Autotools caches and backups, and the private QBE build and
+download. The next bundled build needs network access. The active
+`GNUmakefile` and `config.status` remain available for rebuilding.
+Use `make distclean` to remove the configuration too. Run cleanup in each
+separate build directory. Both targets keep the shipped `configure` script
+and its support files.
+
 ### Plain Makefile
 
 Without a configured GNUmakefile, GNU Make uses the standalone Makefile.
@@ -119,9 +129,6 @@ It shares the verified QBE download script with Autotools. The default
 to require it or `make QBE=bundled` to build a private copy. Pass the same
 selection to `make install` if overriding the default. Development and
 release builds share the backend cache in `build/plain/.qbe-build`.
-
-`make clean` keeps the download cache. `make distclean` removes it too.
-Both leave separate Autotools builds and unrelated object files alone.
 
 To build a development binary with debug information, run:
 
