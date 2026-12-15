@@ -77,14 +77,21 @@ on the host GCC build.
 
 ## Build
 
-To build the project run the following command.
+To build a development binary with debug information, run:
 
 ```sh
 make
 ```
 
-To install qcc system-wide, run the installation target. It installs the
-binary under `$(PREFIX)/bin` (default `/usr/local/bin`) and supports
+To build an optimized release binary in `build/release/qcc` (`-O2 -DNDEBUG`),
+run:
+
+```sh
+make release
+```
+
+`make install` builds and installs the release binary by default. It installs
+the binary under `$(PREFIX)/bin` (default `/usr/local/bin`) and supports
 `DESTDIR` for staged packaging.
 
 ```sh

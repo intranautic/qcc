@@ -6,6 +6,7 @@ HEADER_DIR = include
 
 HEADERS    = $(wildcard include/$(MAIN)/*.h)
 CFLAGS     = -D_DEFAULT_SOURCE $(DEBUG) -std=c99 -I include -g
+RELEASE_CFLAGS ?= -D_DEFAULT_SOURCE -std=c99 -I include -O2 -DNDEBUG
 
 SRCS       = $(wildcard src/*.c)
 OBJS       = $(SRCS:%.c=%.o)
@@ -19,6 +20,10 @@ DESTDIR    ?=
 INSTALL    ?= install
 
 BUILD_DIR  = build
+RELEASE_DIR = $(BUILD_DIR)/release
+RELEASE_OBJ_DIR = $(RELEASE_DIR)/obj
+RELEASE_BIN = $(RELEASE_DIR)/$(MAIN)
+RELEASE_OBJS = $(patsubst $(SRC_DIR)/%.c,$(RELEASE_OBJ_DIR)/%.o,$(SRCS))
 PP_DUMP    = $(BUILD_DIR)/pp_dump
 PP_DUMP_OBJ = $(BUILD_DIR)/pp_dump.o
 
@@ -31,9 +36,20 @@ all: $(MAIN)
 $(MAIN): $(OBJS)
 	$(CC) $(CFLAGS) $(OBJS) -o $(MAIN)
 
-install: $(MAIN)
+$(RELEASE_OBJ_DIR):
+	mkdir -p "$@"
+
+$(RELEASE_OBJ_DIR)/%.o: $(SRC_DIR)/%.c $(HEADERS) | $(RELEASE_OBJ_DIR)
+	$(CC) $(RELEASE_CFLAGS) -c "$<" -o "$@"
+
+$(RELEASE_BIN): $(RELEASE_OBJS)
+	$(CC) $(RELEASE_CFLAGS) $(RELEASE_OBJS) -o "$@"
+
+release: $(RELEASE_BIN)
+
+install: release
 	$(INSTALL) -d -m 755 "$(DESTDIR)$(BINDIR)"
-	$(INSTALL) -m 755 "$(MAIN)" "$(DESTDIR)$(BINDIR)/$(MAIN)"
+	$(INSTALL) -m 755 "$(RELEASE_BIN)" "$(DESTDIR)$(BINDIR)/$(MAIN)"
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/$(MAIN)"
@@ -48,7 +64,7 @@ $(PP_DUMP): $(PP_DUMP_OBJ) $(LIB_OBJS)
 	$(CC) $(CFLAGS) $^ -o $@
 
 clean:
-	rm -rf $(MAIN) $(OBJS)
+	rm -rf $(MAIN) $(RELEASE_DIR) $(OBJS)
 	find . -name "*~" -exec rm {} \;
 	find . -name "*.o" -exec rm {} \;
 
@@ -70,4 +86,4 @@ e2e: $(MAIN)
 format:
 	clang-format -i $(SRCS) $(HEADERS)
 
-.PHONY: all clean debug install uninstall tests e2e format
+.PHONY: all clean debug release install uninstall tests e2e format
