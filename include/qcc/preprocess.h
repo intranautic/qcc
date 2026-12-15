@@ -78,6 +78,22 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
   const Token* use);
 
 /*
+ * Conditional-group state (src/directive.c).  The driver resets it before
+ * each run and finalizes unterminated #if/#elif groups afterwards; the
+ * #line adjustment is per-Source state (source->line_delta, 6.10.4p4).
+ */
+void conditional_reset(void);
+bool conditional_active(void);
+int conditional_finish(Source* source);
+
+/*
+ * Controlling-expression evaluator (src/ppexpr.c): evaluates toks[0, count)
+ * as a #if/#elif constant expression.  Returns 0 and writes the value to
+ * *out on success, a positive status after a located diagnostic.
+ */
+int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
+
+/*
  * Run C99 translation phase 4 over the current scan: directives are
  * dispatched line by line and every other logical line is macro-expanded.
  * #define defines object-like and function-like macros (6.10.3), #undef
