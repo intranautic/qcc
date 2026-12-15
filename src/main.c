@@ -39,17 +39,31 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  if (config->status != CONFIG_OK) {
-    /* usage problems keep the historical contract; the remaining
-       statuses are differentiated in the next task */
+  switch (config->status) {
+  case CONFIG_HELP:
+    config_usage(stdout);
+    status = 0;
+    break;
+  case CONFIG_VERSION:
+    printf("qcc %s\n", QCC_VERSION);
+    status = 0;
+    break;
+  case CONFIG_USAGE_ERROR:
     config_usage(stderr);
     status = 2;
-  } else {
+    break;
+  case CONFIG_UNIMPLEMENTED:
+    fprintf(stderr, "qcc: error: option not implemented yet: %s\n",
+            config->error_opt);
+    status = 2;
+    break;
+  case CONFIG_OK:
     for (i = 0; i < config->input_count; i++) {
       status = compile_file(config->inputs[i]);
       if (status != 0)
         break; /* stop at the first failing input */
     }
+    break;
   }
 
   config_release(config);
