@@ -21,7 +21,7 @@ Confirm the declarator raise is complete and record the extension points.
 
 ### Tasks
 
-- [~] Task 0.1: Confirm `declarator-raise_20261214` is complete (all tasks
+- [x] Task 0.1: Confirm `declarator-raise_20261214` is complete (all tasks
       `[x]`, its integration gate green, `make -B && make tests` green) and
       record the commit hashes and evidence; stop if it is not green.
 - [x] Task 0.2: Recon the landed code and record the extension points
@@ -52,6 +52,8 @@ multi-declarator function declarations and unchecked shift folding. Lane M
 `src/parser.c` and `tools/run_tests.py`.
 
 Task 0.1 therefore stays open, and Phase 1 must not start while Lane M owns
+
+Gate closure (2026-12-15): `declarator-raise_20261214` is complete at `7192975` (plan `[x] Complete`, metadata `status: complete`, phases 3/3, tasks 5/5). Evidence: `make -B` 0, `make tests` 0 (14 tests), `./scripts/verify_frontend.sh` 0, `./qcc test.c` 494 bytes / md5 `88bebea0240e586be5d4a188ba99b9df` / 0 stderr bytes, and the 38-fixture four-family sweep at 35 agree / 3 deliberate divergences with zero stdout on every rejection. Gate report: `.superpowers/sdd/raise-gate-report.md`. Lanes M, N and O are finished, so Phase 1 may start.
 those files. Extension points for every file this track touches are recorded
 in the recon deliverable: the cast site in the primary `(` branch and the
 shared `sizeof` type-name reader, `node->operand_type` as the cast target type,
@@ -62,8 +64,8 @@ must replace with checker-side decoding.
 
 ### Verification
 
-- [ ] Prerequisite evidence recorded with commit hashes and exact commands
-- [ ] Extension points recorded for every file this track will touch
+- [x] Prerequisite evidence recorded with commit hashes and exact commands
+- [x] Extension points recorded for every file this track will touch
 
 ## Phase 1: Unary Pointer Operators and Casts
 
