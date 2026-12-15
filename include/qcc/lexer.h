@@ -87,10 +87,26 @@ void lexer_pp_take(Lexer* lexer, Token** tokens, size_t count);
 
 /*
  * Classify every preprocessing token of the current scan as a C token
- * (C99 6.4) in place: `cclass` and `is_keyword` are filled, adjacent tokens
- * are never joined.  Returns 0 on success and -1 on a programming error.
+ * (C99 6.4) in place: `cclass` and `is_keyword` are filled, then adjacent
+ * string literals are concatenated (5.1.1.2 phase 7) and the consumed
+ * tokens are dropped from the sequence.  Returns 0 on success, a positive
+ * status for a located literal diagnostic and -1 on a programming error.
  */
 int lexer_classify(Lexer* lexer);
+
+/*
+ * Concatenate adjacent TOKEN_PP_STRING tokens of `toks[0..count)` into the
+ * first token of each run -- whitespace, comments and newlines may lie
+ * between the pieces -- removing the other tokens: compaction shifts the
+ * survivors left, so the vacated slots form the array tail and the caller
+ * can trim its count.  A string or character literal that is wide (L"...",
+ * L'...'), contains a universal character name, or carries an escape C99
+ * does not define is a located diagnostic reported through `source` against
+ * the offending token.  No literal value is folded; spellings are the only
+ * thing changed.  Returns 0 on success, a positive status for the first
+ * located diagnostic and -1 on a programming error.
+ */
+int literal_convert(Token** toks, size_t count, Source* source);
 
 /*
  * Check whether `text[0..n)` spells exactly one preprocessing token
