@@ -151,6 +151,34 @@ class Frontend(unittest.TestCase):
         self.check("int a;\n}", error="2:1: error: expected external declaration")
         self.check("int f(void){", error="2:1: error: expected '}'")
 
+    def test_checked(self):
+        # Declarations resolved and expressions checked against the LP64
+        # target: types, binding ids and located diagnostics.
+        self.check("#define ONE 1\nint f(int x){return x+ONE;} int h(void){return 2;}",
+                   out=("NODE_FUNCTION f", "return int", "add int", "load int x",
+                        "constant int 1", "NODE_FUNCTION h"))
+        # A block object shadows an outer binding with a new id; after the
+        # block the original binding is visible again.
+        self.check("int f(int x){{int x=2;x=x+1;}return x;}",
+                   out=("parameter x #2", "NODE_OBJECT x #3", "load int x #3",
+                        "load int x #2"))
+        # An identifier produced by a macro reports the use site.
+        self.check("#define BAD missing\nint f(void){return BAD;}",
+                   error="2:20: error: undeclared")
+        self.check("int f(int x);\nint f(void);", error="2:5: error: conflicting")
+        # Tentative definitions merge into one binding, a second definition
+        # does not.
+        self.check("int g; int g; int g=1;",
+                   out=("NODE_OBJECT g #1", "NODE_OBJECT g #1", "NODE_OBJECT g #1"))
+        self.check("int g=1;\nint g=2;", error="2:5: error: redefinition")
+        self.check("int g;",
+                   out=("NODE_OBJECT g #1",
+                        "int size=4 align=4 linkage=external duration=static",))
+        self.check("int f(void){return;}", error="1:13: error: missing return value")
+        self.check("int f(void){return f;}", error="1:20: error: incompatible return")
+        # A parameter shares the scope of the function body (6.9.1).
+        self.check("int f(int x){int x;return x;}", error="1:18: error: redeclaration")
+
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.
         with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:

@@ -1,8 +1,11 @@
 #ifndef UNIT_H_
 #define UNIT_H_
 
+#include <stddef.h>
+
 #include "qcc/config.h"
 
+#include "qcc/target.h"
 #include "qcc/symbol.h"
 #include "qcc/source.h"
 #include "qcc/lexer.h"
@@ -21,6 +24,12 @@ struct unit {
   Parser* parser;
   /* owned by the parser registry, NULL until a run succeeds */
   Node* tree;
+  /* the profile every type property of this unit is read from */
+  const Target* target;
+  /* types constructed while checking, owned by the unit */
+  Type** owned_types;
+  size_t owned_count;
+  size_t owned_capacity;
 };
 
 /* translation unit constructor/destructor methods */
@@ -28,6 +37,8 @@ Unit* unit_create(void);
 void unit_destroy(Unit* unit);
 /* register a file as source of translation unit, -1 when it cannot be read */
 int unit_register(Unit* unit, const char* file);
+/* hand a constructed type over to the unit, 0 on success */
+int unit_own_type(Unit* unit, Type* type);
 /*
  * Compile a single translation unit: scan, preprocess, classify and parse.
  * Returns 0 on success, when `unit->tree` holds the translation unit, and a

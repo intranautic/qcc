@@ -134,6 +134,101 @@ static void dump_children(const Node* node, int depth) {
   return;
 }
 
+static const char* linkage_name(int linkage) {
+  switch (linkage) {
+    case SYMBOL_LINKAGE_INTERNAL: return "internal";
+    case SYMBOL_LINKAGE_EXTERNAL: return "external";
+    default: return "none";
+  }
+}
+
+static const char* duration_name(int duration) {
+  return (duration == SYMBOL_DURATION_STATIC) ? "static" : "automatic";
+}
+
+/*
+ * Semantic annotations appended after the kind name and spelling.  They only
+ * ever extend a dump line: the spelling the Task 3 dump printed is untouched.
+ */
+static void dump_semantics(const Node* node) {
+  const Symbol* symbol = node->symbol;
+  const Type* type = node->type;
+
+  switch (node->kind) {
+    case NODE_OBJECT:
+      if (node->binding_id > 0)
+        printf(" #%d", node->binding_id);
+      if (symbol && type) {
+        printf(" %s size=%d align=%d linkage=%s duration=%s",
+          type_name(type),
+          type->size,
+          type->align,
+          linkage_name(symbol->linkage),
+          duration_name(symbol->duration));
+      }
+      if (node->sem_flags & SEM_PARAMETER) {
+        printf(" parameter");
+        dump_spelling(node->decl.name);
+        printf(" #%d", node->binding_id);
+      }
+      break;
+    case NODE_PROTOTYPE:
+    case NODE_FUNCTION:
+      if (node->binding_id > 0)
+        printf(" #%d", node->binding_id);
+      if (symbol && type && type_isfunc((Type *)type)) {
+        printf(" function %s params=%d linkage=%s duration=%s",
+          type_name(type->ty_func.rtype),
+          type->param_count,
+          linkage_name(symbol->linkage),
+          duration_name(symbol->duration));
+      }
+      break;
+    case NODE_IDENT:
+      if (symbol && type) {
+        const char* name = symbol_name(node->ident.name);
+        if (node->sem_flags & SEM_DESIGNATOR)
+          printf(" %s %s #%d", type_name(type), name ? name : "", node->binding_id);
+        else if (node->sem_flags & SEM_LVALUE)
+          printf(" lvalue %s %s #%d", type_name(type), name ? name : "", node->binding_id);
+        else
+          printf(" load %s %s #%d", type_name(type), name ? name : "", node->binding_id);
+      }
+      break;
+    case NODE_CONST:
+      if (type) {
+        printf(" constant %s", type_name(type));
+        dump_spelling(node->v.value);
+      }
+      break;
+    case NODE_BINARY:
+    case NODE_UNARY:
+    case NODE_POSTFIX:
+    case NODE_ASSIGN:
+      dump_spelling(node->e.op);
+      if (node->sem_op)
+        printf(" %s", node->sem_op);
+      if (type)
+        printf(" %s", type_name(type));
+      break;
+    case NODE_RETURN:
+      if (type)
+        printf(" return %s", type_name(type));
+      break;
+    case NODE_IF:
+    case NODE_WHILE:
+    case NODE_DO:
+    case NODE_FOR:
+    case NODE_SWITCH:
+      if (type)
+        printf(" condition %s", type_name(type));
+      break;
+    default:
+      break;
+  }
+  return;
+}
+
 static void dump_node(const Node* node, int depth) {
   if (!node)
     return;
@@ -164,6 +259,7 @@ static void dump_node(const Node* node, int depth) {
     default:
       break;
   }
+  dump_semantics(node);
   fputc('\n', stdout);
   dump_children(node, depth + 1);
   return;
