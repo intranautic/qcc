@@ -1,3 +1,5 @@
+AGENTS.md
+.serena
 /perf.data
 /qcc
 /build
@@ -54,3 +56,6 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+.superpowers/
+
+.slim/deepwork/
