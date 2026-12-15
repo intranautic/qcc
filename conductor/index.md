@@ -22,6 +22,8 @@ Navigation hub for project context.
 - [diagnostics_20261214 — Improved Diagnostics Rendering](./tracks/diagnostics_20261214/index.md) — in progress, independent; opt-in caret rendering, default output unchanged
 - [e2e-pipeline_20261214 — End-to-End Compile Pipeline](./tracks/e2e-pipeline_20261214/index.md) — pending, blocked on driver-options_20261214, ir-ssa_20261214 and qbe-emit_20261214
 
+- [expr-completeness_20261214 — Expression Completeness for Lowering](./tracks/expr-completeness_20261214/index.md) — in progress, Phase 0 gate; runs after declarator-raise_20261214 and before ir-ssa lowering
+
 ## Getting Started
 
 Run `/conductor:new-track` to create your first feature track.
