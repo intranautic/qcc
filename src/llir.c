@@ -52,18 +52,36 @@ int ir_set_export(IrFunction *f, int exported) {
   return 0;
 }
 
-IrBlock *ir_block(IrFunction *f, const char *name) {
+static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
   IrBlock *b;
   if (!f || !valid_name(name)) return NULL;
+  if (after && after->function != f) return NULL;
   for (b = f->first; b; b = b->next)
     if (!strcmp(b->name, name)) return NULL;
   b = calloc(1, sizeof(*b));
   if (!b) return NULL;
   if (!(b->name = strdup(name))) { free(b); return NULL; }
   b->function = f;
-  if (f->last) f->last->next = b;
-  else f->first = b;
-  return f->last = b;
+  if (after) {
+    b->next = after->next;
+    after->next = b;
+    if (f->last == after) f->last = b;
+  } else {
+    if (f->last) f->last->next = b;
+    else f->first = b;
+    f->last = b;
+  }
+  return b;
+}
+
+IrBlock *ir_block(IrFunction *f, const char *name) {
+  return block_after(f, NULL, name);
+}
+
+IrBlock *ir_block_insert_after(IrFunction *f, IrBlock *after, const char *name) {
+  if (!f || !after || after->function != f)
+    return NULL;
+  return block_after(f, after, name);
 }
 
 IrValue ir_none(void) { return (IrValue){IR_VOID, NULL, 0, NULL}; }
@@ -663,6 +681,203 @@ int ir_block_remove(IrFunction *f, IrBlock *b) {
   }
   free(b->name);
   free(b);
+  return 0;
+}
+
+static int block_name_exists(const IrFunction *f, const char *name) {
+  for (const IrBlock *b = f ? f->first : NULL; b; b = b->next)
+    if (!strcmp(b->name, name))
+      return 1;
+  return 0;
+}
+
+static IrBlock *fresh_block_after(IrFunction *f, IrBlock *after,
+                                  const char *base, const char *tag) {
+  size_t cap = strlen(base) + strlen(tag) + 32;
+  char *name = malloc(cap);
+  IrBlock *b;
+  if (!name)
+    return NULL;
+  for (unsigned n = 0;; n++) {
+    snprintf(name, cap, "%s.%s%u", base, tag, n);
+    if (!block_name_exists(f, name))
+      break;
+  }
+  b = block_after(f, after, name);
+  free(name);
+  return b;
+}
+
+static void retag_phi_pred(IrBlock *succ, IrBlock *oldpred, IrBlock *newpred) {
+  IrInst *i;
+  if (!succ)
+    return;
+  for (i = succ->first; i && i->op == IR_PHI; i = i->next) {
+    for (size_t k = 0; k < i->nphi; k++) {
+      if (i->phi[k].block == oldpred)
+        i->phi[k].block = newpred;
+    }
+  }
+}
+
+int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out) {
+  IrBlock *nb;
+  IrInst *cur, *before = NULL;
+  IrTerm term;
+  IrValue term_value;
+  IrBlock *target, *otherwise;
+  if (!b || !b->function || b->term == IR_OPEN)
+    return -1;
+  if (at) {
+    for (cur = b->first; cur && cur != at; cur = cur->next)
+      before = cur;
+    if (!cur)
+      return -1;
+    for (cur = at; cur; cur = cur->next)
+      if (cur->op == IR_PHI)
+        return -1;
+  }
+  nb = fresh_block_after(b->function, b, b->name, "split");
+  if (!nb)
+    return -1;
+  term = b->term;
+  term_value = b->value;
+  target = b->target;
+  otherwise = b->otherwise;
+  if (at) {
+    nb->first = at;
+    nb->last = b->last;
+    if (before)
+      before->next = NULL;
+    else
+      b->first = NULL;
+    b->last = before;
+  }
+  b->term = IR_OPEN;
+  b->value = ir_none();
+  b->target = b->otherwise = NULL;
+  nb->term = term;
+  nb->value = term_value;
+  nb->target = target;
+  nb->otherwise = otherwise;
+  if (term == IR_JMP) {
+    retag_phi_pred(target, b, nb);
+  } else if (term == IR_JNZ) {
+    retag_phi_pred(target, b, nb);
+    if (otherwise != target)
+      retag_phi_pred(otherwise, b, nb);
+  }
+  b->term = IR_JMP;
+  b->target = nb;
+  if (out)
+    *out = nb;
+  return 0;
+}
+
+int ir_split_edge(IrBlock *from, IrBlock *to, IrBlock **out) {
+  IrBlock *nb;
+  int target_hit, other_hit;
+  if (!from || !to || !from->function || from->function != to->function)
+    return -1;
+  target_hit = from->target == to;
+  other_hit = from->otherwise == to;
+  if (from->term == IR_JMP) {
+    if (!target_hit)
+      return -1;
+  } else if (from->term == IR_JNZ) {
+    if ((target_hit && other_hit) || (!target_hit && !other_hit))
+      return -1;
+  } else {
+    return -1;
+  }
+  nb = fresh_block_after(from->function, from, from->name, "edge");
+  if (!nb)
+    return -1;
+  if (ir_jmp(nb, to) != 0) {
+    ir_block_remove(from->function, nb);
+    return -1;
+  }
+  if (from->term == IR_JMP)
+    from->target = nb;
+  else if (target_hit)
+    from->target = nb;
+  else
+    from->otherwise = nb;
+  retag_phi_pred(to, from, nb);
+  if (out)
+    *out = nb;
+  return 0;
+}
+
+int ir_merge_blocks(IrBlock *first, IrBlock *second) {
+  IrFunction *f;
+  IrBlock *cur, *prev = NULL;
+  size_t preds = 0;
+  IrTerm term;
+  IrValue term_value;
+  IrBlock *target, *otherwise;
+  if (!first || !second || !first->function ||
+      first->function != second->function || first == second)
+    return -1;
+  f = first->function;
+  if (second == f->first || first->term != IR_JMP ||
+      first->target != second || second->term == IR_OPEN)
+    return -1;
+  if (second->first && second->first->op == IR_PHI)
+    return -1;
+  if (second->target == second || second->otherwise == second)
+    return -1;
+  for (cur = f->first; cur; cur = cur->next) {
+    if (cur->term == IR_JMP && cur->target == second)
+      preds++;
+    else if (cur->term == IR_JNZ) {
+      if (cur->target == second)
+        preds++;
+      if (cur->otherwise == second)
+        preds++;
+    }
+  }
+  if (preds != 1)
+    return -1;
+  term = second->term;
+  term_value = second->value;
+  target = second->target;
+  otherwise = second->otherwise;
+  first->term = IR_OPEN;
+  first->value = ir_none();
+  first->target = first->otherwise = NULL;
+  if (second->first) {
+    if (first->last)
+      first->last->next = second->first;
+    else
+      first->first = second->first;
+    first->last = second->last;
+    second->first = second->last = NULL;
+  }
+  first->term = term;
+  first->value = term_value;
+  first->target = target;
+  first->otherwise = otherwise;
+  if (term == IR_JMP) {
+    retag_phi_pred(target, second, first);
+  } else if (term == IR_JNZ) {
+    retag_phi_pred(target, second, first);
+    if (otherwise != target)
+      retag_phi_pred(otherwise, second, first);
+  }
+  for (cur = f->first; cur; prev = cur, cur = cur->next)
+    if (cur == second)
+      break;
+  if (!cur)
+    return -1;
+  if (prev)
+    prev->next = second->next;
+  else
+    f->first = second->next;
+  if (f->last == second)
+    f->last = prev;
+  free(second->name);
+  free(second);
   return 0;
 }
 

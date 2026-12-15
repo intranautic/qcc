@@ -1,0 +1,1 @@
+cc -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP  -O2 -DNDEBUG   

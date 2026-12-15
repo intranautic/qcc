@@ -23,6 +23,11 @@ typedef struct Cfg {
   size_t reachable;
 } Cfg;
 
+typedef struct CfgEdgePair {
+  IrBlock *from;
+  IrBlock *to;
+} CfgEdgePair;
+
 /* Validate that every block is terminated and branches within its function. */
 int cfg_build(IrModule *module);
 int cfg_create(IrFunction *f, Cfg **out);
@@ -35,5 +40,19 @@ int cfg_dominators(const Cfg *cfg, size_t **idom_out);
 int cfg_dominates(const Cfg *cfg, const size_t *idom, IrBlock *a, IrBlock *b);
 int cfg_dump(const Cfg *cfg, FILE *out);
 int cfg_sort_blocks(IrFunction *f);
+
+/* Edge list queries; indexes follow the stored preds/succs lists. */
+size_t cfg_pred_count(const CfgNode *node);
+size_t cfg_succ_count(const CfgNode *node);
+IrBlock *cfg_pred_at(const CfgNode *node, size_t index);
+IrBlock *cfg_succ_at(const CfgNode *node, size_t index);
+int cfg_edge_exists(const Cfg *cfg, const IrBlock *from, const IrBlock *to);
+/* Recompute nodes, edges, reachability and RPO in place after IR mutations.
+ * On failure the previous snapshot is preserved. */
+int cfg_refresh(Cfg *cfg);
+/* Caller frees *edges_out.  A critical edge leaves a branch block with more
+ * than one successor and enters a block with more than one predecessor. */
+int cfg_critical_edges(const Cfg *cfg, CfgEdgePair **edges_out,
+                       size_t *count_out);
 
 #endif /* CFG_H_ */
