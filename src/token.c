@@ -20,6 +20,8 @@ Token* token_create(int kind, char* loc, int line, int length) {
   token->end_column = 0;
   token->leading_space = false;
   token->line_start = false;
+  token->cclass = TOKEN_CLASS_NONE;
+  token->is_keyword = false;
   return token;
 }
 
@@ -166,6 +168,19 @@ const char* token_ppname(int kind) {
     case TOKEN_PP_NEWLINE: return "newline";
     case TOKEN_PP_OTHER: return "other";
     default: return token_tostring(kind);
+  }
+}
+
+const char* token_classname(int cclass) {
+  switch (cclass) {
+    case TOKEN_CLASS_IDENT: return "ident";
+    case TOKEN_CLASS_NUMBER: return "number";
+    case TOKEN_CLASS_CHAR: return "char";
+    case TOKEN_CLASS_STRING: return "string";
+    case TOKEN_CLASS_PUNCT: return "punct";
+    case TOKEN_CLASS_NEWLINE: return "newline";
+    case TOKEN_CLASS_OTHER: return "other";
+    default: return "none";
   }
 }
 

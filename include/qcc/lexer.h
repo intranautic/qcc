@@ -24,6 +24,8 @@ struct lexer {
   size_t pp_count;
   size_t pp_capacity;
   size_t pp_index;
+  Source* pp_source;      /* borrowed source of the current pp scan */
+  MacroTable* pp_macros;  /* object-like macro table filled by preprocess_run */
 };
 
 /* constructor/destructor methods for lexer */
@@ -56,4 +58,18 @@ int lexer_scan_pp(Lexer* lexer, Source* source);
 
 /* borrowed preprocessing token, NULL once the scan is exhausted */
 const Token* lexer_next_pp(Lexer* lexer);
+
+/*
+ * Install `tokens` (an owned array of owned tokens) as the current
+ * preprocessing token sequence and release the previous one.  Used by
+ * preprocess_run, which consumes the scan and produces the expanded sequence.
+ */
+void lexer_pp_take(Lexer* lexer, Token** tokens, size_t count);
+
+/*
+ * Classify every preprocessing token of the current scan as a C token
+ * (C99 6.4) in place: `cclass` and `is_keyword` are filled, adjacent tokens
+ * are never joined.  Returns 0 on success and -1 on a programming error.
+ */
+int lexer_classify(Lexer* lexer);
 #endif // LEXER_H_

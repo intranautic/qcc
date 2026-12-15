@@ -7,6 +7,21 @@
 #include "qcc/keyword.h"
 
 
+/*
+ * C token classes assigned by lexer_classify (C99 6.4).  The probe names of
+ * these classes are the stable lowercase names used by tests/pp_dump.c.
+ */
+typedef enum {
+  TOKEN_CLASS_NONE = 0,
+  TOKEN_CLASS_IDENT,
+  TOKEN_CLASS_NUMBER,
+  TOKEN_CLASS_CHAR,
+  TOKEN_CLASS_STRING,
+  TOKEN_CLASS_PUNCT,
+  TOKEN_CLASS_NEWLINE,
+  TOKEN_CLASS_OTHER
+} TokenClass;
+
 typedef struct token Token;
 struct token {
   enum {
@@ -130,6 +145,10 @@ struct token {
   int end_column;      /* physical column of phys_end */
   bool leading_space;  /* white space or a comment preceded this token */
   bool line_start;     /* first preprocessing token of its logical line */
+
+  /* --- C token classification, only set by lexer_classify --- */
+  int cclass;          /* TokenClass of this preprocessing token */
+  bool is_keyword;     /* identifier spelling is a C99 keyword */
 };
 
 /* token constructor/destructor methods */
@@ -146,5 +165,7 @@ void token_printlit(Token* token);
 const char* token_tostring(int kind);
 /* lowercase, stable probe name of a preprocessing token kind */
 const char* token_ppname(int kind);
+/* lowercase, stable probe name of a C token class (TokenClass) */
+const char* token_classname(int cclass);
 void token_dump(Token* token);
 #endif // TOKEN_H_

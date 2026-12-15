@@ -126,6 +126,19 @@ class Frontend(unittest.TestCase):
         self.check("/* open", mode="pp",
                    error="1:1: error: unterminated comment")
 
+    def test_macro(self):
+        # An object-like macro is replaced at the use site and the replacement
+        # is rescanned; `#undef` stops the replacement.
+        self.check("#define A B\n#define B 4\nA\n#undef A\nA", mode="pp",
+                   out=("3:1 number 4", "5:1 ident A"))
+        # Mutual recursion terminates: the name being replaced is disabled
+        # while its replacement list is rescanned.
+        self.check("#define A B\n#define B A\nA", mode="pp", out=("3:1 ident A",))
+        self.check("#define F(x) x\nF(1)", mode="pp",
+                   error="1:9: error: unsupported function macro")
+        self.check("#include \"x.h\"", mode="pp",
+                   error="1:2: error: unsupported directive")
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]] + sys.argv[1:])
