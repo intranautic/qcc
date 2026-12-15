@@ -22,6 +22,59 @@ implemented and update this to keep track of progress + todo.
   the parser. These frontend components all execute in the same pass due to
   the lexer and preprocessors incremental nature.
 
+## Driver
+
+Build with `make`. Code generation requires QBE on PATH and the system
+`cc` assembler and linker driver. The current target is x86-64 System V.
+
+```sh
+./qcc test.c                 # build a.out
+./a.out
+./qcc -Iinclude -c util.c    # build util.o
+./qcc main.c util.o -o app   # link sources, objects and static archives
+./qcc -S test.c              # write test.s
+./qcc -E test.c              # print preprocessed source
+./qcc -fsyntax-only test.c   # check syntax and types
+./qcc --dump-ast test.c      # print the syntax tree
+./qcc --dump-ir test.c       # print intermediate representation
+```
+
+Use `-v` to trace external commands and `-save-temps` or `--keep-temps`
+to retain intermediates in the reported temporary directories. Both
+`-o app` and `-oapp` work, as do `-I dir` and `-Idir`. Run `./qcc --help`
+for all options.
+
+### GCC-compatible options
+
+QCC uses its own frontend and QBE for ordinary C99 builds. Use `-std=c99`
+or `-x c` to request C99 or force C input, and `-x none` to resume extension
+detection. The native driver supports these controls:
+
+| Options | Behavior |
+| --- | --- |
+| `-###`, `-v` | Print a quoted plan without building, or trace commands during a build |
+| `-time`, `-pass-exit-codes` | Report elapsed subprocess times or return the highest failed phase status |
+| `-Wa,...`, `-Xassembler ARG` | Pass arguments through cc to the assembler |
+| `-Wl,...`, `-Xlinker ARG` | Pass arguments to the linker in input order |
+| `-pie`, `-shared` | Select the executable or shared library link mode |
+| `-B DIR`, `-no-canonical-prefixes` | Search DIR for QBE and pass toolchain prefix controls to cc |
+| `-dumpversion`, `--version` | Report the QCC version |
+
+**GCC compatibility mode** runs the entire command with the installed
+`gcc` when it requires GCC-specific frontend or pipeline behavior. This
+applies to C++ and assembly inputs, other language standards, `-Wp,...`,
+`-Xpreprocessor`, `-pipe`, `-save-temps=cwd`, `-save-temps=obj`, `-specs=`,
+`--sysroot=`, `-foffload=`, `--param`, and otherwise unhandled `-g`, `-f`,
+`-m`, `-O` and `-W` families. Use `-v` to see the selected compiler.
+These invocations require GCC and the relevant language or target components.
+QCC AST and IR dumps are available only in native mode.
+
+`-dumpmachine`, `-dumpspecs`, `-print-*`, `--target-help` and filtered
+`--help=` queries report the installed GCC toolchain's configuration.
+`-print-prog-name=qbe` uses QCC's own program search. Use `-v --help`
+for subprocess help. Available sysroot suffixes and offload targets depend
+on the host GCC build.
+
 ## Build
 
 To build the project run the following command.

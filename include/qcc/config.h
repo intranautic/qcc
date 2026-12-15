@@ -9,6 +9,7 @@
 /* what the driver should do with a parsed command line */
 typedef enum config_status {
   CONFIG_OK = 0,       /* inputs are parsed and ready to compile */
+  CONFIG_DUMP_VERSION,
   CONFIG_HELP,         /* --help or -h was requested */
   CONFIG_VERSION,      /* --version was requested */
   CONFIG_USAGE_ERROR,  /* usage problem, print config_usage on stderr */
@@ -17,8 +18,9 @@ typedef enum config_status {
 
 /* driver mode selected by command line options */
 typedef enum config_mode {
-  CONFIG_MODE_COMPILE = 0, /* no mode flag and no -o: AST dump */
-  CONFIG_MODE_LINK,        /* -o FILE without a stop mode: executable */
+  CONFIG_MODE_LINK = 0,    /* executable, defaults to a.out */
+  CONFIG_MODE_DUMP_AST,    /* --dump-ast */
+  CONFIG_MODE_SYNTAX,      /* -fsyntax-only */
   CONFIG_MODE_ASSEMBLY,    /* -S */
   CONFIG_MODE_OBJECT,      /* -c */
   CONFIG_MODE_PREPROCESS,  /* -E */
@@ -47,6 +49,18 @@ struct config {
   int dump_ir;
   /* --keep-temps */
   int keep_temps;
+  int verbose, dry_run, timing, pass_exit_codes;
+  int host, host_query;
+  const char *program_query;
+  const char *prefix;
+  /* Borrowed argv entries, kept in command-line order for each phase. */
+  char **as_args;
+  struct link_arg {
+    char *value;
+    size_t before_input;
+  } *ld_args;
+  size_t as_count, ld_count;
+  int *force_c;
 };
 
 /*
@@ -54,7 +68,7 @@ struct config {
  * never exits: every outcome is reported through status so the caller
  * decides what to print and how to exit.  Arguments are processed left to
  * right and the first decisive one wins.  "--" ends option parsing, "-"
- * (stdin), an unknown option, an option missing its argument and an empty
+ * (stdin without a language), an unknown option, an option missing its argument and an empty
  * input list are usage errors.  Recognized but unimplemented options are
  * reported as CONFIG_UNIMPLEMENTED.  Returns NULL only when memory runs
  * out.

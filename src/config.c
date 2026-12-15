@@ -8,7 +8,9 @@
 
 enum option_id {
   OPT_HELP, OPT_VERSION, OPT_DUMP_IR, OPT_KEEP_TEMPS, OPT_OBJECT,
-  OPT_ASSEMBLY, OPT_PREPROCESS, OPT_INCLUDE, OPT_OUTPUT
+  OPT_ASSEMBLY, OPT_PREPROCESS, OPT_INCLUDE, OPT_OUTPUT,
+  OPT_TIME, OPT_PASS, OPT_DRY, OPT_DUMP_VERSION,
+  OPT_AST, OPT_SYNTAX, OPT_VERBOSE, OPT_SAVE_TEMPS
 };
 
 static const struct opt {
@@ -20,6 +22,14 @@ static const struct opt {
 } OPTIONS[] = {
   {OPT_HELP, "--help", "-h", NULL, "Show this help and exit"},
   {OPT_VERSION, "--version", NULL, NULL, "Print the compiler version and exit"},
+  {OPT_TIME, "-time", NULL, NULL, "Time each subprocess"},
+  {OPT_PASS, "-pass-exit-codes", NULL, NULL, "Return the highest failing phase status"},
+  {OPT_DRY, "-###", NULL, NULL, "Quote and print commands without running them"},
+  {OPT_DUMP_VERSION, "-dumpversion", NULL, NULL, "Print the QCC version number"},
+  {OPT_AST, "--dump-ast", NULL, NULL, "Print the checked syntax tree"},
+  {OPT_SYNTAX, "-fsyntax-only", NULL, NULL, "Check syntax and types without emitting code"},
+  {OPT_VERBOSE, "-v", NULL, NULL, "Print version and tool commands to stderr"},
+  {OPT_SAVE_TEMPS, "-save-temps", NULL, NULL, "Keep and report intermediate files"},
   {OPT_DUMP_IR, "--dump-ir", NULL, NULL, "Dump intermediate representation"},
   {OPT_KEEP_TEMPS, "--keep-temps", NULL, NULL, "Keep temporary files"},
   {OPT_OBJECT, "-c", NULL, NULL, "Produce an object file without linking"},
@@ -125,18 +135,99 @@ static int seed_system_paths(Config* config) {
   return 0;
 }
 
+/* Driver options that need more than a single switch in the frontend.
+ * '=' and ',' take joined values. ARG also accepts a separate operand. */
+enum route { QUERY, HOST, ASSEMBLER, LINKER, BOTH, LANGUAGE, STANDARD };
+enum form { FLAG, JOINED, SEPARATE, ARG };
+static const struct driver_option {
+  const char *name;
+  enum form form;
+  enum route route;
+  const char *description;
+} DRIVER_OPTIONS[] = {
+  {"--target-help", FLAG, QUERY, "Display target and tool options"},
+  {"--help=", JOINED, QUERY, "Filter GCC help by class or attribute"},
+  {"-dumpspecs", FLAG, QUERY, "Print host toolchain specs"},
+  {"-dumpmachine", FLAG, QUERY, "Print the target triplet"},
+  {"-print-search-dirs", FLAG, QUERY, "List program and library paths"},
+  {"-print-libgcc-file-name", FLAG, QUERY, "Locate libgcc"},
+  {"-print-file-name=", JOINED, QUERY, "Locate a library"},
+  {"-print-prog-name=", JOINED, QUERY, "Locate a compiler component"},
+  {"-print-multiarch", FLAG, QUERY, "Print the multiarch triplet"},
+  {"-print-multi-directory", FLAG, QUERY, "Print the multilib directory"},
+  {"-print-multi-lib", FLAG, QUERY, "List multilib variants"},
+  {"-print-multi-os-directory", FLAG, QUERY, "Print the OS library directory"},
+  {"-print-sysroot", FLAG, QUERY, "Print the library sysroot"},
+  {"-print-sysroot-headers-suffix", FLAG, QUERY, "Print the header sysroot suffix"},
+  {"-Wa,", JOINED, ASSEMBLER, "Pass comma-separated assembler options"},
+  {"-Xassembler", SEPARATE, ASSEMBLER, "Pass one assembler argument"},
+  {"-Wl,", JOINED, LINKER, "Pass comma-separated linker options"},
+  {"-Xlinker", SEPARATE, LINKER, "Pass one linker argument"},
+  {"-pie", FLAG, LINKER, "Link a position-independent executable"},
+  {"-shared", FLAG, LINKER, "Link a shared library"},
+  {"-no-canonical-prefixes", FLAG, BOTH, "Keep relative toolchain prefixes"},
+  {"-std=", JOINED, STANDARD, "Select a language standard (native C99)"},
+  {"-x", ARG, LANGUAGE, "Select c, c++, assembler or none"},
+  {"-Wp,", JOINED, HOST, "Pass comma-separated preprocessor options"},
+  {"-Xpreprocessor", SEPARATE, HOST, "Pass one preprocessor argument"},
+  {"-foffload=", JOINED, HOST, "Select offloading targets"},
+  {"-save-temps=", JOINED, HOST, "Preserve intermediates in cwd or obj"},
+  {"-pipe", FLAG, HOST, "Pipe data between GCC stages"},
+  {"-specs=", JOINED, HOST, "Load a specs file"},
+  {"--sysroot=", JOINED, HOST, "Set header and library root"},
+  {"-B", ARG, BOTH, "Add a toolchain search prefix"},
+  {"--param", ARG, HOST, "Set a GCC parameter"},
+};
+
+static const struct driver_option *driver_option(const char *arg) {
+  for (size_t i = 0; i < sizeof DRIVER_OPTIONS / sizeof DRIVER_OPTIONS[0]; i++) {
+    const struct driver_option *opt = &DRIVER_OPTIONS[i];
+    size_t len = strlen(opt->name);
+    if (strncmp(arg, opt->name, len) != 0)
+      continue;
+    if (!arg[len] || opt->form == ARG || opt->form == JOINED)
+      return opt;
+  }
+  return NULL;
+}
+
+static int valid_help(const char *value) {
+  static const char *classes[] = {
+    "common", "optimizers", "params", "target", "warnings",
+    "joined", "separate", "undocumented"
+  };
+  for (;;) {
+    if (*value == '^')
+      value++;
+    size_t len = strcspn(value, ",");
+    size_t i = 0;
+    while (i < sizeof classes / sizeof classes[0] &&
+           (strlen(classes[i]) != len || strncmp(value, classes[i], len)))
+      i++;
+    if (i == sizeof classes / sizeof classes[0])
+      return 0;
+    if (!value[len])
+      return 1;
+    value += len + 1;
+  }
+}
+
 Config* config_parse(int argc, char** argv) {
   Config* config;
   size_t input_capacity = 0;
   size_t include_capacity = 0;
-  int no_more_options = 0;
+  int no_more_options = 0, force_c = 0;
   int i;
 
   config = (Config*)calloc(1, sizeof *config);
   if (!config)
     return NULL;
-  config->mode = CONFIG_MODE_COMPILE;
-  if (seed_system_paths(config) != 0) {
+  config->mode = CONFIG_MODE_LINK;
+  config->as_args = calloc(argc + 1, sizeof(char *));
+  config->ld_args = calloc(argc + 1, sizeof *config->ld_args);
+  config->force_c = calloc(argc + 1, sizeof(int));
+  if (!config->as_args || !config->ld_args || !config->force_c ||
+      seed_system_paths(config) != 0) {
     config_release(config);
     return NULL;
   }
@@ -147,12 +238,24 @@ Config* config_parse(int argc, char** argv) {
     const char* optarg = NULL;
 
     if (strcmp(arg, "-") == 0) {
-      /* stdin is not a supported input */
+      if (!no_more_options && (force_c || config->host)) {
+        config->host = 1;
+        if (push_input(config, &input_capacity, arg) != 0) {
+          config_release(config);
+          return NULL;
+        }
+        continue;
+      }
       config->status = CONFIG_USAGE_ERROR;
       return config;
     }
 
     if (no_more_options || arg[0] != '-') {
+      config->force_c[config->input_count] = force_c;
+      const char *ext = strrchr(arg, '.');
+      if (!force_c && ext && (!strcmp(ext, ".s") || !strcmp(ext, ".S") ||
+          !strcmp(ext, ".cpp") || !strcmp(ext, ".cc") || !strcmp(ext, ".cxx")))
+        config->host = 1;
       if (push_input(config, &input_capacity, arg) != 0) {
         config_release(config);
         return NULL;
@@ -165,13 +268,73 @@ Config* config_parse(int argc, char** argv) {
       continue;
     }
 
-    option = find_option(arg);
+    const struct driver_option *driver = driver_option(arg);
+    if (driver) {
+      const char *value = arg + strlen(driver->name);
+      int first = i;
+      if (driver->form != FLAG && !*value) {
+        if (driver->form == JOINED || i + 1 >= argc)
+          goto usage;
+        value = argv[++i];
+      }
+      switch (driver->route) {
+      case QUERY:
+        if (!strcmp(driver->name, "--help=") && !valid_help(value))
+          goto usage;
+        if (!strcmp(driver->name, "-print-prog-name="))
+          config->program_query = value;
+        config->host_query = 1;
+        break;
+      case LANGUAGE:
+        if (!strcmp(value, "c"))
+          force_c = 1;
+        else if (!strcmp(value, "none"))
+          force_c = 0;
+        else if (!strcmp(value, "c++") || !strcmp(value, "assembler") ||
+                 !strcmp(value, "assembler-with-cpp"))
+          config->host = 1;
+        else
+          goto usage;
+        break;
+      case STANDARD:
+        if (strcmp(value, "c99") && strcmp(value, "iso9899:1999"))
+          config->host = 1;
+        break;
+      case HOST:
+        config->host = 1;
+        break;
+      case BOTH:
+      case ASSEMBLER:
+      case LINKER:
+        if (!strcmp(driver->name, "-B") && !config->prefix)
+          config->prefix = value;
+        for (int j = first; j <= i; j++) {
+          if (driver->route != LINKER)
+            config->as_args[config->as_count++] = argv[j];
+          if (driver->route != ASSEMBLER)
+            config->ld_args[config->ld_count++] =
+              (struct link_arg){argv[j], config->input_count};
+        }
+      }
+      continue;
+    }
+
+    if ((arg[1] == 'I' || arg[1] == 'o') && arg[2]) {
+      option = find_option(arg[1] == 'I' ? "-I" : "-o");
+      optarg = arg + 2;
+    } else {
+      option = find_option(arg);
+    }
+    if (!option && strchr("gfmOW", arg[1])) {
+      config->host = 1;
+      continue;
+    }
     if (!option) {
       config->status = CONFIG_USAGE_ERROR;
       return config;
     }
 
-    if (option->argument) {
+    if (option->argument && !optarg) {
       /* the argument is consumed verbatim, never inspected */
       if (i + 1 >= argc) {
         config->status = CONFIG_USAGE_ERROR;
@@ -181,6 +344,17 @@ Config* config_parse(int argc, char** argv) {
     }
 
     switch (option->id) {
+    case OPT_TIME: config->timing = 1; break;
+    case OPT_PASS:
+      config->pass_exit_codes = 1;
+      config->as_args[config->as_count++] = argv[i];
+      config->ld_args[config->ld_count++] =
+        (struct link_arg){argv[i], config->input_count};
+      break;
+    case OPT_DRY: config->dry_run = 1; break;
+    case OPT_DUMP_VERSION:
+      config->status = CONFIG_DUMP_VERSION;
+      return config;
     case OPT_HELP:
       config->status = CONFIG_HELP;
       return config;
@@ -205,10 +379,13 @@ Config* config_parse(int argc, char** argv) {
       break;
     }
     case OPT_ASSEMBLY:
-      config->mode = CONFIG_MODE_ASSEMBLY;
+      if (config->mode != CONFIG_MODE_PREPROCESS && config->mode != CONFIG_MODE_SYNTAX)
+        config->mode = CONFIG_MODE_ASSEMBLY;
       break;
     case OPT_OBJECT:
-      config->mode = CONFIG_MODE_OBJECT;
+      if (config->mode != CONFIG_MODE_PREPROCESS &&
+          config->mode != CONFIG_MODE_ASSEMBLY && config->mode != CONFIG_MODE_SYNTAX)
+        config->mode = CONFIG_MODE_OBJECT;
       break;
     case OPT_PREPROCESS:
       config->mode = CONFIG_MODE_PREPROCESS;
@@ -217,18 +394,33 @@ Config* config_parse(int argc, char** argv) {
       config->mode = CONFIG_MODE_DUMP_IR;
       config->dump_ir = 1;
       break;
+    case OPT_AST:
+      config->mode = CONFIG_MODE_DUMP_AST;
+      break;
+    case OPT_SYNTAX:
+      if (config->mode != CONFIG_MODE_PREPROCESS)
+        config->mode = CONFIG_MODE_SYNTAX;
+      break;
+    case OPT_VERBOSE:
+      config->verbose = 1;
+      break;
+    case OPT_SAVE_TEMPS:
     case OPT_KEEP_TEMPS:
       config->keep_temps = 1;
       break;
     }
   }
 
-  if (config->mode == CONFIG_MODE_COMPILE && config->output)
-    config->mode = CONFIG_MODE_LINK;
-
-  if (config->input_count == 0)
+  if (config->host_query)
+    return config;
+  if (!config->input_count)
+    config->status = config->verbose ? CONFIG_VERSION : CONFIG_USAGE_ERROR;
+  if (config->output && (config->mode == CONFIG_MODE_DUMP_AST ||
+      (config->input_count > 1 && config->mode != CONFIG_MODE_LINK)))
     config->status = CONFIG_USAGE_ERROR;
-
+  return config;
+usage:
+  config->status = CONFIG_USAGE_ERROR;
   return config;
 }
 
@@ -240,6 +432,9 @@ void config_release(Config* config) {
   for (i = 0; i < config->input_count; i++)
     free(config->inputs[i]);
   free(config->inputs);
+  free(config->as_args);
+  free(config->ld_args);
+  free(config->force_c);
   for (i = 0; i < config->include_count; i++)
     free(config->include_paths[i]);
   free(config->include_paths);
@@ -256,7 +451,7 @@ void config_usage(FILE* out) {
 
 void config_help(FILE* out) {
   config_usage(out);
-  fputs("Without a mode or -o, qcc dumps the syntax tree.\n\nOptions:\n", out);
+  fputs("By default, qcc compiles and links inputs into a.out.\n\nOptions:\n", out);
   for (size_t i = 0; i < sizeof OPTIONS / sizeof OPTIONS[0]; i++) {
     const struct opt* opt = &OPTIONS[i];
     int width = fprintf(out, "  %s%s%s%s%s",
@@ -264,5 +459,14 @@ void config_help(FILE* out) {
       opt->argument ? " " : "", opt->argument ? opt->argument : "");
     fprintf(out, "%*s%s\n", width < 18 ? 18 - width : 1, "", opt->description);
   }
+  for (size_t i = 0; i < sizeof DRIVER_OPTIONS / sizeof DRIVER_OPTIONS[0]; i++) {
+    const struct driver_option *opt = &DRIVER_OPTIONS[i];
+    const char *arg = opt->form == FLAG ? "" :
+      opt->form == JOINED ? "VALUE" : " ARG";
+    fprintf(out, "  %s%-*s %s%s\n", opt->name, 32 - (int)strlen(opt->name),
+      arg, opt->description, opt->route == HOST ? " (GCC)" : "");
+  }
+  fputs("  GCC options select GCC for the entire invocation.\n", out);
+  fputs("  -g*, -f*, -m*, -O*, -W*, --param  Use GCC for host-specific options\n", out);
   fputs("  --              Treat remaining arguments as input files\n", out);
 }

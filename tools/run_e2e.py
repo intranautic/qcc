@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QCC = os.path.join(REPO, "qcc")
@@ -48,10 +49,163 @@ class E2E(unittest.TestCase):
             with self.subTest(fixture=name):
                 self.compile_run(src, name)
 
+    def test_default_executable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "test.c")
+            src.write_text("int main(void) { return 42; }\n")
+            overwrite = run([QCC, "test.c", "-o", "./test.c"], cwd=tmp)
+            self.assertNotEqual(overwrite.returncode, 0)
+            self.assertIn("also an input", overwrite.stderr)
+            result = run([QCC, "test.c"], cwd=tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((result.stdout, result.stderr), ("", ""))
+            self.assertEqual(run(["./a.out"], cwd=tmp).returncode, 42)
+            # A failed link must leave the last good executable intact.
+            src.write_text("int missing(void); int main(void) { return missing(); }\n")
+            failed = run([QCC, "test.c"], cwd=tmp)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("missing", failed.stderr)
+            self.assertEqual(run(["./a.out"], cwd=tmp).returncode, 42)
+
+    def test_multiple_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "main.c").write_text(
+                "int answer(void); int main(void) { return answer(); }\n")
+            Path(tmp, "answer.c").write_text("int answer(void) { return 37; }\n")
+            for args in (["-v", "main.c", "answer.c", "-oprog"],
+                         ["-c", "answer.c"], ["main.c", "answer.o", "-o", "prog"]):
+                with self.subTest(args=args):
+                    result = run([QCC, *args], cwd=tmp)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if "-v" in args:
+                        self.assertIn("qbe ", result.stderr)
+                        self.assertIn("cc ", result.stderr)
+                    if "-c" not in args:
+                        self.assertEqual(run(["./prog"], cwd=tmp).returncode, 37)
+                        Path(tmp, "prog").unlink()
+            bad = run([QCC, "-c", "main.c", "answer.c", "-o", "one.o"], cwd=tmp)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertFalse(Path(tmp, "one.o").exists())
+
+    def test_frontend_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "unit.c")
+            src.write_text("int answer(void) { return 42; }\n")
+            env = dict(os.environ, PATH="")
+            check = run([QCC, "-fsyntax-only", src.name], cwd=tmp, env=env)
+            self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertEqual(check.stdout, "")
+            ast = run([QCC, "--dump-ast", src.name], cwd=tmp, env=env)
+            self.assertEqual(ast.returncode, 0, ast.stderr)
+            self.assertIn("NODE_CONST 42", ast.stdout)
+            src.write_text("int bad(void) { return unknown; }\n")
+            bad = run([QCC, "-fsyntax-only", src.name], cwd=tmp, env=env)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("unknown", bad.stderr)
+            self.assertEqual(os.listdir(tmp), [src.name])
+
+    def test_driver_queries(self):
+        queries = [
+            "--target-help", "--help=common", "--help=warnings,^joined",
+            "--help=optimizers", "--help=params", "--help=target",
+            "-dumpspecs", "-dumpmachine", "-print-search-dirs",
+            "-print-libgcc-file-name", "-print-file-name=libgcc.a",
+            "-print-prog-name=as", "-print-multiarch", "-print-multi-directory",
+            "-print-multi-lib", "-print-multi-os-directory", "-print-sysroot",
+            "-print-sysroot-headers-suffix",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for query in queries:
+                with self.subTest(query=query):
+                    expected = run(["gcc", query], cwd=tmp)
+                    actual = run([QCC, query], cwd=tmp)
+                    self.assertEqual(actual.returncode, expected.returncode, actual.stderr)
+                    self.assertEqual(actual.stdout, expected.stdout)
+                    if expected.returncode:
+                        self.assertTrue(actual.stderr)
+            version = run([QCC, "-dumpversion"], cwd=tmp)
+            self.assertEqual(version.returncode, 0)
+            self.assertEqual("qcc " + version.stdout, run([QCC, "--version"]).stdout)
+            qbe = run([QCC, "-print-prog-name=qbe"], cwd=tmp)
+            self.assertTrue(os.path.samefile(qbe.stdout.strip(), shutil.which("qbe")))
+            verbose = run([QCC, "-v", "--help"], cwd=tmp)
+            self.assertEqual(verbose.returncode, 0, verbose.stderr)
+            self.assertIn("--dump-ast", verbose.stdout)
+            self.assertIn("cc1", verbose.stderr)
+
+    def test_phase_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "case.c").write_text("int main(void) { return 19; }\n")
+            args = ["-std=c99", "-pie", "-Wa,--noexecstack",
+                    "-Xassembler", "--fatal-warnings", "-Wl,-Map,link.map",
+                    "-Xlinker", "--as-needed", "-no-canonical-prefixes",
+                    "case.c", "-o", "my program"]
+            dry = run([QCC, "-###", *args], cwd=tmp, env=dict(os.environ, PATH=""))
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn('"qbe"', dry.stderr)
+            self.assertIn('"my program"', dry.stderr)
+            self.assertEqual(os.listdir(tmp), ["case.c"])
+            build = run([QCC, "-time", "-v", *args], cwd=tmp)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            self.assertIn("# qbe ", build.stderr)
+            self.assertEqual(build.stderr.count("# cc "), 2)
+            self.assertTrue(Path(tmp, "link.map").is_file())
+            self.assertEqual(run(["./my program"], cwd=tmp).returncode, 19)
+            lib = run([QCC, "-shared", "case.c", "-o", "libtest.so"], cwd=tmp)
+            self.assertEqual(lib.returncode, 0, lib.stderr)
+            self.assertIn("DYN", run(["readelf", "-h", "libtest.so"], cwd=tmp).stdout)
+
+    def test_phase_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("first", "second"):
+                Path(tmp, name + ".c").write_text("int main(void) { return 0; }\n")
+            stub = Path(tmp, "qbe")
+            stub.write_text("#!/bin/sh\ncase \"$*\" in *second.ssa*) exit 32;; esac\nexit 11\n")
+            stub.chmod(0o755)
+            args = ["-B", tmp, "first.c", "second.c"]
+            self.assertEqual(run([QCC, *args], cwd=tmp).returncode, 1)
+            result = run([QCC, "-pass-exit-codes", *args], cwd=tmp)
+            self.assertEqual(result.returncode, 32, result.stderr)
+            self.assertFalse(Path(tmp, "a.out").exists())
+
+    def test_host_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "case.c").write_text("int main(void) { return LEFT + RIGHT; }\n")
+            Path(tmp, "empty.specs").touch()
+            args = ["-Wp,-DLEFT=40", "-Xpreprocessor", "-DRIGHT=2",
+                    "-std=c11", "--sysroot=/", "-specs=empty.specs",
+                    "-foffload=disable", "-g", "-O2", "-Wall", "-fwrapv",
+                    "-m64", "--param", "max-inline-insns-single=20", "case.c"]
+            for flag in ("-pipe", "-save-temps=cwd", "-save-temps=obj"):
+                with self.subTest(flag=flag):
+                    build = run([QCC, flag, *args], cwd=tmp)
+                    self.assertEqual(build.returncode, 0, build.stderr)
+                    self.assertEqual(run(["./a.out"], cwd=tmp).returncode, 42)
+                    saved = list(Path(tmp).glob("*.s"))
+                    self.assertEqual(bool(saved), flag != "-pipe")
+                    for path in saved:
+                        path.unlink()
+
+    def test_language_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "source.o").write_text("int f(void) { return 7; }\n")
+            Path(tmp, "main.c").write_text("int f(void); int main(void) { return f(); }\n")
+            obj = run([QCC, "-c", "main.c"], cwd=tmp)
+            self.assertEqual(obj.returncode, 0, obj.stderr)
+            link = run([QCC, "-x", "c", "source.o", "-xnone", "main.o"], cwd=tmp)
+            self.assertEqual(link.returncode, 0, link.stderr)
+            self.assertEqual(run(["./a.out"], cwd=tmp).returncode, 7)
+            Path(tmp, "cpp").write_text("constexpr int f() { return 3; }\n")
+            Path(tmp, "asm").write_text(".text\n")
+            for lang, name in (("c++", "cpp"), ("assembler", "asm")):
+                result = run([QCC, "-x", lang, "-c", name], cwd=tmp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(Path(tmp, name + ".o").is_file())
+
     def test_modes(self):
         src = os.path.join(FIXTURES, "basic.c")
         with tempfile.TemporaryDirectory() as tmp:
-            e = run([QCC, "-E", src], cwd=tmp)
+            e = run([QCC, "-E", "-S", "-c", src], cwd=tmp)
             self.assertEqual(e.returncode, 0, e.stderr)
             self.assertIn("int fact", e.stdout)
             ir = run([QCC, "--dump-ir", src], cwd=tmp)

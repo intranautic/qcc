@@ -12,13 +12,36 @@ static Config* parse(char** argv, int argc) {
 }
 
 int main(void) {
+  /* Operand flags consume their argument even when it looks like an option. */
+  {
+    char* argv[] = {"qcc", "-Xassembler", "-v", "-Wl,--start-group", "a.o",
+                    "-Xlinker", "--end-group", "-x", "c", "b.o"};
+    Config* config = parse(argv, 10);
+    assert(config->status == CONFIG_OK && !config->verbose && !config->host);
+    assert(config->as_count == 2 && config->ld_count == 3);
+    assert(config->ld_args[0].before_input == 0);
+    assert(config->ld_args[2].before_input == 1);
+    assert(!config->force_c[0] && config->force_c[1]);
+    config_release(config);
+  }
+  {
+    char* missing[] = {"-B", "-Xassembler", "-Xlinker", "-Xpreprocessor",
+                       "-std=", "-save-temps=", "-specs=", "--sysroot=", "-Wl,"};
+    for (size_t i = 0; i < sizeof missing / sizeof missing[0]; i++) {
+      char* argv[] = {"qcc", "a.c", missing[i]};
+      Config* config = parse(argv, 3);
+      assert(config->status == CONFIG_USAGE_ERROR);
+      config_release(config);
+    }
+  }
+
   /* a single input file parses cleanly */
   {
     char* argv[] = {(char*)"qcc", (char*)"a.c"};
     Config* config = parse(argv, 2);
 
     assert(config->status == CONFIG_OK);
-    assert(config->mode == CONFIG_MODE_COMPILE);
+    assert(config->mode == CONFIG_MODE_LINK);
     assert(config->input_count == 1);
     assert(strcmp(config->inputs[0], "a.c") == 0);
     assert(config->inputs[0] != argv[1]); /* the config owns a copy */

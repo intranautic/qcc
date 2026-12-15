@@ -80,7 +80,8 @@ class Frontend(unittest.TestCase):
         self.assertEqual(help_result.returncode, 0)
         self.assertEqual(help_result.stderr, "")
         self.assertEqual(run("-h").stdout, help_result.stdout)
-        for flag in ("-h, --help", "--version", "--dump-ir", "--keep-temps",
+        for flag in ("-h, --help", "--version", "--dump-ast", "-fsyntax-only",
+                     "-v", "-save-temps", "--dump-ir", "--keep-temps",
                      "-c", "-S", "-E", "-I DIR", "-o FILE", "--"):
             self.assertRegex(help_result.stdout, r"(?m)^  " + re.escape(flag) + r" +\S")
 
@@ -124,6 +125,7 @@ class Frontend(unittest.TestCase):
             binary = PP_DUMP
         elif mode == "ast":
             binary = QCC
+            args = ("--dump-ast", *args)
         else:
             self.fail("unknown mode %r" % (mode,))
 
@@ -423,7 +425,7 @@ class Frontend(unittest.TestCase):
             path = os.path.join(tmp, CASE)
             with open(path, "w", newline="") as handle:
                 handle.write('#line 5 "renamed.c"\nint ;\n')
-            proc = subprocess.run([QCC, CASE], cwd=tmp, capture_output=True,
+            proc = subprocess.run([QCC, "-fsyntax-only", CASE], cwd=tmp, capture_output=True,
                                   text=True, timeout=TIMEOUT)
         self.assertGreater(proc.returncode, 0)
         self.assertIn("renamed.c:5:5: error: expected identifier", proc.stderr)
@@ -605,7 +607,7 @@ class Frontend(unittest.TestCase):
                 cwd=tmp, capture_output=True, text=True, timeout=TIMEOUT)
             self.assertEqual(gcc.returncode, 0, gcc.stderr)
             qcc = subprocess.run(
-                [QCC, "-I", "inc", "case.c"], cwd=tmp,
+                [QCC, "--dump-ast", "-Iinc", "case.c"], cwd=tmp,
                 capture_output=True, text=True, timeout=TIMEOUT)
             self.assertEqual(qcc.returncode, 0, qcc.stderr)
             self.assertEqual(qcc.stderr, "")
@@ -616,7 +618,7 @@ class Frontend(unittest.TestCase):
                 ["gcc", "-std=c99", "-fsyntax-only", "bad.c"],
                 cwd=tmp, capture_output=True, text=True, timeout=TIMEOUT)
             qcc_bad = subprocess.run(
-                [QCC, "bad.c"], cwd=tmp, capture_output=True, text=True,
+                [QCC, "-fsyntax-only", "bad.c"], cwd=tmp, capture_output=True, text=True,
                 timeout=TIMEOUT)
             self.assertNotEqual(gcc_bad.returncode, 0)
             _assert_clean_rejection(self, qcc_bad.stdout, qcc_bad.stderr)
