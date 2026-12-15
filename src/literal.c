@@ -134,9 +134,13 @@ static int literal_run(Token* first, Token** toks, size_t count, size_t* i,
       return pp_located_error(source, toks[j], problem);
     if (literal_append(first, toks[j]) != 0)
       return -1;
-    /* The gap newlines and the absorbed member all disappear. */
-    for (size_t k = *i + 1; k <= j; ++k)
+    /* The gap newlines and the absorbed member all disappear; clearing
+       each slot keeps the array free of dangling pointers even when a
+       later member turns out unsupported and conversion stops early. */
+    for (size_t k = *i + 1; k <= j; ++k) {
       token_destroy(toks[k]);
+      toks[k] = NULL;
+    }
     *i = j;
   }
   return 0;
@@ -148,30 +152,48 @@ int literal_convert(Token** toks, size_t count, Source* source) {
 
   size_t w = 0;
   size_t i = 0;
+  int status = 0;
   while (i < count) {
     Token* tok = toks[i];
-    if (!tok)
-      return -1;
-
-    if (tok->kind == TOKEN_PP_STRING) {
-      int status = literal_run(tok, toks, count, &i, source);
-      if (status != 0)
-        return status;
-    } else if (tok->kind == TOKEN_PP_CHARACTER) {
-      const char* problem = literal_problem(tok);
-      if (problem)
-        return pp_located_error(source, tok, problem);
+    if (!tok) {
+      /* an absorbed member leaves a hole; it is skipped, not copied */
+      ++i;
+      continue;
     }
 
+    if (tok->kind == TOKEN_PP_STRING) {
+      status = literal_run(tok, toks, count, &i, source);
+      if (status != 0)
+        break;
+    } else if (tok->kind == TOKEN_PP_CHARACTER) {
+      const char* problem = literal_problem(tok);
+      if (problem) {
+        status = pp_located_error(source, tok, problem);
+        break;
+      }
+    }
+
+    /* vacate the old slot so a shifted survivor never appears twice */
+    toks[i] = NULL;
     toks[w++] = tok;
     ++i;
   }
 
   /*
-   * Compaction shifted every survivor left, so the vacated slots are
-   * exactly the tail; NULLing them lets the caller trim its count.
+   * Fail-safe compaction before ANY exit (error or success): every
+   * surviving token sits exactly once at the front and the rest of the
+   * array is NULL, so the caller may safely walk it with an untrimmed
+   * count and the remaining tokens are each destroyed once.
    */
-  for (size_t k = w; k < count; ++k)
-    toks[k] = NULL;
-  return 0;
+  {
+    size_t out = 0;
+    for (size_t k = 0; k < count; ++k) {
+      Token* tok = toks[k];
+      if (!tok)
+        continue;
+      toks[k] = NULL;
+      toks[out++] = tok;
+    }
+  }
+  return status;
 }

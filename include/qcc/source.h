@@ -15,6 +15,13 @@ struct source {
   size_t size;
   int line;
 
+  /* #line state (6.10.4p4), per source: the presumed line of the next
+     logical line is its physical line plus `line_delta`, and `line_name`,
+     when set, is the owned file rename diagnostics and __FILE__ report.
+     `path` stays the borrowed opening name and is never renamed */
+  int line_delta;
+  char* line_name;
+
   /* phase 1+2 translation of `contents` (C99 5.1.1.2), see source_translate */
   char* logical;        /* owned, NUL terminated logical character sequence */
   size_t logical_size;  /* number of logical characters, excluding the NUL */

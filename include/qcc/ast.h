@@ -131,6 +131,8 @@ struct node {
   int column;
   int end_line;
   int end_column;
+  /* borrowed source the construct was spelled in, for diagnostics */
+  Source* origin;
   /* next sibling in an ordered list; a node belongs to at most one list */
   Node* next;
 

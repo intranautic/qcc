@@ -99,6 +99,9 @@ static void rewrite_use_site(Token** items, size_t first, size_t after,
     produced->column = at->column;
     produced->end_line = at->end_line;
     produced->end_column = at->end_column;
+    /* produced tokens keep the use site's provenance: diagnostics on
+       them must name the file that spelled them */
+    produced->origin = at->origin;
     produced->leading_space = false;
     produced->line_start = false;
   }
@@ -121,7 +124,11 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
   Token* tok = NULL;
 
   if (!strcmp(name, "__LINE__")) {
-    snprintf(text, sizeof text, "%d", at->line);
+    /* the spelling reports the presumed line (6.10.4): the #line delta
+       of the file applies to __LINE__ itself, while the driver adjusts
+       the result token's line fields separately */
+    int presumed = at->line + (at->origin ? at->origin->line_delta : 0);
+    snprintf(text, sizeof text, "%d", presumed);
     tok = token_create_pp(TOKEN_PP_NUMBER, text, strlen(text));
   } else if (!strcmp(name, "__STDC__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
@@ -130,9 +137,11 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
   } else if (!strcmp(name, "__STDC_HOSTED__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__FILE__")) {
-    /* a token of a spliced header names its own file (6.10.8) */
+    /* a token of a spliced header names its own file (6.10.8); a #line
+       rename is the presumed file (6.10.4p3) */
     const Source* home = at->origin ? at->origin : lexer->pp_source;
-    const char* path = home ? home->path : "";
+    const char* path =
+      home ? (home->line_name ? home->line_name : home->path) : "";
     size_t n = strlen(path);
     char* quoted = malloc(2 * n + 3);
     if (!quoted)
@@ -173,6 +182,8 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at) {
 
   if (!tok)
     return -1;
+  /* a predefined value keeps the use site's provenance */
+  tok->origin = at->origin;
   if (pp_token_list_push(out, tok) != 0) {
     token_destroy(tok);
     return -1;
@@ -239,6 +250,7 @@ static Token* stringize_argument(const PpTokenList* arg, const Token* hash) {
   string->end_column = hash->end_column;
   string->leading_space = hash->leading_space;
   string->line_start = hash->line_start;
+  string->origin = hash->origin;
   return string;
 }
 
@@ -256,6 +268,7 @@ static Token* paste_token(const Token* left, const char* combined,
   pasted->end_column = left->end_column;
   pasted->leading_space = left->leading_space;
   pasted->line_start = left->line_start;
+  pasted->origin = left->origin;
   return pasted;
 }
 
@@ -367,6 +380,9 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
   Token** rep = macro->replacement;
   size_t rcount = macro->count;
   size_t k = 0;
+  /* the token before a ## was an empty argument (6.10.3.3): it leaves a
+     placemarker that deletes the paste instead of pasting onto it */
+  bool left_placemarker = false;
 
   while (k < rcount) {
     const Token* t = rep[k];
@@ -381,6 +397,7 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         token_destroy(string);
         return -1;
       }
+      left_placemarker = false;
       k += 2;
       continue;
     }
@@ -395,6 +412,7 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         right_arg = &raw_args[p];
         if (right_arg->count == 0) {
           /* an empty argument is deleted together with the ## */
+          left_placemarker = false;
           k += 2;
           continue;
         }
@@ -403,8 +421,9 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         right_spelling = right->spelling;
       }
 
-      if (subst->count == 0) {
-        /* the left operand was an empty argument: only the right remains */
+      if (left_placemarker) {
+        /* the left operand was an empty argument: its placemarker
+           deletes the paste and only the right operand remains */
         if (right_arg) {
           for (size_t m = 0; m < right_arg->count; ++m)
             if (push_copy(subst, right_arg->items[m]) != 0)
@@ -412,6 +431,7 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         } else if (push_copy(subst, right) != 0) {
           return -1;
         }
+        left_placemarker = false;
         k += 2;
         continue;
       }
@@ -447,6 +467,7 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         for (size_t m = 1; m < right_arg->count; ++m)
           if (push_copy(subst, right_arg->items[m]) != 0)
             return -1;
+      left_placemarker = false;
       k += 2;
       continue;
     }
@@ -454,18 +475,29 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
     if (macro_param_index(macro, t, &p)) {
       /* a parameter followed by ## carries its raw spelling, every other
          occurrence the fully prescanned argument (6.10.3.1) */
-      PpTokenList* src
-        = (k + 1 < rcount && pp_is_paste_token(rep[k + 1])) ? &raw_args[p]
-                                                            : &expanded[p];
-      for (size_t m = 0; m < src->count; ++m)
-        if (push_copy(subst, src->items[m]) != 0)
-          return -1;
+      if (k + 1 < rcount && pp_is_paste_token(rep[k + 1])) {
+        if (raw_args[p].count == 0) {
+          /* the empty argument is the placemarker before the ## */
+          left_placemarker = true;
+          ++k;
+          continue;
+        }
+        for (size_t m = 0; m < raw_args[p].count; ++m)
+          if (push_copy(subst, raw_args[p].items[m]) != 0)
+            return -1;
+      } else {
+        for (size_t m = 0; m < expanded[p].count; ++m)
+          if (push_copy(subst, expanded[p].items[m]) != 0)
+            return -1;
+      }
+      left_placemarker = false;
       ++k;
       continue;
     }
 
     if (push_copy(subst, t) != 0)
       return -1;
+    left_placemarker = false;
     ++k;
   }
   return 0;
@@ -570,6 +602,53 @@ done:
   return status;
 }
 
+/*
+ * Paste the ## operators of an object-like replacement list (6.10.3.3):
+ * the operands are plain replacement tokens, a chain pastes left to
+ * right, and the result carries the left operand's site.  A ## at an
+ * edge is diagnosed when the macro is defined.  Returns 0, a positive
+ * status after a located diagnostic, or -1 when out of memory.
+ */
+static int paste_object_replacement(Lexer* lexer, const Macro* macro,
+  PpTokenList* out) {
+  Source* source = lexer->pp_source;
+  for (size_t k = 0; k < macro->count; ++k) {
+    const Token* t = macro->replacement[k];
+    if (pp_is_paste_token(t) && out->count > 0 && k + 1 < macro->count) {
+      const Token* right = macro->replacement[k + 1];
+      Token* left = out->items[out->count - 1];
+      size_t left_length = strlen(left->spelling);
+      size_t right_length = strlen(right->spelling);
+      char* combined = malloc(left_length + right_length + 1);
+      if (!combined)
+        return -1;
+      memcpy(combined, left->spelling, left_length);
+      memcpy(combined + left_length, right->spelling, right_length);
+      combined[left_length + right_length] = '\0';
+      int kind = TOKEN_PP_OTHER;
+      if (!lexer_pp_single_token(combined, left_length + right_length,
+          &kind)) {
+        int status = pp_located_error(source, t,
+          "macro paste does not form a valid preprocessing token");
+        free(combined);
+        return status;
+      }
+      Token* pasted = paste_token(left, combined, left_length + right_length,
+        kind);
+      free(combined);
+      if (!pasted)
+        return -1;
+      token_destroy(left);
+      out->items[out->count - 1] = pasted;
+      ++k;
+      continue;
+    }
+    if (push_copy(out, t) != 0)
+      return -1;
+  }
+  return 0;
+}
+
 int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
   const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth) {
   Source* source = lexer->pp_source;
@@ -618,8 +697,26 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
       PpHideSet node = { macro->name, set };
       size_t first = out->count;
       size_t ignored = 0;
-      int sub = expand_range(lexer, macro->replacement, 0, macro->count,
-        &node, out, &ignored, depth + 1);
+      /* an object-like replacement pastes its ## before the rescan
+         (6.10.3.3); the operands are plain replacement tokens */
+      bool pastes = false;
+      for (size_t k = 0; k < macro->count; ++k)
+        if (pp_is_paste_token(macro->replacement[k])) {
+          pastes = true;
+          break;
+        }
+      int sub;
+      if (pastes) {
+        PpTokenList joined = { NULL, 0, 0 };
+        sub = paste_object_replacement(lexer, macro, &joined);
+        if (sub == 0)
+          sub = expand_range(lexer, joined.items, 0, joined.count,
+            &node, out, &ignored, depth + 1);
+        pp_token_list_destroy(&joined);
+      } else {
+        sub = expand_range(lexer, macro->replacement, 0, macro->count,
+          &node, out, &ignored, depth + 1);
+      }
       if (sub != 0)
         return sub;
       rewrite_use_site(out->items, first, out->count, tok);
