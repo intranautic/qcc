@@ -1,0 +1,175 @@
+# Implementation Plan: IR Lowering and SSA Construction
+
+**Track ID:** ir-ssa_20261214
+**Spec:** [spec.md](./spec.md)
+**Created:** 2026-12-14
+**Status:** [ ] Not Started
+
+## Overview
+
+Build the middle end in five independently verifiable phases: an IR data
+model with a textual dump, AST-to-IR lowering, CFG construction, Braun-style
+SSA construction, then CLI integration and the full gate. The track is blocked
+on the declarator/type-model raise; Phase 0 exists only to confirm that
+prerequisite and is not implementation work.
+
+Module ownership: IR data model and printer in `include/qcc/llir.h` and
+`src/llir.c`; CFG in `include/qcc/cfg.h` and `src/cfg.c`; SSA in
+`include/qcc/ssa.h` and `src/ssa.c`; lowering entry point and wiring in
+`src/unit.c` and `src/main.c`. No new module is added unless an existing file
+passes ~1600 lines.
+
+## Phase 0: Prerequisite Gate
+
+Confirm the declarator/type-model raise has landed before any lowering work.
+
+### Tasks
+
+- [ ] Task 0.1: Confirm `docs/superpowers/plans/2026-12-14-declarators.md` is
+      fully implemented on the working branch: multi-token specifiers with
+      `long long`, pointer declarators, storage classes, `sizeof`,
+      `has_prototype`, statement validation, recorded spec types on AST nodes.
+- [ ] Task 0.2: Record the green gate evidence for that plan (exact commands
+      and exit codes) in this track's notes; if it is not green, stop the
+      track and report the gap instead of starting Phase 1.
+
+### Verification
+
+- [ ] Prerequisite gate evidence recorded; AST nodes expose recorded spec
+      types and jump-statement validation.
+
+## Phase 1: IR Data Model and Printer
+
+Define the QBE-shaped three-address IR and a textual dump, with no lowering
+yet.
+
+### Tasks
+
+- [ ] Task 1.1: Replace the stub in `include/qcc/llir.h` with the IR data
+      model: module, function, basic block, instruction, value and type
+      (integer widths `w`/`l`, pointer, plus the widths QBE needs later),
+      with documented ownership rules.
+- [ ] Task 1.2: Implement the builder API in `src/llir.c`: new function, new
+      block, new temporary, append instruction, set terminator, plus a single
+      teardown path that frees a whole module.
+- [ ] Task 1.3: Implement the textual printer (QBE-like syntax: typed
+      temporaries, labelled blocks, explicit terminators) and a module-level
+      dump entry point.
+- [ ] Task 1.4: Add a `tools/run_tests.py` selection that builds small IR
+      modules by hand, prints them and asserts the exact text, including
+      teardown under error paths.
+
+### Verification
+
+- [ ] `make -B` exits 0; the new IR selection passes; `make tests` and the
+      `./qcc test.c` smoke test are unchanged and green.
+
+## Phase 2: AST-to-IR Lowering
+
+Lower a checked AST into the IR for the supported subset, function by
+function, without SSA or CFG analysis yet.
+
+### Tasks
+
+- [ ] Task 2.1: Lower functions: prototype parameters, locals, storage
+      classes and the type mapping from the LP64 target profile; address-never-
+      taken locals become IR values, address-taken locals and static objects
+      stay in memory.
+- [ ] Task 2.2: Lower expressions: constants, identifiers, binary and unary
+      operators, assignment, ternary, casts, folded `sizeof`, pointer
+      address-of and dereference, and calls.
+- [ ] Task 2.3: Lower statements: blocks, `if`/`else`, `while`, `for`, `do`,
+      `return` and expression statements.
+- [ ] Task 2.4: Lower jumps: `break`, `continue`, labels with `goto`, and
+      `switch`/`case`/`default` into blocks with explicit terminators.
+- [ ] Task 2.5: Reject every unsupported construct (arrays, aggregates, enums,
+      `typedef`, function pointers, qualifiers, floating point, variadics)
+      with a located `path:line:column: error:` diagnostic and zero stdout
+      bytes; never emit a partial module.
+- [ ] Task 2.6: Add lowering fixtures to `tools/run_tests.py`: one per
+      construct family, asserting IR text, plus reject fixtures asserting the
+      diagnostics contract.
+
+### Verification
+
+- [ ] `make -B` and `make tests` exit 0; every supported fixture lowers to the
+      expected IR text; every unsupported fixture rejects with zero stdout
+      bytes; frontend suite shows no regression.
+
+## Phase 3: CFG Construction
+
+Turn a lowered function into a control-flow graph of basic blocks with
+explicit terminators and edges.
+
+### Tasks
+
+- [ ] Task 3.1: Define the CFG structure in `include/qcc/cfg.h` and
+      `src/cfg.c`: blocks, terminators, successor and predecessor edges, entry
+      block, and a teardown path.
+- [ ] Task 3.2: Build the CFG from the lowered function and normalize it:
+      single entry, no unreachable orphan blocks, every block ends in exactly
+      one terminator.
+- [ ] Task 3.3: Add a CFG dump (blocks with their predecessors and
+      terminators) and tests asserting edges and reachability for loops,
+      `switch`, `goto` and early `return`.
+
+### Verification
+
+- [ ] `make -B` and `make tests` exit 0; CFG tests assert successor and
+      predecessor symmetry and full reachability from the entry block.
+
+## Phase 4: SSA Construction
+
+Convert the CFG to SSA form with Braun et al. simple construction.
+
+### Tasks
+
+- [ ] Task 4.1: Implement `src/ssa.c` and `include/qcc/ssa.h`: sealed-block
+      handling, incomplete phis, phi insertion and variable renaming in one
+      walk, with no dominance-frontier pre-pass.
+- [ ] Task 4.2: Implement dominance computation and a verification routine
+      that checks every use is dominated by its definition; expose it for
+      tests.
+- [ ] Task 4.3: Add SSA tests: phi placement on loops and branches, renaming
+      through `switch` and `goto`, dominance property asserted on every
+      fixture, and address-taken objects confirmed not promoted.
+
+### Verification
+
+- [ ] `make -B` and `make tests` exit 0; the dominance verifier passes on
+      every SSA fixture; no non-SSA definition survives in a promoted
+      variable.
+
+## Phase 5: Integration and Gate
+
+Wire the middle end into the compiler driver and run the full gate.
+
+### Tasks
+
+- [ ] Task 5.1: Add `--dump-ir` to the driver in `src/main.c`; with no flag
+      the output stays the AST dump, byte-for-byte.
+- [ ] Task 5.2: Run lowering, CFG construction and SSA after `semantics_check`
+      in `src/unit.c`, preserving the failure contract: on any error, nothing
+      on stdout, located diagnostic on stderr, positive exit status.
+- [ ] Task 5.3: Run the full gate: `make -B`, `make tests`,
+      `./scripts/verify_frontend.sh`, the `./qcc test.c` smoke test, the
+      separately built `tests/test_hashmap.c`, and an ASAN+UBSAN build over
+      the new modules; record exact commands and exit codes.
+- [ ] Task 5.4: Document the IR and the `--dump-ir` flag in `docs/` with the
+      supported subset and the rejected constructs.
+
+### Verification
+
+- [ ] All gate commands exit 0 with no frontend regression; sanitizer build
+      reports zero issues; documentation matches the implemented behaviour.
+
+## Final Verification
+
+- [ ] All acceptance criteria in [spec.md](./spec.md) met
+- [ ] Tests passing (`make -B`, `make tests`, `verify_frontend.sh`, smoke)
+- [ ] Documentation updated
+- [ ] Ready for review
+
+---
+
+_Generated by Conductor. Tasks will be marked [~] in progress and [x] complete._

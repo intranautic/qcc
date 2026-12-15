@@ -1,0 +1,41 @@
+{
+  "status": "complete",
+  "project_type": "brownfield",
+  "current_section": "complete",
+  "current_question": 0,
+  "completed_sections": [
+    "product",
+    "guidelines",
+    "tech_stack",
+    "workflow",
+    "styleguides"
+  ],
+  "answers": {
+    "product_q1_project_name": "qcc",
+    "product_q2_description": "A C compiler written from scratch in C99: lexer, preprocessor, parser, semantics and type checking are implemented; IR lowering, SSA, optimization and x86 code generation are still stubs.",
+    "product_q3_problem": "Existing compilers are large and hard to modify; qcc gives a small, fully owned toolchain where IR, optimization and codegen can be changed for research.",
+    "product_q4_users": "The author and other compiler developers experimenting with IR, SSA and optimization passes.",
+    "product_q5_goals": "1) Finish the pipeline: IR lowering, SSA, optimization, x86 codegen. 2) Verify each phase with its own tests. 3) Keep the code small and readable.",
+    "guidelines_q1_voice": "Professional and technical: precise, spec-oriented wording; no fluff; assumes C and compiler knowledge.",
+    "guidelines_q2_principles": "Correctness and verifiability over speed; minimal diffs and no drive-by churn; no hidden state or faked behavior. Readable, well-commented code and good diagnostics for users of the compiler.",
+    "tech_stack_q1_languages": "C99 (gcc 16.2.1, -std=c99 -D_DEFAULT_SOURCE, GNU Make 4.4.1) for the compiler; Python 3.14 for tools/run_tests.py only; QBE (installed at /usr/bin/qbe; targets amd64_sysv default, amd64_apple, amd64_win, arm64, arm64_apple, rv64) as the backend.",
+    "tech_stack_q2_rest": "No frontend framework (CLI only), no database, no web backend; backend is QBE; built and run locally on Linux x86-64.",
+    "workflow_q1_tdd": "Flexible - tests recommended for complex logic, not required before implementation.",
+    "workflow_q2_commits": "Conventional Commits (feat:, fix:, refactor:, etc.).",
+    "workflow_q3_review": "Optional / self-review OK; no mandatory review gate.",
+    "workflow_q4_verification": "No manual verification checkpoints. Verification is automated: make tests (tools/run_tests.py) and the ./qcc test.c smoke test with output inspection.",
+    "styleguides_q1_languages": "Skipped: no style guides generated.",
+    "styleguides_q2_conventions": "Not asked: no style guides requested. No lint or format config files exist in the repo.",
+    "backend_conflict_resolution": "QBE is the backend. Goal 1 in product.md is rewritten as QBE code generation; src/x86_backend.c and src/x86_regalloc.c are recorded as legacy placeholder stubs."
+  },
+  "files_created": [
+    "index.md",
+    "product.md",
+    "product-guidelines.md",
+    "tech-stack.md",
+    "workflow.md",
+    "tracks.md"
+  ],
+  "started_at": "2026-12-14T00:00:00Z",
+  "last_updated": "2026-12-15T04:30:18.234202+00:00"
+}
