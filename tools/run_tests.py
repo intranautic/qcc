@@ -145,6 +145,41 @@ class Frontend(unittest.TestCase):
         self.check("#include \"x.h\"", mode="pp",
                    error="1:2: error: cannot open include file")
 
+    def test_lit(self):
+        # Adjacent string literals concatenate at classification (C99
+        # 5.1.1.2 phase 7); whitespace, newlines and comments between the
+        # pieces do not keep them apart.
+        self.check('"a" "b"', mode="pp", out=('1:1 string "ab"',))
+        self.check('"a" "b" "c"', mode="pp", out=('1:1 string "abc"',))
+        self.check('"a"\n"b"', mode="pp", out=('1:1 string "ab"',))
+        # A piece produced by macro expansion joins the same way.
+        self.check('#define S "ab"\nS "cd"', mode="pp",
+                   out=('2:1 string "abcd"',))
+        self.check('"a" /* c */ "b"', mode="pp", out=('1:1 string "ab"',))
+        # Anything else between the strings keeps them separate.
+        self.check('"a" x "b"', mode="pp",
+                   out=('1:1 string "a"', '1:5 ident x', '1:7 string "b"'))
+        self.check('"a" \'b\' "c"', mode="pp",
+                   out=('1:1 string "a"', "1:5 char 'b'", '1:9 string "c"'))
+        # Wide literals are diagnosed, alone or inside a concatenation.
+        self.check('L"a" "b"', mode="pp",
+                   error="1:1: error: unsupported wide string literal")
+        self.check('"a" L"b"', mode="pp",
+                   error="1:5: error: unsupported wide string literal")
+        self.check("L'a'", mode="pp",
+                   error="1:1: error: unsupported literal form")
+        # A UCN or an unrecognized escape is rejected without value folding.
+        self.check('"\\u00e9"', mode="pp",
+                   error="1:1: error: unsupported literal form")
+        self.check('"a\\qb"', mode="pp",
+                   error="1:1: error: unsupported literal form")
+        self.check('"\\x"', mode="pp",
+                   error="1:1: error: unsupported literal form")
+        # The supported escapes pass through with their spelling unchanged.
+        self.check('"a\\tb\\x41\\101"', mode="pp",
+                   out=('1:1 string "a\\tb\\x41\\101"',))
+        self.check("'\\n'", mode="pp", out=("1:1 char '\\n'",))
+
     def test_fn(self):
         # Function-like macro expansion (C99 6.10.3): arguments are
         # collected between balanced parentheses, fully expanded before
@@ -431,7 +466,8 @@ class Frontend(unittest.TestCase):
         self.check('#include "f.h"\nint main(void){return 0;}',
                    mode="ast", files={"f.h": "int f(void){return 1;}"},
                    out=("NODE_FUNCTION f", "NODE_FUNCTION main"))
-        # __DATE__ and __TIME__ assert shape, not value.
+        # __DATE__ and __TIME__ assert shape, not value; phase 7
+        # concatenates the two adjacent strings across the newline.
         ensure_probe()
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, CASE)
@@ -446,11 +482,10 @@ class Frontend(unittest.TestCase):
             "expected status zero\nstdout:\n%s\nstderr:\n%s"
             % (proc.stdout, proc.stderr))
         lines = proc.stdout.splitlines()
-        self.assertEqual(len(lines), 2, proc.stdout)
+        self.assertEqual(len(lines), 1, proc.stdout)
         self.assertRegex(
-            lines[0], r'^1:1 string "[A-Z][a-z][a-z] .. [0-9]{4}"$')
-        self.assertRegex(
-            lines[1], r'^2:1 string "[0-9]{2}:[0-9]{2}:[0-9]{2}"$')
+            lines[0],
+            r'^1:1 string "[A-Z][a-z][a-z] .. [0-9]{4}[0-9]{2}:[0-9]{2}:[0-9]{2}"$')
 
     def test_smoke(self):
         # The repository smoke fixture, checked for the nested nodes in order.

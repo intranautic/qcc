@@ -978,6 +978,18 @@ int lexer_classify(Lexer* lexer) {
     }
   }
 
+  /*
+   * Literal conversion runs after per-token classification (C99 5.1.1.2
+   * phase 7): adjacent string literals concatenate into the first token,
+   * and consumed tokens leave NULL holes that form the array tail.
+   */
+  int converted =
+      literal_convert(lexer->pp_tokens, lexer->pp_count, lexer->pp_source);
+  if (converted != 0)
+    return converted;
+  while (lexer->pp_count > 0 && !lexer->pp_tokens[lexer->pp_count - 1])
+    --lexer->pp_count;
+
   return 0;
 }
 
