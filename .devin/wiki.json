@@ -1,0 +1,279 @@
+{
+  "repo_notes": [
+    {
+      "content": ""
+    }
+  ],
+  "pages": [
+    {
+      "title": "Overview",
+      "purpose": "Introduce QCC (Quick C Compiler), its goals of being self-hosting and ISO C99 compliant, current development status, and high-level architecture",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Getting Started",
+      "purpose": "Guide users through building, installing, and running QCC for the first time",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Building from Source",
+      "purpose": "Detailed instructions for compiling QCC using the Makefile, including debug builds and formatting",
+      "parent": "Getting Started",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Running the Compiler",
+      "purpose": "How to use the qcc executable, command-line interface, and basic compilation workflow",
+      "parent": "Getting Started",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Architecture Overview",
+      "purpose": "Explain the overall system architecture, compilation pipeline stages, and how major components interact",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Compilation Pipeline",
+      "purpose": "Detailed walkthrough of the compilation stages from source file to AST: source management, lexical analysis, parsing, semantic analysis",
+      "parent": "Architecture Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Translation Units",
+      "purpose": "How QCC manages translation units, the Unit abstraction, and orchestration of compilation phases",
+      "parent": "Architecture Overview",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Lexical Analysis",
+      "purpose": "Complete guide to tokenization: how source code is transformed into a stream of tokens",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Lexer Implementation",
+      "purpose": "Deep dive into the lexer architecture: token recognition, keyword handling, operator classification, and lexical error handling",
+      "parent": "Lexical Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Token Representation",
+      "purpose": "Token data structure, token kinds taxonomy, value storage, and lifecycle management",
+      "parent": "Lexical Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Source File Management",
+      "purpose": "How source files are loaded, buffered, and tracked during lexical analysis",
+      "parent": "Lexical Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Syntactic Analysis",
+      "purpose": "Overview of parsing: transforming token streams into abstract syntax trees using recursive descent",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Parser Design",
+      "purpose": "Comprehensive documentation of the recursive descent parser: expression precedence, statement parsing, declaration handling, and error recovery",
+      "parent": "Syntactic Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Abstract Syntax Tree",
+      "purpose": "AST node structure, node kinds taxonomy, and tree manipulation operations (dump, destroy, fold)",
+      "parent": "Syntactic Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Semantic Analysis",
+      "purpose": "Overview of semantic checking: symbol resolution, type checking, and scope management",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Symbol Table System",
+      "purpose": "Symbol and scope management: hierarchical scope structure, symbol lookup, and namespace handling",
+      "parent": "Semantic Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Type System",
+      "purpose": "Type representation, primitive types, derived types (pointers, arrays, functions), type checking operations, and type conversions",
+      "parent": "Semantic Analysis",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Core Data Structures",
+      "purpose": "Reusable data structures that form the foundation of the compiler",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Hashmap Implementation",
+      "purpose": "Hash table data structure: FNV-1a hashing, linear probing collision resolution, dynamic resizing, and tombstone deletion",
+      "parent": "Core Data Structures",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "List Implementation",
+      "purpose": "Generic singly-linked list: operations for insertion, removal, stack operations (push/pop), and traversal",
+      "parent": "Core Data Structures",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Infrastructure and Utilities",
+      "purpose": "Supporting systems that provide cross-cutting functionality",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Logging System",
+      "purpose": "Logger architecture: log levels, sink registration, formatted output, and error handling",
+      "parent": "Infrastructure and Utilities",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Preprocessor and Macros",
+      "purpose": "Macro definitions, preprocessor directives, and integration with lexical analysis",
+      "parent": "Infrastructure and Utilities",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Development Guide",
+      "purpose": "Information for developers contributing to QCC",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Build System",
+      "purpose": "Makefile structure, compilation flags, targets (all, clean, debug, format), and dependency management",
+      "parent": "Development Guide",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Testing Framework",
+      "purpose": "Unit testing infrastructure, test organization, and running tests",
+      "parent": "Development Guide",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Advanced Topics",
+      "purpose": "Additional systems and future development areas",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    },
+    {
+      "title": "Configuration and Intermediate Representation",
+      "purpose": "Configuration management and LLIR (Low-Level Intermediate Representation) for future backend development",
+      "parent": "Advanced Topics",
+      "page_notes": [
+        {
+          "content": ""
+        }
+      ]
+    }
+  ]
+}
