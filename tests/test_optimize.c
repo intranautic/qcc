@@ -1,4 +1,5 @@
 #include "qcc/optimize.h"
+#include "qcc/alloc.h"
 #include "qcc/cfg.h"
 #include "qcc/ssa.h"
 
@@ -724,6 +725,80 @@ static void test_ctx_pass_registry(void) {
   ir_module_destroy(m);
 }
 
+static void test_checked_allocations(void) {
+  size_t out = 0;
+  size_t max = (size_t)-1;
+  assert(qcc_size_mul(max, 2, &out) < 0);
+  assert(qcc_size_mul(4, 8, &out) == 0 && out == 32);
+  assert(qcc_size_add(max, 1, &out) < 0);
+  assert(qcc_size_add(10, 20, &out) == 0 && out == 30);
+  assert(qcc_calloc_array(max, 2) == NULL);
+  assert(qcc_malloc_array(max, 2) == NULL);
+  assert(qcc_realloc_array(NULL, max, 2) == NULL);
+  void *p = qcc_calloc_array(16, sizeof(size_t));
+  assert(p != NULL);
+  memset(p, 0, 16 * sizeof(size_t));
+  p = qcc_realloc_array(p, 32, sizeof(size_t));
+  assert(p != NULL);
+  free(p);
+}
+
+static void test_large_cfg_and_sparse_frontiers(void) {
+  enum { BLOCKS = 512 };
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "chain", IR_W);
+  IrBlock *entry = ir_block(f, "b0");
+  IrBlock *prev = entry;
+  Cfg *cfg = NULL;
+  size_t *idom = NULL;
+  for (int i = 1; i < BLOCKS; i++) {
+    char name[32];
+    snprintf(name, sizeof name, "b%d", i);
+    IrBlock *b = ir_block(f, name);
+    assert(b != NULL);
+    assert(ir_jmp(prev, b) == 0);
+    prev = b;
+  }
+  assert(ir_ret(prev, ir_imm(IR_W, 0)) == 0);
+  assert(cfg_create(f, &cfg) == 0);
+  assert(cfg->count == (size_t)BLOCKS && cfg->reachable == (size_t)BLOCKS);
+  for (int i = 0; i < BLOCKS; i++) {
+    IrBlock *b = cfg->nodes[i].block;
+    CfgNode *n = cfg_node(cfg, b);
+    assert(cfg_node_index(cfg, b) == (size_t)i);
+    assert(n == &cfg->nodes[i]);
+    assert(cfg_pred_count(n) == (i == 0 ? 0u : 1u));
+    assert(cfg_succ_count(n) == (i == BLOCKS - 1 ? 0u : 1u));
+    if (i > 0)
+      assert(cfg_pred_at(n, 0) == cfg->nodes[i - 1].block);
+    if (i + 1 < BLOCKS)
+      assert(cfg_succ_at(n, 0) == cfg->nodes[i + 1].block);
+  }
+  assert(cfg_dominators(cfg, &idom) == 0);
+  for (int i = 0; i < BLOCKS; i++)
+    assert(idom[i] == (size_t)(i == 0 ? 0 : i - 1));
+  for (int i = 0; i + 1 < BLOCKS; i++)
+    assert(cfg_edge_exists(cfg, cfg->nodes[i].block,
+      cfg->nodes[i + 1].block));
+  /* Invalid IR causes cfg_refresh to fail without corrupting the snapshot. */
+  IrBlock *broken = ir_block(f, "broken");
+  assert(broken != NULL);
+  assert(ir_ret(broken, ir_imm(IR_W, 0)) == 0);
+  assert(broken->term == IR_RET);
+  broken->term = (IrTerm)0;
+  assert(cfg_refresh(cfg) < 0);
+  assert(cfg->count == (size_t)BLOCKS);
+  assert(cfg_node_index(cfg, cfg->nodes[BLOCKS - 1].block) ==
+    (size_t)(BLOCKS - 1));
+  broken->term = IR_RET;
+  assert(ir_block_remove(f, broken) == 0);
+  assert(cfg_refresh(cfg) == 0);
+  assert(cfg->count == (size_t)BLOCKS);
+  free(idom);
+  cfg_destroy(cfg);
+  ir_module_destroy(m);
+}
+
 int main(void) {
   test_global_dce();
   test_global_initializers();
@@ -740,5 +815,7 @@ int main(void) {
   test_cfg_mutations();
   test_opt_context_api();
   test_ctx_pass_registry();
+  test_checked_allocations();
+  test_large_cfg_and_sparse_frontiers();
   return 0;
 }

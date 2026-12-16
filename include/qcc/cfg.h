@@ -12,6 +12,13 @@ typedef struct CfgNode {
   IrBlock *block;
   CfgEdge *preds;
   CfgEdge *succs;
+  /* Dense adjacency lists parallel to preds/succs in the same order. */
+  IrBlock **pred_list;
+  IrBlock **succ_list;
+  size_t npreds;
+  size_t nsuccs;
+  size_t pred_cap;
+  size_t succ_cap;
   int reachable;
   int rpo_index;
 } CfgNode;
@@ -21,6 +28,9 @@ typedef struct Cfg {
   CfgNode *nodes;
   size_t count;
   size_t reachable;
+  /* Open-addressed IrBlock* -> node index table (slot stores index + 1). */
+  size_t *index_slots;
+  size_t index_cap;
 } Cfg;
 
 typedef struct CfgEdgePair {

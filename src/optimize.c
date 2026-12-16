@@ -1,5 +1,6 @@
 #include "qcc/optimize.h"
 
+#include "qcc/alloc.h"
 #include "qcc/cfg.h"
 #include "qcc/ssa.h"
 
@@ -48,7 +49,10 @@ static int registry_add_pass(Optreg *r, const char *name, optpass_t run,
     return -1;
   if (r->count == r->cap) {
     size_t cap = r->cap ? r->cap * 2 : 8;
-    OptPass *grown = realloc(r->passes, cap * sizeof(*grown));
+    OptPass *grown;
+    if (cap <= r->cap)
+      return -1;
+    grown = qcc_realloc_array(r->passes, cap, sizeof(*grown));
     if (!grown)
       return -1;
     r->passes = grown;
@@ -204,7 +208,7 @@ OptContext *opt_context_create(IrModule *module) {
   OptContext *ctx;
   if (!module)
     return NULL;
-  ctx = calloc(1, sizeof(*ctx));
+  ctx = qcc_calloc_array(1, sizeof(*ctx));
   if (!ctx)
     return NULL;
   ctx->module = module;
@@ -749,7 +753,7 @@ int opt_pass_dce(IrModule *m) {
     while (changed) {
       changed = 0;
       size_t n = ir_temp_count(f);
-      size_t *uses = n ? calloc(n, sizeof(*uses)) : NULL;
+      size_t *uses = n ? qcc_calloc_array(n, sizeof(*uses)) : NULL;
       if (n && !uses)
         return -1;
       for (IrBlock *b = f->first; b; b = b->next) {
@@ -855,7 +859,7 @@ static int simplify_function(IrFunction *f) {
       continue;
     }
     if (cfg->reachable < cfg->count) {
-      IrBlock **dead = malloc(cfg->count * sizeof(*dead));
+      IrBlock **dead = qcc_malloc_array(cfg->count, sizeof(*dead));
       size_t ndead = 0;
       if (!dead) { cfg_destroy(cfg); return -1; }
       for (size_t i = 0; i < cfg->count; i++)
@@ -905,11 +909,20 @@ typedef struct MemSlot {
   size_t top, cap;
 } MemSlot;
 
+typedef struct BlockSet {
+  size_t *items;
+  size_t count;
+  size_t cap;
+} BlockSet;
+
 typedef struct MemCtx {
   IrFunction *f;
   Cfg *cfg;
   size_t *idom;
-  unsigned char *df; /* nblocks * nblocks dominance frontiers */
+  BlockSet *df; /* sparse dominance frontier per block */
+  unsigned char *has_def;
+  unsigned char *in_work;
+  size_t *queue;
   MemSlot *slots;
   size_t nslots;
   size_t nblocks;
@@ -998,7 +1011,10 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
 static int slot_push(MemSlot *s, IrValue v) {
   if (s->top == s->cap) {
     size_t cap = s->cap ? s->cap * 2 : 16;
-    IrValue *grown = realloc(s->stack, cap * sizeof(*grown));
+    IrValue *grown;
+    if (cap <= s->cap)
+      return -1;
+    grown = qcc_realloc_array(s->stack, cap, sizeof(*grown));
     if (!grown)
       return -1;
     s->stack = grown;
@@ -1019,26 +1035,45 @@ static MemSlot *find_slot(MemCtx *ctx, const IrTemp *addr) {
   return NULL;
 }
 
+static int blockset_add(BlockSet *set, size_t value) {
+  for (size_t i = 0; i < set->count; i++)
+    if (set->items[i] == value)
+      return 0;
+  if (set->count == set->cap) {
+    size_t cap = set->cap ? set->cap * 2 : 4;
+    size_t *grown;
+    if (cap <= set->cap)
+      return -1;
+    grown = qcc_realloc_array(set->items, cap, sizeof(*grown));
+    if (!grown)
+      return -1;
+    set->items = grown;
+    set->cap = cap;
+  }
+  set->items[set->count++] = value;
+  return 0;
+}
+
 static int build_dominance_frontiers(MemCtx *ctx) {
   size_t n = ctx->nblocks;
   if (!n)
     return -1;
-  ctx->df = calloc(n * n, 1);
+  ctx->df = qcc_calloc_array(n, sizeof(*ctx->df));
   if (!ctx->df)
     return -1;
   for (size_t bi = 0; bi < n; bi++) {
-    if (!ctx->cfg->nodes[bi].reachable)
-      continue;
+    const CfgNode *node = &ctx->cfg->nodes[bi];
     size_t dom = ctx->idom[bi];
-    if (dom == (size_t)-1)
+    if (!node->reachable || dom == (size_t)-1)
       continue;
-    for (CfgEdge *e = ctx->cfg->nodes[bi].preds; e; e = e->next) {
-      size_t p = cfg_node_index(ctx->cfg, e->block);
+    for (size_t pi = 0; pi < node->npreds; pi++) {
+      size_t p = cfg_node_index(ctx->cfg, node->pred_list[pi]);
       if (p == (size_t)-1 || !ctx->cfg->nodes[p].reachable)
         continue;
       size_t runner = p;
       while (runner != dom) {
-        ctx->df[runner * n + bi] = 1;
+        if (blockset_add(&ctx->df[runner], bi) != 0)
+          return -1;
         if (runner == ctx->idom[runner] || ctx->idom[runner] == (size_t)-1)
           break;
         runner = ctx->idom[runner];
@@ -1049,21 +1084,19 @@ static int build_dominance_frontiers(MemCtx *ctx) {
 }
 
 static int insert_phis(MemCtx *ctx, MemSlot *slot) {
-  size_t n = ctx->nblocks, bi;
-  unsigned char *has_def = calloc(n, 1);
-  unsigned char *in_work = calloc(n, 1);
-  size_t *queue = malloc((n * 2 + 1) * sizeof(*queue));
+  size_t n = ctx->nblocks;
+  unsigned char *has_def = ctx->has_def;
+  unsigned char *in_work = ctx->in_work;
+  size_t *queue = ctx->queue;
   size_t head = 0, tail = 0;
-  if (!has_def || !in_work || !queue) {
-    free(has_def); free(in_work); free(queue);
+  if (!has_def || !in_work || !queue)
     return -1;
-  }
-  slot->phi = calloc(n, sizeof(*slot->phi));
-  if (!slot->phi) {
-    free(has_def); free(in_work); free(queue);
+  memset(has_def, 0, n);
+  memset(in_work, 0, n);
+  slot->phi = qcc_calloc_array(n, sizeof(*slot->phi));
+  if (!slot->phi)
     return -1;
-  }
-  for (bi = 0; bi < n; bi++) {
+  for (size_t bi = 0; bi < n; bi++) {
     IrBlock *b = ctx->cfg->nodes[bi].block;
     if (!ctx->cfg->nodes[bi].reachable)
       continue;
@@ -1080,30 +1113,23 @@ static int insert_phis(MemCtx *ctx, MemSlot *slot) {
   }
   while (head < tail) {
     size_t b = queue[head++];
-    for (size_t y = 0; y < n; y++) {
-      if (!ctx->df[b * n + y])
-        continue;
+    BlockSet *set = &ctx->df[b];
+    for (size_t k = 0; k < set->count; k++) {
+      size_t y = set->items[k];
       if (slot->phi[y])
         continue;
       IrValue dest = ir_temp(ctx->f, slot->type);
-      if (dest.type == IR_INVALID) {
-        free(has_def); free(in_work); free(queue);
+      if (dest.type == IR_INVALID)
         return -1;
-      }
       slot->phi[y] = ir_phi_front(ctx->cfg->nodes[y].block, dest, 0, NULL);
-      if (!slot->phi[y]) {
-        free(has_def); free(in_work); free(queue);
+      if (!slot->phi[y])
         return -1;
-      }
       if (!in_work[y]) {
         in_work[y] = 1;
         queue[tail++] = y;
       }
     }
   }
-  free(has_def);
-  free(in_work);
-  free(queue);
   return 0;
 }
 
@@ -1111,7 +1137,7 @@ static int rename_block(MemCtx *ctx, size_t bi, size_t **children,
                         size_t *child_count) {
   IrBlock *b = ctx->cfg->nodes[bi].block;
   size_t nslots = ctx->nslots;
-  size_t *saved = malloc(nslots * sizeof(*saved));
+  size_t *saved = qcc_malloc_array(nslots, sizeof(*saved));
   if (!saved)
     return -1;
   for (size_t si = 0; si < nslots; si++) {
@@ -1204,7 +1230,7 @@ static int mem2reg_function(IrFunction *f) {
     rc = 0;
     goto done;
   }
-  ctx.slots = calloc(nslots, sizeof(*ctx.slots));
+  ctx.slots = qcc_calloc_array(nslots, sizeof(*ctx.slots));
   if (!ctx.slots)
     goto done;
   size_t si = 0;
@@ -1229,6 +1255,11 @@ static int mem2reg_function(IrFunction *f) {
   }
   if (build_dominance_frontiers(&ctx) != 0)
     goto done;
+  ctx.has_def = qcc_calloc_array(ctx.nblocks, sizeof(*ctx.has_def));
+  ctx.in_work = qcc_calloc_array(ctx.nblocks, sizeof(*ctx.in_work));
+  ctx.queue = qcc_malloc_array(ctx.nblocks, sizeof(*ctx.queue));
+  if (!ctx.has_def || !ctx.in_work || !ctx.queue)
+    goto done;
   for (si = 0; si < nslots; si++) {
     MemSlot *s = &ctx.slots[si];
     if (s->promote && insert_phis(&ctx, s) != 0)
@@ -1236,8 +1267,8 @@ static int mem2reg_function(IrFunction *f) {
   }
   {
     size_t n = ctx.nblocks;
-    size_t **children = calloc(n, sizeof(*children));
-    size_t *child_count = calloc(n, sizeof(*child_count));
+    size_t **children = qcc_calloc_array(n, sizeof(*children));
+    size_t *child_count = qcc_calloc_array(n, sizeof(*child_count));
     if (!children || !child_count) {
       free(children); free(child_count);
       goto done;
@@ -1249,7 +1280,9 @@ static int mem2reg_function(IrFunction *f) {
       if (i == entry || p == (size_t)-1 || p == i)
         continue;
       size_t new_count = child_count[p] + 1;
-      size_t *grown = realloc(children[p], new_count * sizeof(*grown));
+      size_t *grown;
+      if (new_count <= child_count[p]) { ok = 0; break; }
+      grown = qcc_realloc_array(children[p], new_count, sizeof(*grown));
       if (!grown) { ok = 0; break; }
       children[p] = grown;
       children[p][child_count[p]++] = i;
@@ -1278,7 +1311,14 @@ done:
     free(ctx.slots[i].stack);
   }
   free(ctx.slots);
+  if (ctx.df) {
+    for (size_t i = 0; i < ctx.nblocks; i++)
+      free(ctx.df[i].items);
+  }
   free(ctx.df);
+  free(ctx.has_def);
+  free(ctx.in_work);
+  free(ctx.queue);
   free(ctx.idom);
   cfg_destroy(cfg);
   return rc;
@@ -1358,8 +1398,8 @@ int opt_pass_global_dce(IrModule *m) {
   if (!ctx.count)
     return 0;
 
-  ctx.defs = calloc(ctx.count, sizeof *ctx.defs);
-  ctx.live = calloc(ctx.count, sizeof *ctx.live);
+  ctx.defs = qcc_calloc_array(ctx.count, sizeof *ctx.defs);
+  ctx.live = qcc_calloc_array(ctx.count, sizeof *ctx.live);
   if (!ctx.defs || !ctx.live) {
     free(ctx.defs);
     free(ctx.live);

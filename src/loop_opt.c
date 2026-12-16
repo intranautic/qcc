@@ -1,4 +1,5 @@
 #include "qcc/optimize.h"
+#include "qcc/alloc.h"
 #include "qcc/cfg.h"
 
 #include <stdlib.h>
@@ -213,7 +214,7 @@ static int unroll(Loop *loop) {
     if (++cost > 12 || (i->op > IR_TRUNC && i->op != IR_LOAD && i->op != IR_STORE))
       return 0;
   }
-  IrValue *map = calloc(ir_temp_count(f), sizeof *map);
+  IrValue *map = qcc_calloc_array(ir_temp_count(f), sizeof *map);
   if (!map)
     return -1;
   IrBlock extra = {.function = f};
