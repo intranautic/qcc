@@ -1412,7 +1412,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
     ParsedDecl decl;
     if (parse_declarator(parser, spec_type, 0, &decl) != 0)
       return -1;
-    Token* token = parser_peek(parser);
+    const Token* token = parser_peek(parser);
     if (storage == 3) {
       if (!decl.name) {
         parser_fail(parser, token ? token : parser_last(parser),

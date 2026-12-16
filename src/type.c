@@ -188,7 +188,7 @@ bool type_ischar(Type* type) { return type->kind & TYPE_CHAR; }
 bool type_isshort(Type* type) { return type->kind & TYPE_SHORT; }
 bool type_isint(Type* type) { return type->kind & TYPE_INTEGER; }
 bool type_islong(Type* type) { return type->kind & TYPE_LONG; }
-bool type_isunsign(Type* type) { return !type->sign; }
+bool type_isunsign(const Type* type) { return !type->sign; }
 bool type_isnum(Type* type) {
   return type && (
     type_ischar(type) ||

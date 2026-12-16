@@ -46,7 +46,7 @@ extern Type* pred_ldouble;
 typedef struct field Field;
 struct field {
   Type* type;
-  Token* name;
+  const Token* name;
   int index;
   int align;
   int offset;
@@ -148,7 +148,7 @@ bool type_ischar(Type* type);
 bool type_isint(Type* type);
 bool type_isshort(Type* type);
 bool type_islong(Type* type);
-bool type_isunsign(Type* type);
+bool type_isunsign(const Type* type);
 bool type_isnum(Type* type);
 bool type_isptr(Type* type);
 bool type_isfunc(Type* type);

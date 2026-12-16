@@ -326,12 +326,29 @@ int cfg_dominators(const Cfg *cfg, size_t **idom_out) {
     return -1;
   }
   idom[entry] = entry;
+  size_t *by_rpo = qcc_malloc_array(cfg->reachable, sizeof(*by_rpo));
+  if (!by_rpo) {
+    free(idom);
+    return -1;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (cfg->nodes[i].reachable) {
+      int rpo = cfg->nodes[i].rpo_index;
+      if (rpo < 0 || (size_t)rpo >= cfg->reachable) {
+        free(by_rpo);
+        free(idom);
+        return -1;
+      }
+      by_rpo[rpo] = i;
+    }
+  }
   int changed = 1;
   while (changed) {
     changed = 0;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t r = 0; r < cfg->reachable; r++) {
+      size_t i = by_rpo[r];
       CfgNode *node = (CfgNode *)&cfg->nodes[i];
-      if (i == entry || !node->reachable)
+      if (i == entry)
         continue;
       size_t new_idom = (size_t)-1;
       for (size_t k = 0; k < node->npreds; k++) {
@@ -360,6 +377,7 @@ int cfg_dominators(const Cfg *cfg, size_t **idom_out) {
       }
     }
   }
+  free(by_rpo);
   *idom_out = idom;
   return 0;
 }
