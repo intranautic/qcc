@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <glob.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +11,8 @@ enum option_id {
   OPT_HELP, OPT_VERSION, OPT_DUMP_IR, OPT_KEEP_TEMPS, OPT_OBJECT,
   OPT_ASSEMBLY, OPT_PREPROCESS, OPT_INCLUDE, OPT_OUTPUT,
   OPT_TIME, OPT_PASS, OPT_DRY, OPT_DUMP_VERSION,
-  OPT_AST, OPT_SYNTAX, OPT_VERBOSE, OPT_SAVE_TEMPS
+  OPT_AST, OPT_SYNTAX, OPT_VERBOSE, OPT_SAVE_TEMPS,
+  OPT_NO_LINEMARKERS, OPT_NO_WARNINGS
 };
 
 static const struct opt {
@@ -37,6 +39,8 @@ static const struct opt {
   {OPT_PREPROCESS, "-E", NULL, NULL, "Stop after preprocessing"},
   {OPT_INCLUDE, "-I", NULL, "DIR", "Add DIR to the include search path"},
   {OPT_OUTPUT, "-o", NULL, "FILE", "Write output to FILE (default mode links)"},
+  {OPT_NO_LINEMARKERS, "-P", NULL, NULL, "Inhibit linemarkers in -E output"},
+  {OPT_NO_WARNINGS, "-w", NULL, NULL, "Inhibit all warning messages"},
 };
 
 static const struct opt* find_option(const char* arg) {
@@ -76,6 +80,82 @@ static int push_input(Config* config, size_t* capacity, const char* file) {
 static int push_include(Config* config, size_t* capacity, const char* dir) {
   return push_string(&config->include_paths, &config->include_count, capacity,
     dir);
+}
+
+static int valid_macro_ident(const char* text, size_t len) {
+  if (!text || len == 0)
+    return 0;
+  if (!(isalpha((unsigned char)text[0]) || text[0] == '_'))
+    return 0;
+  for (size_t i = 1; i < len; i++) {
+    unsigned char c = (unsigned char)text[i];
+    if (!(isalnum(c) || c == '_'))
+      return 0;
+  }
+  return 1;
+}
+
+static int push_macro_directive(Config* config, size_t* capacity,
+  const char* value, int undef) {
+  const char* eq = !undef ? strchr(value, '=') : NULL;
+  size_t name_len = eq ? (size_t)(eq - value) : strlen(value);
+  size_t base_len = name_len;
+  size_t val_len = eq ? strlen(eq + 1) : 1;
+  size_t need;
+  char* line;
+
+  for (size_t i = 0; i < name_len; i++) {
+    if (value[i] == '(') {
+      base_len = i;
+      break;
+    }
+  }
+  if (!valid_macro_ident(value, base_len)) {
+    config->status = CONFIG_USAGE_ERROR;
+    return -1;
+  }
+  need = 32 + base_len + name_len + val_len;
+  line = (char*)malloc(need);
+  if (!line)
+    return -1;
+  if (undef) {
+    snprintf(line, need, "#undef %.*s\n", (int)base_len, value);
+  } else if (eq) {
+    snprintf(line, need, "#undef %.*s\n#define %.*s %s\n",
+      (int)base_len, value, (int)name_len, value, eq + 1);
+  } else {
+    snprintf(line, need, "#undef %.*s\n#define %.*s 1\n",
+      (int)base_len, value, (int)name_len, value);
+  }
+  if (push_string(&config->pp_directives, &config->pp_directive_count,
+        capacity, line) != 0) {
+    free(line);
+    return -1;
+  }
+  free(line);
+  return 0;
+}
+
+static int push_forced_include(Config* config, size_t* capacity,
+  const char* path, int macros_only) {
+  struct forced_include* grown;
+  char* copy;
+  if (config->forced_include_count == *capacity) {
+    size_t next = *capacity ? *capacity * 2 : 4;
+    grown = (struct forced_include*)realloc(config->forced_includes,
+      next * sizeof *grown);
+    if (!grown)
+      return -1;
+    config->forced_includes = grown;
+    *capacity = next;
+  }
+  copy = (char*)malloc(strlen(path) + 1);
+  if (!copy)
+    return -1;
+  strcpy(copy, path);
+  config->forced_includes[config->forced_include_count++] =
+    (struct forced_include){copy, macros_only};
+  return 0;
 }
 
 static int add_system_dir(Config* config, size_t* cap, const char* dir) {
@@ -137,8 +217,9 @@ static int seed_system_paths(Config* config) {
 
 /* Driver options that need more than a single switch in the frontend.
  * '=' and ',' take joined values. ARG also accepts a separate operand. */
-enum route { QUERY, HOST, ASSEMBLER, LINKER, BOTH, LANGUAGE, STANDARD };
-enum form { FLAG, JOINED, SEPARATE, ARG };
+enum route { QUERY, HOST, ASSEMBLER, LINKER, BOTH, LANGUAGE, STANDARD,
+  PREPROCESS };
+enum form { FLAG, JOINED, SEPARATE, ARG, ATTACHED };
 static const struct driver_option {
   const char *name;
   enum form form;
@@ -161,11 +242,30 @@ static const struct driver_option {
   {"-print-sysroot-headers-suffix", FLAG, QUERY, "Print the header sysroot suffix"},
   {"-Wa,", JOINED, ASSEMBLER, "Pass comma-separated assembler options"},
   {"-Xassembler", SEPARATE, ASSEMBLER, "Pass one assembler argument"},
+  {"-l", ATTACHED, LINKER, "Link library (-lLIB or -l LIB)"},
+  {"-L", ATTACHED, LINKER, "Add library search path (-LDIR or -L DIR)"},
+  {"-D", ATTACHED, PREPROCESS, "Define macro (-DNAME[=VALUE])"},
+  {"-U", ATTACHED, PREPROCESS, "Undefine macro (-UNAME)"},
+  {"-include", ATTACHED, PREPROCESS, "Include FILE before the input"},
+  {"-imacros", ATTACHED, PREPROCESS, "Process macros in FILE only"},
+  {"-isystem", ATTACHED, PREPROCESS, "Add DIR to system include path"},
+  {"-iquote", ATTACHED, PREPROCESS, "Add DIR to quoted include path"},
+  {"-idirafter", ATTACHED, PREPROCESS, "Add DIR after system includes"},
+  {"-nostdinc", FLAG, PREPROCESS, "Do not search standard include paths"},
   {"-Wl,", JOINED, LINKER, "Pass comma-separated linker options"},
   {"-Xlinker", SEPARATE, LINKER, "Pass one linker argument"},
   {"-pie", FLAG, LINKER, "Link a position-independent executable"},
   {"-shared", FLAG, LINKER, "Link a shared library"},
   {"-pthread", FLAG, LINKER, "Enable pthread support"},
+  {"-static", FLAG, LINKER, "Link statically"},
+  {"-static-pie", FLAG, LINKER, "Link a static PIE"},
+  {"-rdynamic", FLAG, LINKER, "Export dynamic symbols"},
+  {"-s", FLAG, LINKER, "Strip symbols"},
+  {"-nostdlib", FLAG, LINKER, "Do not link standard libraries"},
+  {"-nostartfiles", FLAG, LINKER, "Do not link startup files"},
+  {"-nodefaultlibs", FLAG, LINKER, "Do not link default libraries"},
+  {"-static-libgcc", FLAG, LINKER, "Link libgcc statically"},
+  {"-shared-libgcc", FLAG, LINKER, "Link libgcc dynamically"},
   {"-no-canonical-prefixes", FLAG, BOTH, "Keep relative toolchain prefixes"},
   {"-std=", JOINED, STANDARD, "Select a language standard (native C99)"},
   {"-x", ARG, LANGUAGE, "Select c, c++, assembler or none"},
@@ -186,7 +286,8 @@ static const struct driver_option *driver_option(const char *arg) {
     size_t len = strlen(opt->name);
     if (strncmp(arg, opt->name, len) != 0)
       continue;
-    if (!arg[len] || opt->form == ARG || opt->form == JOINED)
+    if (!arg[len] || opt->form == ARG || opt->form == JOINED ||
+        opt->form == ATTACHED)
       return opt;
   }
   return NULL;
@@ -217,6 +318,8 @@ Config* config_parse(int argc, char** argv) {
   Config* config;
   size_t input_capacity = 0;
   size_t include_capacity = 0;
+  size_t quote_capacity = 0, isystem_capacity = 0, idirafter_capacity = 0;
+  size_t pp_capacity = 0, forced_capacity = 0;
   int no_more_options = 0, force_c = 0;
   int i;
 
@@ -303,6 +406,45 @@ Config* config_parse(int argc, char** argv) {
         break;
       case HOST:
         config->host = 1;
+        break;
+      case PREPROCESS:
+        if (!strcmp(driver->name, "-D") || !strcmp(driver->name, "-U")) {
+          if (push_macro_directive(config, &pp_capacity, value,
+                driver->name[1] == 'U') != 0) {
+            if (config->status == CONFIG_OK) {
+              config_release(config);
+              return NULL;
+            }
+            return config;
+          }
+        } else if (!strcmp(driver->name, "-include") ||
+                   !strcmp(driver->name, "-imacros")) {
+          if (push_forced_include(config, &forced_capacity, value,
+                !strcmp(driver->name, "-imacros")) != 0) {
+            config_release(config);
+            return NULL;
+          }
+        } else if (!strcmp(driver->name, "-isystem")) {
+          if (push_string(&config->isystem_paths, &config->isystem_count,
+                &isystem_capacity, value) != 0) {
+            config_release(config);
+            return NULL;
+          }
+        } else if (!strcmp(driver->name, "-iquote")) {
+          if (push_string(&config->quote_paths, &config->quote_count,
+                &quote_capacity, value) != 0) {
+            config_release(config);
+            return NULL;
+          }
+        } else if (!strcmp(driver->name, "-idirafter")) {
+          if (push_string(&config->idirafter_paths, &config->idirafter_count,
+                &idirafter_capacity, value) != 0) {
+            config_release(config);
+            return NULL;
+          }
+        } else if (!strcmp(driver->name, "-nostdinc")) {
+          config->no_std_inc = 1;
+        }
         break;
       case BOTH:
       case ASSEMBLER:
@@ -409,6 +551,9 @@ Config* config_parse(int argc, char** argv) {
     case OPT_KEEP_TEMPS:
       config->keep_temps = 1;
       break;
+    case OPT_NO_LINEMARKERS:
+    case OPT_NO_WARNINGS:
+      break;
     }
   }
 
@@ -439,9 +584,24 @@ void config_release(Config* config) {
   for (i = 0; i < config->include_count; i++)
     free(config->include_paths[i]);
   free(config->include_paths);
+  for (i = 0; i < config->quote_count; i++)
+    free(config->quote_paths[i]);
+  free(config->quote_paths);
+  for (i = 0; i < config->isystem_count; i++)
+    free(config->isystem_paths[i]);
+  free(config->isystem_paths);
+  for (i = 0; i < config->idirafter_count; i++)
+    free(config->idirafter_paths[i]);
+  free(config->idirafter_paths);
   for (i = 0; i < config->system_include_count; i++)
     free(config->system_include_paths[i]);
   free(config->system_include_paths);
+  for (i = 0; i < config->pp_directive_count; i++)
+    free(config->pp_directives[i]);
+  free(config->pp_directives);
+  for (i = 0; i < config->forced_include_count; i++)
+    free(config->forced_includes[i].path);
+  free(config->forced_includes);
   free(config->output);
   free(config);
 }

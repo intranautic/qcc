@@ -23,14 +23,15 @@ UNIT_PROBES := build/test_config build/test_codegen build/test_error \
 	build/test_source build/test_symbol build/test_token
 PROBES := build/pp_dump $(UNIT_PROBES)
 COMMON := -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP
+TEST_LDLIBS ?= -latomic -pthread
 SYSTEM_QBE := $(shell command -v qbe 2>/dev/null)
 BACKEND := $(QBE)
 ifeq ($(QBE),auto)
 BACKEND := $(if $(SYSTEM_QBE),system,bundled)
 endif
 
-.PHONY: all release debug check check-all tests e2e ir-check multi-check negative selfhost \
-	sanitize-check install uninstall clean distclean format
+.PHONY: all release debug check check-all unit tests e2e ir-check multi-check \
+	negative selfhost sanitize-check install uninstall clean distclean format
 all: qcc
 release: $(RELEASE)/qcc
 debug: DEBUG = -DQCC_DEBUG
@@ -96,16 +97,17 @@ uninstall:
 
 $(PROBES): build/%: tests/%.c $(filter-out $(OBJDIR)/main.o,$(OBJECTS))
 	$(CC) $(COMMON) $(CPPFLAGS) $(CFLAGS) $(DEBUG) $(LDFLAGS) $< \
-	  $(filter %.o,$^) $(LDLIBS) -o "$@"
+	  $(filter %.o,$^) $(LDLIBS) $(TEST_LDLIBS) -o "$@"
 
 -include $(OBJECTS:.o=.d) $(RELEASE_OBJECTS:.o=.d) $(addsuffix .d,$(PROBES))
 
 check: tests e2e
 check-all: check selfhost sanitize-check
-tests: qcc $(PROBES)
+unit: qcc $(PROBES)
 	@set -e; for t in $(UNIT_PROBES); do \
 	  printf 'unit %s\n' "$$t"; "$$t" >/dev/null; \
 	done
+tests: unit
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_tests.py
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_negative.py
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_ir.py
@@ -114,13 +116,13 @@ tests: qcc $(PROBES)
 e2e: qcc
 	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_e2e.py
 
-ir-check:
+ir-check: qcc
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_ir.py
 
-multi-check:
+multi-check: qcc
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_multi.py
 
-negative:
+negative: qcc
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_negative.py
 
 selfhost: qcc

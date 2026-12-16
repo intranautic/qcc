@@ -373,6 +373,107 @@ int main(void) {
     config_release(config);
   }
 
+  /* -l libraries and -L search paths keep command-line order */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-lfoo", (char*)"a.c",
+                    (char*)"-l", (char*)"bar", (char*)"b.c", (char*)"-lm",
+                    (char*)"-L", (char*)"libdir", (char*)"-L/tmp/lib"};
+    Config* config = parse(argv, 10);
+    assert(config->status == CONFIG_OK);
+    assert(config->input_count == 2);
+    assert(config->ld_count == 7);
+    assert(strcmp(config->ld_args[0].value, "-lfoo") == 0);
+    assert(config->ld_args[0].before_input == 0);
+    assert(strcmp(config->ld_args[1].value, "-l") == 0);
+    assert(strcmp(config->ld_args[2].value, "bar") == 0);
+    assert(config->ld_args[1].before_input == 1);
+    assert(config->ld_args[2].before_input == 1);
+    assert(strcmp(config->ld_args[3].value, "-lm") == 0);
+    assert(config->ld_args[3].before_input == 2);
+    assert(strcmp(config->ld_args[4].value, "-L") == 0);
+    assert(strcmp(config->ld_args[5].value, "libdir") == 0);
+    assert(strcmp(config->ld_args[6].value, "-L/tmp/lib") == 0);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"a.c", (char*)"-l"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"a.c", (char*)"-L"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+
+  /* preprocessor macro definitions and forced includes */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-DFOO=2", (char*)"-D", (char*)"BAR",
+                    (char*)"-UBAZ", (char*)"-include", (char*)"pre.h",
+                    (char*)"-imacrosmacros.h", (char*)"a.c"};
+    Config* config = parse(argv, 9);
+    assert(config->status == CONFIG_OK);
+    assert(config->input_count == 1);
+    assert(config->pp_directive_count == 3);
+    assert(strstr(config->pp_directives[0], "#define FOO 2") != NULL);
+    assert(strstr(config->pp_directives[1], "#define BAR 1") != NULL);
+    assert(strstr(config->pp_directives[2], "#undef BAZ") != NULL);
+    assert(config->forced_include_count == 2);
+    assert(strcmp(config->forced_includes[0].path, "pre.h") == 0);
+    assert(config->forced_includes[0].macros_only == 0);
+    assert(strcmp(config->forced_includes[1].path, "macros.h") == 0);
+    assert(config->forced_includes[1].macros_only == 1);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-D", (char*)"=bad", (char*)"a.c"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-D", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    /* a.c is consumed as the macro argument, leaving no input */
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+
+  /* include search path options */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-iquote", (char*)"qinc",
+                    (char*)"-isystemisys", (char*)"-idirafter", (char*)"after",
+                    (char*)"-nostdinc", (char*)"a.c"};
+    Config* config = parse(argv, 8);
+    assert(config->status == CONFIG_OK);
+    assert(config->quote_count == 1);
+    assert(strcmp(config->quote_paths[0], "qinc") == 0);
+    assert(config->isystem_count == 1);
+    assert(strcmp(config->isystem_paths[0], "isys") == 0);
+    assert(config->idirafter_count == 1);
+    assert(strcmp(config->idirafter_paths[0], "after") == 0);
+    assert(config->no_std_inc == 1);
+    config_release(config);
+  }
+
+  /* common linker flags are forwarded in order */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-static", (char*)"a.c",
+                    (char*)"-rdynamic", (char*)"-nostdlib"};
+    Config* config = parse(argv, 5);
+    assert(config->status == CONFIG_OK);
+    assert(config->ld_count == 3);
+    assert(strcmp(config->ld_args[0].value, "-static") == 0);
+    assert(config->ld_args[0].before_input == 0);
+    assert(strcmp(config->ld_args[1].value, "-rdynamic") == 0);
+    assert(config->ld_args[1].before_input == 1);
+    assert(strcmp(config->ld_args[2].value, "-nostdlib") == 0);
+    assert(config->ld_args[2].before_input == 1);
+    config_release(config);
+  }
+
   /* releasing NULL is allowed */
   config_release(NULL);
 

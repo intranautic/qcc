@@ -40,9 +40,28 @@ struct config {
   /* ordered -I directories, owned */
   char** include_paths;
   size_t include_count;
+  /* -iquote directories, owned */
+  char** quote_paths;
+  size_t quote_count;
+  /* -isystem directories, owned */
+  char** isystem_paths;
+  size_t isystem_count;
+  /* -idirafter directories, owned */
+  char** idirafter_paths;
+  size_t idirafter_count;
   /* default system directories, owned; seeded by config_parse */
   char** system_include_paths;
   size_t system_include_count;
+  int no_std_inc;
+  /* ordered command-line macro directives (#undef/#define lines) */
+  char** pp_directives;
+  size_t pp_directive_count;
+  /* forced preinclude files; macros_only marks -imacros */
+  struct forced_include {
+    char* path;
+    int macros_only;
+  } *forced_includes;
+  size_t forced_include_count;
   /* owned -o target, NULL when absent */
   char* output;
   /* --dump-ir flag (also reflected by mode) */

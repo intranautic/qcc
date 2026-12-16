@@ -150,6 +150,31 @@ static int tok_is_punct(const Token* token, const char* text) {
          strcmp(token->spelling, text) == 0;
 }
 
+static int tok_is_attribute(const Token* token) {
+  if (!token || !token->spelling)
+    return 0;
+  return !strcmp(token->spelling, "__attribute__") ||
+    !strcmp(token->spelling, "__attribute") ||
+    !strcmp(token->spelling, "__declspec");
+}
+
+static void parser_skip_attributes(Parser* parser) {
+  while (tok_is_attribute(parser_peek(parser))) {
+    parser_take(parser);
+    if (tok_is_punct(parser_peek(parser), "(")) {
+      int depth = 0;
+      const Token* token;
+      do {
+        token = parser_take(parser);
+        if (!token)
+          break;
+        if (tok_is_punct(token, "(")) depth++;
+        else if (tok_is_punct(token, ")")) depth--;
+      } while (depth > 0);
+    }
+  }
+}
+
 static int tok_is_keyword(const Token* token, const char* text) {
   return token && token->is_keyword && token->spelling &&
          strcmp(token->spelling, text) == 0;
@@ -213,6 +238,8 @@ static int tok_in_keywords(const Token* token, const char* const* table) {
 static int tok_starts_declaration(Parser* parser, const Token* token) {
   if (!token)
     return 0;
+  if (tok_is_attribute(token))
+    return 1;
   if (tok_in_keywords(token, decl_specifiers) ||
       tok_in_keywords(token, declaration_leads) ||
       tok_is_keyword(token, "struct") ||
@@ -274,6 +301,10 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
 
   while (1) {
     const Token* token = parser_peek(parser);
+    if (tok_is_attribute(token)) {
+      parser_skip_attributes(parser);
+      continue;
+    }
     if (!token || !token->is_keyword || !token->spelling)
       break;
     if (tok_is_keyword(token, "_Atomic")) {
@@ -742,6 +773,76 @@ typedef struct {
   Type* type;
 } ParsedDecl;
 
+static Type* parser_member_type(Type* comp, const Token* member) {
+  Field* f;
+  if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member ||
+      !member->spelling)
+    return NULL;
+  for (f = comp->ty_comp.fields; f; f = f->next) {
+    if (f->name && f->name->spelling &&
+        !strcmp(f->name->spelling, member->spelling))
+      return f->type;
+    if (!f->name && f->type &&
+        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      Type* nested = parser_member_type(f->type, member);
+      if (nested)
+        return nested;
+    }
+  }
+  return NULL;
+}
+
+static Type* parser_expr_type(Parser* parser, Node* node) {
+  if (!node)
+    return NULL;
+  if (node->type)
+    return node->type;
+  switch (node->kind) {
+  case NODE_CONST:
+    return pred_int;
+  case NODE_IDENT: {
+    Symbol* sym;
+    if (!parser || !node->ident.name)
+      return NULL;
+    sym = scope_lookup(parser->tabref->current, (Token*)node->ident.name);
+    return sym ? sym->type : NULL;
+  }
+  case NODE_ACCESS: {
+    Type* object = parser_expr_type(parser, node->access.object);
+    int arrow = node->access.op && node->access.op->spelling &&
+      !strcmp(node->access.op->spelling, "->");
+    if (!object)
+      return NULL;
+    if (arrow) {
+      if (!(object->kind & TYPE_POINTER))
+        return NULL;
+      object = object->ty_ptr;
+    }
+    return parser_member_type(object, node->access.member);
+  }
+  case NODE_SUBSCRIPT: {
+    Type* left = parser_expr_type(parser, node->e.lhs);
+    if (!left)
+      return NULL;
+    if (left->kind & TYPE_ARRAY)
+      return left->ty_array.atype;
+    if (left->kind & TYPE_POINTER)
+      return left->ty_ptr;
+    return NULL;
+  }
+  case NODE_UNARY: {
+    const char* op = node->e.op ? node->e.op->spelling : NULL;
+    Type* operand = parser_expr_type(parser, node->e.lhs);
+    if (op && !strcmp(op, "*") && operand &&
+        (operand->kind & TYPE_POINTER))
+      return operand->ty_ptr;
+    return NULL;
+  }
+  default:
+    return NULL;
+  }
+}
+
 static int parser_eval_const(Parser* parser, Node* node, int64_t* out) {
   if (!node || !out)
     return -1;
@@ -783,6 +884,13 @@ static int parser_eval_const(Parser* parser, Node* node, int64_t* out) {
     if (node->operand_type) {
       *out = node->operand_type->size;
       return 0;
+    }
+    {
+      Type* type = parser_expr_type(parser, node->e.lhs);
+      if (type && type->size > 0) {
+        *out = type->size;
+        return 0;
+      }
     }
     return -1;
   case NODE_UNARY: {
@@ -840,12 +948,14 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
   int nptr = 0;
   const Token* name = NULL;
   *name_out = NULL;
+  parser_skip_attributes(parser);
   while (tok_is_punct(parser_peek(parser), "*")) {
     parser_take(parser);
     nptr++;
     while (tok_in_keywords(parser_peek(parser), type_qualifiers))
       parser_take(parser);
   }
+  parser_skip_attributes(parser);
   const Token* token = parser_peek(parser);
   if (!token) {
     parser_fail(parser, parser_last(parser), "expected declarator");
@@ -1061,6 +1171,7 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
     spec = parse_decl_spec(parser, &base, &storage_tok, &member_thread_local, 0);
     if (!spec)
       return NULL;
+    parser_skip_attributes(parser);
     if (storage_tok || member_thread_local) {
       parser_fail(parser, storage_tok ? storage_tok : parser_last(parser),
         "storage class specified in aggregate member declaration");
@@ -1078,6 +1189,7 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
         tok_is_punct(parser_peek(parser), ",");
       if (parse_declarator(parser, base, allow_abstract, &decl) != 0)
         return NULL;
+      parser_skip_attributes(parser);
       if (decl.is_function) {
         parser_fail(parser, spec, "function declared as aggregate member");
         return NULL;
@@ -1405,9 +1517,11 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
         parser_fail(parser, token, "expected parameter declaration");
       return NULL;
     }
+    parser_skip_attributes(parser);
     ParsedDecl decl;
     if (parse_declarator(parser, base, 1, &decl) != 0)
       return NULL;
+    parser_skip_attributes(parser);
     Type* ptype = decl.type;
     if (ptype && (ptype->kind & TYPE_ARRAY))
       ptype = type_ptrto(ptype->ty_array.atype);
@@ -1481,8 +1595,10 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
   }
   for (;;) {
     ParsedDecl decl;
+    parser_skip_attributes(parser);
     if (parse_declarator(parser, spec_type, 0, &decl) != 0)
       return -1;
+    parser_skip_attributes(parser);
     const Token* token = parser_peek(parser);
     if (storage == 3) {
       if (!decl.name) {
@@ -1625,6 +1741,54 @@ static Node* parse_block(Parser* parser) {
   return block;
 }
 
+static int tok_is_asm_keyword(const Token* token) {
+  if (!token || !token->spelling)
+    return 0;
+  return !strcmp(token->spelling, "__asm__") ||
+    !strcmp(token->spelling, "__asm") ||
+    !strcmp(token->spelling, "asm");
+}
+
+static int tok_is_asm_qualifier(const Token* token) {
+  if (!token || !token->spelling)
+    return 0;
+  return !strcmp(token->spelling, "volatile") ||
+    !strcmp(token->spelling, "__volatile__") ||
+    !strcmp(token->spelling, "inline") ||
+    !strcmp(token->spelling, "__inline__") ||
+    !strcmp(token->spelling, "goto");
+}
+
+/* GNU inline assembly is not lowered; consume one asm statement so headers
+   such as SDL_endian.h parse. */
+static Node* parse_asm_statement(Parser* parser) {
+  const Token* start = parser_take(parser);
+  int depth = 0;
+  while (tok_is_asm_qualifier(parser_peek(parser)))
+    parser_take(parser);
+  if (!tok_is_punct(parser_peek(parser), "(")) {
+    parser_fail(parser, parser_peek(parser), "expected '(' after asm");
+    return NULL;
+  }
+  parser_take(parser);
+  depth = 1;
+  while (depth > 0) {
+    const Token* token = parser_peek(parser);
+    if (!token) {
+      parser_fail(parser, parser_last(parser), "unterminated asm statement");
+      return NULL;
+    }
+    if (tok_is_punct(token, "("))
+      depth++;
+    else if (tok_is_punct(token, ")"))
+      depth--;
+    parser_take(parser);
+  }
+  if (!parser_expect_punct(parser, ";", "expected ';' after asm statement"))
+    return NULL;
+  return parser_node(parser, NODE_NULL, start);
+}
+
 static Node* parse_statement(Parser* parser) {
   const Token* token = parser_peek(parser);
   const Token* keyword;
@@ -1643,6 +1807,9 @@ static Node* parse_statement(Parser* parser) {
     parser_take(parser);
     return parser_node(parser, NODE_NULL, token);
   }
+
+  if (tok_is_asm_keyword(token))
+    return parse_asm_statement(parser);
 
   if (tok_is_keyword(token, "if")) {
     Node* cond;

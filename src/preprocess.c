@@ -8,6 +8,12 @@
 #include <string.h>
 
 #include "qcc/preprocess.h"
+#include "qcc/config.h"
+#include "qcc/token.h"
+#include "qcc/source.h"
+
+extern int include_process(Lexer* lexer, Source* includer,
+  const Token* directive, const char* filename, int angled);
 
 int preprocess_directive(Lexer* lexer) {
   /*
@@ -33,6 +39,136 @@ static void apply_line_delta(PpTokenList* out, size_t first, int delta) {
   }
 }
 
+static int apply_cli_directives(Lexer* lexer, Source* source) {
+  const Config* config = lexer->config;
+  size_t total = 0;
+  char* text;
+  size_t used = 0;
+  Source* cmd;
+  Token** saved_tokens;
+  size_t saved_count, saved_capacity, saved_index;
+  Source* saved_source;
+  int status = 0;
+
+  if (!config || config->pp_directive_count == 0)
+    return 0;
+  for (size_t i = 0; i < config->pp_directive_count; i++)
+    total += strlen(config->pp_directives[i]);
+  text = (char*)malloc(total + 1);
+  if (!text)
+    return source_error(source, 1, 1, "out of memory while preprocessing");
+  for (size_t i = 0; i < config->pp_directive_count; i++) {
+    size_t n = strlen(config->pp_directives[i]);
+    memcpy(text + used, config->pp_directives[i], n);
+    used += n;
+  }
+  text[used] = '\0';
+  cmd = source_create_memory("<command-line>", text, used);
+  free(text);
+  if (!cmd)
+    return source_error(source, 1, 1, "out of memory while preprocessing");
+
+  saved_tokens = lexer->pp_tokens;
+  saved_count = lexer->pp_count;
+  saved_capacity = lexer->pp_capacity;
+  saved_index = lexer->pp_index;
+  saved_source = lexer->pp_source;
+  lexer->pp_tokens = NULL;
+  lexer->pp_count = 0;
+  lexer->pp_capacity = 0;
+  lexer->pp_index = 0;
+  lexer->pp_source = NULL;
+
+  if (lexer_scan_pp(lexer, cmd) != 0) {
+    status = 1;
+  } else {
+    Token** toks = lexer->pp_tokens;
+    size_t count = lexer->pp_count;
+    for (size_t i = 0; i < count && status == 0;) {
+      size_t end;
+      if (toks[i]->kind == TOKEN_PP_NEWLINE) {
+        i++;
+        continue;
+      }
+      end = i;
+      while (end < count && toks[end]->kind != TOKEN_PP_NEWLINE)
+        end++;
+      if (pp_is_hash_token(toks[i]) && toks[i]->line_start)
+        status = directive_handle(lexer, cmd, toks, i, end);
+      i = end < count ? end + 1 : end;
+    }
+  }
+  for (size_t i = 0; i < lexer->pp_count; i++)
+    token_destroy(lexer->pp_tokens[i]);
+  free(lexer->pp_tokens);
+  lexer->pp_tokens = saved_tokens;
+  lexer->pp_count = saved_count;
+  lexer->pp_capacity = saved_capacity;
+  lexer->pp_index = saved_index;
+  lexer->pp_source = saved_source;
+  source_destroy(cmd);
+  return status;
+}
+
+static int process_forced_includes(Lexer* lexer, Source* source,
+  PpTokenList* out) {
+  const Config* config = lexer->config;
+  if (!config)
+    return 0;
+  for (size_t i = 0; i < config->forced_include_count; i++) {
+    const struct forced_include* entry = &config->forced_includes[i];
+    Token* directive = token_create_pp(TOKEN_PP_IDENTIFIER, "include", 7);
+    struct include_pending* record;
+    int status;
+    if (!directive)
+      return source_error(source, 1, 1, "out of memory while including");
+    directive->line = 1;
+    directive->column = 1;
+    directive->origin = source;
+    {
+      Source* base = NULL;
+      FILE* probe = fopen(entry->path, "rb");
+      if (probe) {
+        fclose(probe);
+        base = source_create_memory("", "", 0);
+        if (!base) {
+          token_destroy(directive);
+          return source_error(source, 1, 1,
+            "out of memory while including");
+        }
+      }
+      status = include_process(lexer, base ? base : source, directive,
+        entry->path, 0);
+      source_destroy(base);
+    }
+    token_destroy(directive);
+    if (status != 0)
+      return status;
+    record = lexer->pending;
+    if (!record)
+      continue;
+    lexer->pending = record->next;
+    if (entry->macros_only) {
+      for (size_t k = 0; k < record->count; k++)
+        token_destroy(record->items[k]);
+    } else {
+      for (size_t k = 0; k < record->count; k++) {
+        if (pp_token_list_push(out, record->items[k]) != 0) {
+          for (size_t j = k; j < record->count; j++)
+            token_destroy(record->items[j]);
+          free(record->items);
+          free(record);
+          return source_error(source, 1, 1,
+            "out of memory while including");
+        }
+      }
+    }
+    free(record->items);
+    free(record);
+  }
+  return 0;
+}
+
 int preprocess_run(Lexer* lexer) {
   if (!lexer || !lexer->pp_source)
     return -1;
@@ -46,10 +182,18 @@ int preprocess_run(Lexer* lexer) {
     macro_table_clear(lexer->pp_macros);
   conditional_reset();
 
+  int status = apply_cli_directives(lexer, source);
+  if (status != 0)
+    return status;
+
   Token** toks = lexer->pp_tokens;
   size_t count = lexer->pp_count;
   PpTokenList out = { NULL, 0, 0 };
-  int status = 0;
+  status = process_forced_includes(lexer, source, &out);
+  if (status != 0) {
+    pp_token_list_destroy(&out);
+    return status;
+  }
 
   for (size_t i = 0; i < count;) {
     const Token* tok = toks[i];

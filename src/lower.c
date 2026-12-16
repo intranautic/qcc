@@ -3107,6 +3107,17 @@ static void collect_switch_cases(Lower *l, SwitchCtx *ctx, Node *node) {
     case NODE_LABEL:
       collect_switch_cases(l, ctx, n->c.ifnode);
       break;
+    case NODE_IF:
+      collect_switch_cases(l, ctx, n->c.ifnode);
+      collect_switch_cases(l, ctx, n->c.elnode);
+      break;
+    case NODE_WHILE:
+    case NODE_DO:
+      collect_switch_cases(l, ctx, n->c.ifnode);
+      break;
+    case NODE_FOR:
+      collect_switch_cases(l, ctx, n->loop.body);
+      break;
     default:
       break;
     }

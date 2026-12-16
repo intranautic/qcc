@@ -55,10 +55,16 @@ detection. The native driver supports these controls:
 | `-###`, `-v` | Print a quoted plan without building, or trace commands during a build |
 | `-time`, `-pass-exit-codes` | Report elapsed subprocess times or return the highest failed phase status |
 | `-Wa,...`, `-Xassembler ARG` | Pass arguments through cc to the assembler |
+| `-DNAME[=VALUE]`, `-UNAME` | Define or undefine preprocessor macros before input is processed |
+| `-include FILE`, `-imacros FILE` | Force-include a file, or process only its macro definitions |
+| `-isystem DIR`, `-iquote DIR`, `-idirafter DIR`, `-nostdinc` | Customize header search order or disable standard include directories |
+| `-l LIB`, `-L DIR` | Link a library or add a library search directory in input order |
+| `-static`, `-rdynamic`, `-nostdlib`, `-nostartfiles`, `-nodefaultlibs` | Pass common linker controls through to cc |
 | `-Wl,...`, `-Xlinker ARG` | Pass arguments to the linker in input order |
 | `-pie`, `-shared` | Select the executable or shared library link mode |
 | `-B DIR`, `-no-canonical-prefixes` | Search DIR for QBE and pass toolchain prefix controls to cc |
 | `-dumpversion`, `--version` | Report the QCC version |
+| `-P`, `-w` | Suppress `-E` line markers / suppress warnings |
 
 **GCC compatibility mode** runs the entire command with the installed
 `gcc` when it requires GCC-specific frontend or pipeline behavior. This

@@ -274,6 +274,113 @@ class E2E(unittest.TestCase):
             exe = run([os.path.join(tmp, "linked")], cwd=tmp)
             self.assertEqual((exe.returncode, exe.stdout), (208, "ok\n"))
 
+    def test_library_options(self):
+        src = Path(FIXTURES) / "x86_float_va.c"
+        with tempfile.TemporaryDirectory() as tmp:
+            prog = Path(tmp, "math.c")
+            prog.write_text(
+                "#include <math.h>\n"
+                "#include <stdio.h>\n"
+                "int main(void) {\n"
+                "  volatile double x = 0.5;\n"
+                "  printf(\"%.6f %.6f\\n\", sin(x), cos(x));\n"
+                "  return 0;\n"
+                "}\n")
+            for label, lib in (("joined", ["-lm"]),
+                               ("separate", ["-l", "m"])):
+                qbin = os.path.join(tmp, "q_" + label)
+                gbin = os.path.join(tmp, "g_" + label)
+                q = run([QCC, str(prog)] + lib + ["-o", qbin], cwd=tmp)
+                self.assertEqual(q.returncode, 0, q.stderr)
+                self.assertEqual(q.stderr, "")
+                g = run(["gcc", "-std=c99", "-O0", str(prog)] + lib +
+                        ["-o", gbin], cwd=tmp)
+                self.assertEqual(g.returncode, 0, g.stderr)
+                qr = run([qbin], cwd=tmp)
+                gr = run([gbin], cwd=tmp)
+                self.assertEqual((qr.returncode, qr.stdout),
+                                 (gr.returncode, gr.stdout))
+            # A static archive passed through -L/-l must follow its users.
+            helper = Path(tmp, "helper.c")
+            helper.write_text("int helper_value(void) { return 77; }\n")
+            lib_src = Path(tmp, "libtest.c")
+            lib_src.write_text(
+                "int helper_value(void);\n"
+                "int main(void) { return helper_value() == 77 ? 0 : 1; }\n")
+            obj = Path(tmp, "helper.o")
+            archive = Path(tmp, "libqccdemo.a")
+            self.assertEqual(run(["cc", "-c", str(helper), "-o", str(obj)],
+                                 cwd=tmp).returncode, 0)
+            self.assertEqual(run(["ar", "rcs", str(archive), str(obj)],
+                                 cwd=tmp).returncode, 0)
+            built = run([QCC, str(lib_src), "-L" + tmp, "-lqccdemo",
+                         "-o", os.path.join(tmp, "static")], cwd=tmp)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            self.assertEqual(
+                run([os.path.join(tmp, "static")], cwd=tmp).returncode, 0)
+
+    def test_macro_and_include_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            forced = Path(tmp, "forced.h")
+            forced.write_text("#define FORCED_VALUE 40\n")
+            macros = Path(tmp, "macros.h")
+            macros.write_text("#define MACRO_VALUE 50\n")
+            os.makedirs(os.path.join(tmp, "sub"))
+            src = Path(tmp, "sub", "opts.c")
+            src.write_text(
+                "int from_forced(void);\n"
+                "#ifdef REMOVE_ME\n#error REMOVE_ME should be undefined\n#endif\n"
+                "int main(void) {\n"
+                "  return FOO + SEP + FORCED_VALUE + MACRO_VALUE == 100 ? 0 : 1;\n"
+                "}\n")
+            qbin = os.path.join(tmp, "q")
+            gbin = os.path.join(tmp, "g")
+            flags = ["-DFOO=1+2", "-D", "SEP=7", "-DREMOVE_ME",
+                     "-UREMOVE_ME", "-include", str(forced),
+                     "-imacros", str(macros)]
+            q = run([QCC] + flags + [str(src), "-o", qbin], cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(q.stderr, "")
+            g = run(["gcc", "-std=c99", "-O0"] + flags +
+                    [str(src), "-o", gbin], cwd=tmp)
+            self.assertEqual(g.returncode, 0, g.stderr)
+            self.assertEqual(run([qbin], cwd=tmp).returncode,
+                             run([gbin], cwd=tmp).returncode)
+
+    def test_include_path_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for sub in ("quote", "isys", "after"):
+                os.makedirs(os.path.join(tmp, sub))
+            Path(tmp, "quote", "qh.h").write_text("#define QVAL 11\n")
+            Path(tmp, "isys", "ih.h").write_text("#define ISYSVAL 22\n")
+            Path(tmp, "after", "ah.h").write_text("#define AFTERVAL 33\n")
+            src = Path(tmp, "paths.c")
+            src.write_text(
+                "#include \"qh.h\"\n"
+                "#include <ih.h>\n"
+                "#include <ah.h>\n"
+                "int main(void) { return QVAL + ISYSVAL + AFTERVAL == 66 ? 0 : 1; }\n")
+            qbin = os.path.join(tmp, "q")
+            flags = ["-iquote", os.path.join(tmp, "quote"),
+                     "-isystem", os.path.join(tmp, "isys"),
+                     "-idirafter", os.path.join(tmp, "after")]
+            q = run([QCC] + flags + [str(src), "-o", qbin], cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(q.stderr, "")
+            self.assertEqual(run([qbin], cwd=tmp).returncode, 0)
+            qbin2 = os.path.join(tmp, "q2")
+            q = run([QCC, "-nostdinc"] + flags + [str(src), "-o", qbin2],
+                    cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(run([qbin2], cwd=tmp).returncode, 0)
+            # -nostdinc blocks the standard headers while -isystem still works.
+            bad = Path(tmp, "bad.c")
+            bad.write_text("#include <stdio.h>\nint main(void) { return 0; }\n")
+            result = run([QCC, "-nostdinc", str(bad), "-o",
+                          os.path.join(tmp, "bad")], cwd=tmp)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot find include file", result.stderr)
+
     def test_pthread_option(self):
         src = os.path.join(FIXTURES, "x86_pthread_tls.c")
         with tempfile.TemporaryDirectory() as tmp:

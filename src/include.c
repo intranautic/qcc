@@ -239,38 +239,47 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
       sizeof builtin_stdatomic - 1);
   }
 
+  if (!header && filename &&
+      (!strcmp(filename, "immintrin.h") || !strcmp(filename, "xmmintrin.h") ||
+       !strcmp(filename, "emmintrin.h") || !strcmp(filename, "pmmintrin.h") ||
+       !strcmp(filename, "mmintrin.h") || !strcmp(filename, "mm3dnow.h") ||
+       !strcmp(filename, "x86intrin.h") || !strcmp(filename, "intrin.h"))) {
+    path = strdup("<qcc>/intrinsics.h");
+    if (!path)
+      return pp_located_error(includer, directive,
+        "out of memory while including");
+    header = source_create_memory(path, "\n", 1);
+  }
+
   if (!header && lexer->config) {
     const Config* config = lexer->config;
-    size_t i, j;
+    size_t i;
 
-    for (i = 0; i < config->include_count && !header; i++) {
-      const char* dir = config->include_paths[i];
-      if (!dir || !*dir)
-        continue;
-      path = path_join(dir, filename);
-      if (!path)
-        return pp_located_error(includer, directive,
-          "out of memory while including");
-      header = source_create(path);
-      if (!header) {
-        free(path);
-        path = NULL;
-      }
+#define SEARCH_CONF_DIRS(list, count) \
+    for (i = 0; i < (count) && !header; i++) { \
+      const char* dir = (list)[i]; \
+      if (!dir || !*dir) \
+        continue; \
+      path = path_join(dir, filename); \
+      if (!path) \
+        return pp_located_error(includer, directive, \
+          "out of memory while including"); \
+      header = source_create(path); \
+      if (!header) { \
+        free(path); \
+        path = NULL; \
+      } \
     }
-    for (j = 0; j < config->system_include_count && !header; j++) {
-      const char* dir = config->system_include_paths[j];
-      if (!dir || !*dir)
-        continue;
-      path = path_join(dir, filename);
-      if (!path)
-        return pp_located_error(includer, directive,
-          "out of memory while including");
-      header = source_create(path);
-      if (!header) {
-        free(path);
-        path = NULL;
-      }
-    }
+
+    if (!angled)
+      SEARCH_CONF_DIRS(config->quote_paths, config->quote_count)
+    SEARCH_CONF_DIRS(config->include_paths, config->include_count)
+    SEARCH_CONF_DIRS(config->isystem_paths, config->isystem_count)
+    if (!config->no_std_inc)
+      SEARCH_CONF_DIRS(config->system_include_paths,
+        config->system_include_count)
+    SEARCH_CONF_DIRS(config->idirafter_paths, config->idirafter_count)
+#undef SEARCH_CONF_DIRS
   }
 
   if (!header)

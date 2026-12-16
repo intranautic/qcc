@@ -89,6 +89,14 @@ void source_dump(Source* source) {
 char* source_resolve_quoted(const char* includer_path, const char* filename) {
   if (!filename)
     return NULL;
+  if (filename[0] == '/') {
+    size_t n = strlen(filename) + 1;
+    char* absolute = malloc(n);
+    if (!absolute)
+      return NULL;
+    memcpy(absolute, filename, n);
+    return absolute;
+  }
 
   const char* slash = NULL;
   if (includer_path)

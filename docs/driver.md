@@ -18,6 +18,17 @@ present, and the host compiler's builtin include directory). Quoted includes
 check the including file's directory first; angled includes start at the `-I`
 list. A missing header is a located `cannot find include file` error.
 
+## Driver options
+
+`-DNAME[=VALUE]` and `-UNAME` define or undefine command-line macros before
+the source file is preprocessed (joined or separate spellings, applied in
+command-line order). `-include FILE` and `-imacros FILE` force-include a file
+or process only its macro definitions. Header lookup follows GCC order:
+quoted include directory, `-iquote`, `-I`, `-isystem`, standard system
+directories (unless `-nostdinc`), then `-idirafter`. `-l`/`-L`, `-pthread`,
+`-static`, `-shared`, `-pie`, `-rdynamic`, `-nostdlib`, `-nostartfiles`, and
+`-nodefaultlibs` are forwarded to the link command in input order.
+
 ## Toolchain and temporary files
 
 The driver writes IL and assembly under a private `mkdtemp` directory beneath
