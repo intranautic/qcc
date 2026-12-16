@@ -915,6 +915,58 @@ int main(void) {
     qbe_module_destroy(m);
   }
 
+  {
+    /* Hash tables grow without losing validation or symbol lookups. */
+    QbeModule* m = qbe_module_new();
+    QbeFunc* f = qbe_func(m, "many", tw, 0);
+    char name[64];
+    assert(f != NULL);
+    assert(qbe_block(m, f, "entry") != NULL);
+    for (int i = 0; i < 300; i++) {
+      snprintf(name, sizeof name, "t%d", i);
+      assert(qbe_local(m, f, tw, name) == 0);
+    }
+    assert(qbe_copy(m, f, "copied", qbe_temp(tw, "t299")) == 0);
+    assert(qbe_ret_val(m, f, qbe_temp(tw, "copied")) == 0);
+    for (int i = 0; i < 64; i++) {
+      snprintf(name, sizeof name, "T%d", i);
+      assert(qbe_type_aggregate(m, name, 0) != NULL);
+      snprintf(name, sizeof name, "D%d", i);
+      assert(qbe_data(m, name, 0) != NULL);
+    }
+    for (int i = 0; i < 40; i++) {
+      snprintf(name, sizeof name, "blk%d", i);
+      assert(qbe_block(m, f, name) != NULL);
+      assert(qbe_ret_val(m, f, qbe_imm_w(0)) == 0);
+      snprintf(name, sizeof name, "F%d", i);
+      {
+        QbeFunc* g = qbe_func(m, name, tw, 0);
+        assert(g != NULL);
+        assert(qbe_block(m, g, "entry") != NULL);
+        assert(qbe_ret_val(m, g, qbe_imm_w(0)) == 0);
+      }
+    }
+    write_module(m, "many_symbols");
+    qbe_module_destroy(m);
+  }
+
+  {
+    /* A duplicate temp after map growth still reports a type conflict. */
+    QbeModule* m = qbe_module_new();
+    QbeFunc* f = qbe_func(m, "dup", tw, 0);
+    char name[64];
+    assert(f != NULL);
+    assert(qbe_block(m, f, "entry") != NULL);
+    for (int i = 0; i < 100; i++) {
+      snprintf(name, sizeof name, "t%d", i);
+      assert(qbe_local(m, f, tw, name) == 0);
+    }
+    assert(qbe_local(m, f, tw, "t50") == 0);
+    assert(qbe_local(m, f, tl, "t50") == -1);
+    check_failed(m);
+    qbe_module_destroy(m);
+  }
+
   printf("test_codegen: all assertions passed\n");
   return 0;
 }

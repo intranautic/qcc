@@ -52,10 +52,8 @@ static const struct opt* find_option(const char* arg) {
   return NULL;
 }
 
-static int push_string(char*** list, size_t* count, size_t* capacity,
-  const char* text) {
-  char* copy;
-
+static int push_owned_string(char*** list, size_t* count, size_t* capacity,
+  char* text) {
   if (*count == *capacity) {
     size_t next = *capacity ? *capacity * 2 : 4;
     char** grown = (char**)realloc(*list, next * sizeof *grown);
@@ -65,11 +63,22 @@ static int push_string(char*** list, size_t* count, size_t* capacity,
     *list = grown;
     *capacity = next;
   }
-  copy = (char*)malloc(strlen(text) + 1);
+  (*list)[(*count)++] = text;
+  return 0;
+}
+
+static int push_string(char*** list, size_t* count, size_t* capacity,
+  const char* text) {
+  size_t length = strlen(text) + 1;
+  char* copy = (char*)malloc(length);
+
   if (!copy)
     return -1;
-  strcpy(copy, text);
-  (*list)[(*count)++] = copy;
+  memcpy(copy, text, length);
+  if (push_owned_string(list, count, capacity, copy) != 0) {
+    free(copy);
+    return -1;
+  }
   return 0;
 }
 
@@ -100,10 +109,18 @@ static int push_macro_directive(Config* config, size_t* capacity,
   const char* eq = !undef ? strchr(value, '=') : NULL;
   size_t name_len = eq ? (size_t)(eq - value) : strlen(value);
   size_t base_len = name_len;
-  size_t val_len = eq ? strlen(eq + 1) : 1;
+  size_t val_len = 1;
   size_t need;
   char* line;
 
+  if (eq) {
+    /* GCC ends a -D replacement at the first newline; keeping the rest
+       would let a value inject another preprocessor directive. */
+    const char* val = eq + 1;
+    val_len = 0;
+    while (val[val_len] && val[val_len] != '\n' && val[val_len] != '\r')
+      val_len++;
+  }
   for (size_t i = 0; i < name_len; i++) {
     if (value[i] == '(') {
       base_len = i;
@@ -114,25 +131,24 @@ static int push_macro_directive(Config* config, size_t* capacity,
     config->status = CONFIG_USAGE_ERROR;
     return -1;
   }
-  need = 32 + base_len + name_len + val_len;
+  need = 40 + base_len + name_len + val_len;
   line = (char*)malloc(need);
   if (!line)
     return -1;
   if (undef) {
     snprintf(line, need, "#undef %.*s\n", (int)base_len, value);
   } else if (eq) {
-    snprintf(line, need, "#undef %.*s\n#define %.*s %s\n",
-      (int)base_len, value, (int)name_len, value, eq + 1);
+    snprintf(line, need, "#undef %.*s\n#define %.*s %.*s\n",
+      (int)base_len, value, (int)name_len, value, (int)val_len, eq + 1);
   } else {
     snprintf(line, need, "#undef %.*s\n#define %.*s 1\n",
       (int)base_len, value, (int)name_len, value);
   }
-  if (push_string(&config->pp_directives, &config->pp_directive_count,
+  if (push_owned_string(&config->pp_directives, &config->pp_directive_count,
         capacity, line) != 0) {
     free(line);
     return -1;
   }
-  free(line);
   return 0;
 }
 
@@ -280,6 +296,62 @@ static const struct driver_option {
   {"--param", ARG, HOST, "Set a GCC parameter"},
 };
 
+enum preprocess_action {
+  PP_NONE, PP_DEFINE, PP_UNDEF, PP_INCLUDE, PP_IMACROS, PP_ISYSTEM,
+  PP_IQUOTE, PP_IDIRAFTER, PP_NOSTDINC
+};
+
+static enum preprocess_action preprocess_action_for(const char* name) {
+  static const struct {
+    const char* name;
+    enum preprocess_action action;
+  } actions[] = {
+    {"-D", PP_DEFINE},
+    {"-U", PP_UNDEF},
+    {"-include", PP_INCLUDE},
+    {"-imacros", PP_IMACROS},
+    {"-isystem", PP_ISYSTEM},
+    {"-iquote", PP_IQUOTE},
+    {"-idirafter", PP_IDIRAFTER},
+    {"-nostdinc", PP_NOSTDINC},
+  };
+  for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++)
+    if (!strcmp(name, actions[i].name))
+      return actions[i].action;
+  return PP_NONE;
+}
+
+static int apply_preprocess_option(Config* config, const char* name,
+  const char* value, size_t* pp_capacity, size_t* forced_capacity,
+  size_t* isystem_capacity, size_t* quote_capacity, size_t* idirafter_capacity) {
+  enum preprocess_action action = preprocess_action_for(name);
+  switch (action) {
+  case PP_DEFINE:
+  case PP_UNDEF:
+    return push_macro_directive(config, pp_capacity, value,
+      action == PP_UNDEF);
+  case PP_INCLUDE:
+  case PP_IMACROS:
+    return push_forced_include(config, forced_capacity, value,
+      action == PP_IMACROS);
+  case PP_ISYSTEM:
+    return push_string(&config->isystem_paths, &config->isystem_count,
+      isystem_capacity, value);
+  case PP_IQUOTE:
+    return push_string(&config->quote_paths, &config->quote_count,
+      quote_capacity, value);
+  case PP_IDIRAFTER:
+    return push_string(&config->idirafter_paths, &config->idirafter_count,
+      idirafter_capacity, value);
+  case PP_NOSTDINC:
+    config->no_std_inc = 1;
+    return 0;
+  case PP_NONE:
+    break;
+  }
+  return 0;
+}
+
 static const struct driver_option *driver_option(const char *arg) {
   for (size_t i = 0; i < sizeof DRIVER_OPTIONS / sizeof DRIVER_OPTIONS[0]; i++) {
     const struct driver_option *opt = &DRIVER_OPTIONS[i];
@@ -408,42 +480,14 @@ Config* config_parse(int argc, char** argv) {
         config->host = 1;
         break;
       case PREPROCESS:
-        if (!strcmp(driver->name, "-D") || !strcmp(driver->name, "-U")) {
-          if (push_macro_directive(config, &pp_capacity, value,
-                driver->name[1] == 'U') != 0) {
-            if (config->status == CONFIG_OK) {
-              config_release(config);
-              return NULL;
-            }
-            return config;
-          }
-        } else if (!strcmp(driver->name, "-include") ||
-                   !strcmp(driver->name, "-imacros")) {
-          if (push_forced_include(config, &forced_capacity, value,
-                !strcmp(driver->name, "-imacros")) != 0) {
+        if (apply_preprocess_option(config, driver->name, value,
+              &pp_capacity, &forced_capacity, &isystem_capacity,
+              &quote_capacity, &idirafter_capacity) != 0) {
+          if (config->status == CONFIG_OK) {
             config_release(config);
             return NULL;
           }
-        } else if (!strcmp(driver->name, "-isystem")) {
-          if (push_string(&config->isystem_paths, &config->isystem_count,
-                &isystem_capacity, value) != 0) {
-            config_release(config);
-            return NULL;
-          }
-        } else if (!strcmp(driver->name, "-iquote")) {
-          if (push_string(&config->quote_paths, &config->quote_count,
-                &quote_capacity, value) != 0) {
-            config_release(config);
-            return NULL;
-          }
-        } else if (!strcmp(driver->name, "-idirafter")) {
-          if (push_string(&config->idirafter_paths, &config->idirafter_count,
-                &idirafter_capacity, value) != 0) {
-            config_release(config);
-            return NULL;
-          }
-        } else if (!strcmp(driver->name, "-nostdinc")) {
-          config->no_std_inc = 1;
+          return config;
         }
         break;
       case BOTH:

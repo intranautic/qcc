@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -9,7 +10,6 @@
 #include "qcc/charlit.h"
 
 typedef struct Slot {
-  int id;
   IrValue addr;
 } Slot;
 
@@ -42,6 +42,9 @@ typedef struct Lower {
   int next_label;
   Slot *slots;
   size_t slot_count, slot_cap;
+  /* binding id -> slots[] index + 1, zero when the id has no slot */
+  int *slot_index;
+  size_t slot_index_cap;
   IrBlock *breaks[128];
   int break_depth;
   IrBlock *continues[128];
@@ -95,17 +98,44 @@ static IrType ir_type_of(const Type *t) {
 }
 
 static int slot_find(Lower *l, int id, IrValue *out) {
-  for (size_t k = 0; k < l->slot_count; k++) {
-    if (l->slots[k].id == id) {
-      if (out)
-        *out = l->slots[k].addr;
-      return 1;
-    }
-  }
-  return 0;
+  int index;
+
+  if (id < 0 || (size_t)id >= l->slot_index_cap)
+    return 0;
+  index = l->slot_index[id];
+  if (index == 0)
+    return 0;
+  if (out)
+    *out = l->slots[index - 1].addr;
+  return 1;
 }
 
 static int slot_add(Lower *l, int id, IrValue addr) {
+  if (id < 0)
+    return -1;
+  if ((size_t)id >= l->slot_index_cap) {
+    size_t need = (size_t)id + 1;
+    size_t cap = l->slot_index_cap ? l->slot_index_cap : 16;
+    int *indexes;
+
+    while (cap < need) {
+      if (cap > (size_t)INT_MAX / 2)
+        return -1;
+      cap *= 2;
+    }
+    indexes = (int *)realloc(l->slot_index, cap * sizeof *indexes);
+    if (!indexes)
+      return -1;
+    memset(indexes + l->slot_index_cap, 0,
+      (cap - l->slot_index_cap) * sizeof *indexes);
+    l->slot_index = indexes;
+    l->slot_index_cap = cap;
+  }
+  /* Keep the first slot for a binding, matching the old linear scan. */
+  if (l->slot_index[id] != 0)
+    return 0;
+  if (l->slot_count >= (size_t)INT_MAX)
+    return -1;
   if (l->slot_count == l->slot_cap) {
     size_t cap = l->slot_cap ? l->slot_cap * 2 : 16;
     Slot *grown = (Slot *)realloc(l->slots, cap * sizeof *grown);
@@ -114,7 +144,9 @@ static int slot_add(Lower *l, int id, IrValue addr) {
     l->slots = grown;
     l->slot_cap = cap;
   }
-  l->slots[l->slot_count++] = (Slot){id, addr};
+  l->slots[l->slot_count] = (Slot){addr};
+  l->slot_index[id] = (int)(l->slot_count + 1);
+  l->slot_count++;
   return 0;
 }
 
@@ -3522,6 +3554,8 @@ static int lower_function(Lower *l, Node *node) {
   l->entry = NULL;
   l->slots = NULL;
   l->slot_count = l->slot_cap = 0;
+  l->slot_index = NULL;
+  l->slot_index_cap = 0;
   l->labels = NULL;
   l->label_count = l->label_cap = 0;
   l->break_depth = 0;
@@ -3626,6 +3660,9 @@ static int lower_function(Lower *l, Node *node) {
   free(l->slots);
   l->slots = NULL;
   l->slot_count = l->slot_cap = 0;
+  free(l->slot_index);
+  l->slot_index = NULL;
+  l->slot_index_cap = 0;
   for (size_t k = 0; k < l->label_count; k++)
     free(l->labels[k].name);
   free(l->labels);
@@ -4486,6 +4523,11 @@ int lower_unit(Unit *unit, IrModule **out) {
     }
   }
   if (l.failed) {
+    free(l.slots);
+    free(l.slot_index);
+    for (size_t i = 0; i < l.label_count; i++)
+      free(l.labels[i].name);
+    free(l.labels);
     ir_module_destroy(l.module);
     return 1;
   }

@@ -83,6 +83,8 @@ struct type {
   bool sign;
   /* predefined singleton type; owned statically and never freed */
   bool builtin;
+  /* already recorded in the owning unit's owned_types list */
+  bool owned;
   union {
     struct {
       Type* atype;

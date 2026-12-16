@@ -84,6 +84,19 @@ typedef struct QbeTemp {
   char* name;
 } QbeTemp;
 
+/* Open-addressed string -> index+1 table; keys are borrowed from the
+   owning module/function objects and stay alive until teardown. */
+typedef struct NameSlot {
+  const char* key;
+  size_t value;
+} NameSlot;
+
+typedef struct NameMap {
+  NameSlot* slots;
+  size_t capacity;
+  size_t count;
+} NameMap;
+
 struct QbeFunc {
   char* name;
   const QbeType* ret; /* NULL = no return value */
@@ -95,6 +108,8 @@ struct QbeFunc {
   size_t ntemps, tempcap;
   QbeBlock** blocks;
   size_t nblocks, blockcap;
+  NameMap temp_names;
+  NameMap block_names;
 };
 
 struct QbeModule {
@@ -106,6 +121,9 @@ struct QbeModule {
   size_t ndatas, datacap;
   QbeFunc** funcs;
   size_t nfuncs, funccap;
+  NameMap type_names;
+  NameMap data_names;
+  NameMap func_names;
 };
 
 static const char* const op_names[] = {
@@ -208,44 +226,120 @@ static int align_ok(int a) {
   return a > 0 && (a & (a - 1)) == 0;
 }
 
+static size_t name_hash(const char* key) {
+  size_t hash = (size_t)1469598103934665603ull;
+  for (const unsigned char* p = (const unsigned char*)key; *p; p++) {
+    hash ^= *p;
+    hash *= (size_t)1099511628211ull;
+  }
+  return hash;
+}
+
+static void name_map_destroy(NameMap* map) {
+  free(map->slots);
+  map->slots = NULL;
+  map->capacity = 0;
+  map->count = 0;
+}
+
+static int name_map_get(const NameMap* map, const char* key, size_t* index) {
+  size_t mask;
+  size_t slot;
+  if (!map->slots || map->capacity == 0)
+    return 0;
+  mask = map->capacity - 1;
+  slot = name_hash(key) & mask;
+  while (map->slots[slot].key) {
+    if (strcmp(map->slots[slot].key, key) == 0) {
+      if (index)
+        *index = map->slots[slot].value - 1;
+      return 1;
+    }
+    slot = (slot + 1) & mask;
+  }
+  return 0;
+}
+
+static int name_map_rehash(NameMap* map, size_t capacity) {
+  NameSlot* slots = calloc(capacity, sizeof *slots);
+  size_t mask;
+  if (!slots)
+    return -1;
+  mask = capacity - 1;
+  for (size_t i = 0; i < map->capacity; i++) {
+    size_t slot;
+    if (!map->slots[i].key)
+      continue;
+    slot = name_hash(map->slots[i].key) & mask;
+    while (slots[slot].key)
+      slot = (slot + 1) & mask;
+    slots[slot] = map->slots[i];
+  }
+  free(map->slots);
+  map->slots = slots;
+  map->capacity = capacity;
+  return 0;
+}
+
+static int name_map_put(NameMap* map, const char* key, size_t index) {
+  size_t mask;
+  size_t slot;
+  if (map->capacity == 0) {
+    if (name_map_rehash(map, 32) != 0)
+      return -1;
+  } else if ((map->count + 1) * 4 >= map->capacity * 3) {
+    if (map->capacity > ((size_t)-1) / 2 ||
+        name_map_rehash(map, map->capacity * 2) != 0)
+      return -1;
+  }
+  mask = map->capacity - 1;
+  slot = name_hash(key) & mask;
+  while (map->slots[slot].key) {
+    if (strcmp(map->slots[slot].key, key) == 0) {
+      map->slots[slot].value = index + 1;
+      return 0;
+    }
+    slot = (slot + 1) & mask;
+  }
+  map->slots[slot].key = key;
+  map->slots[slot].value = index + 1;
+  map->count++;
+  return 0;
+}
+
 static QbeType* find_type(QbeModule* m, const char* name) {
-  size_t i;
-  for (i = 0; i < m->ntypes; i++)
-    if (strcmp(m->types[i]->name, name) == 0)
-      return m->types[i];
-  return NULL;
+  size_t index;
+  if (!name_map_get(&m->type_names, name, &index) || index >= m->ntypes)
+    return NULL;
+  return m->types[index];
 }
 
 static QbeData* find_data(QbeModule* m, const char* name) {
-  size_t i;
-  for (i = 0; i < m->ndatas; i++)
-    if (strcmp(m->datas[i]->name, name) == 0)
-      return m->datas[i];
-  return NULL;
+  size_t index;
+  if (!name_map_get(&m->data_names, name, &index) || index >= m->ndatas)
+    return NULL;
+  return m->datas[index];
 }
 
 static QbeFunc* find_func(QbeModule* m, const char* name) {
-  size_t i;
-  for (i = 0; i < m->nfuncs; i++)
-    if (strcmp(m->funcs[i]->name, name) == 0)
-      return m->funcs[i];
-  return NULL;
+  size_t index;
+  if (!name_map_get(&m->func_names, name, &index) || index >= m->nfuncs)
+    return NULL;
+  return m->funcs[index];
 }
 
 static QbeBlock* find_block(QbeFunc* f, const char* name) {
-  size_t i;
-  for (i = 0; i < f->nblocks; i++)
-    if (strcmp(f->blocks[i]->name, name) == 0)
-      return f->blocks[i];
-  return NULL;
+  size_t index;
+  if (!name_map_get(&f->block_names, name, &index) || index >= f->nblocks)
+    return NULL;
+  return f->blocks[index];
 }
 
 static QbeTemp* find_temp(QbeFunc* f, const char* name) {
-  size_t i;
-  for (i = 0; i < f->ntemps; i++)
-    if (strcmp(f->temps[i].name, name) == 0)
-      return &f->temps[i];
-  return NULL;
+  size_t index;
+  if (!name_map_get(&f->temp_names, name, &index) || index >= f->ntemps)
+    return NULL;
+  return &f->temps[index];
 }
 
 static QbeVal dupval(QbeVal v) {
@@ -363,6 +457,8 @@ void qbe_module_destroy(QbeModule* m) {
   free(m->datas);
   for (i = 0; i < m->nfuncs; i++) {
     QbeFunc* f = m->funcs[i];
+    name_map_destroy(&f->temp_names);
+    name_map_destroy(&f->block_names);
     for (j = 0; j < f->nblocks; j++) {
       QbeBlock* b = f->blocks[j];
       for (k = 0; k < b->ninstrs; k++)
@@ -382,6 +478,9 @@ void qbe_module_destroy(QbeModule* m) {
     free(f);
   }
   free(m->funcs);
+  name_map_destroy(&m->type_names);
+  name_map_destroy(&m->data_names);
+  name_map_destroy(&m->func_names);
   free(m);
 }
 
@@ -418,10 +517,33 @@ const QbeType* qbe_type_aggregate(QbeModule* m, const char* name,
     return NULL;
   }
   t = calloc(1, sizeof *t);
+  if (!t) {
+    fail(m, "out of memory");
+    return NULL;
+  }
   t->name = xstrdup(name);
+  if (!t->name) {
+    free(t);
+    fail(m, "out of memory");
+    return NULL;
+  }
   t->align = align;
-  if (m->ntypes == m->typecap)
-    m->types = grow(m->types, &m->typecap, sizeof *m->types);
+  if (m->ntypes == m->typecap) {
+    void* grown = grow(m->types, &m->typecap, sizeof *m->types);
+    if (!grown) {
+      free(t->name);
+      free(t);
+      fail(m, "out of memory");
+      return NULL;
+    }
+    m->types = grown;
+  }
+  if (name_map_put(&m->type_names, t->name, m->ntypes) != 0) {
+    free(t->name);
+    free(t);
+    fail(m, "out of memory");
+    return NULL;
+  }
   m->types[m->ntypes++] = t;
   return t;
 }
@@ -477,10 +599,33 @@ QbeData* qbe_data(QbeModule* m, const char* name, int align) {
     return NULL;
   }
   d = calloc(1, sizeof *d);
+  if (!d) {
+    fail(m, "out of memory");
+    return NULL;
+  }
   d->name = xstrdup(name);
+  if (!d->name) {
+    free(d);
+    fail(m, "out of memory");
+    return NULL;
+  }
   d->align = align;
-  if (m->ndatas == m->datacap)
-    m->datas = grow(m->datas, &m->datacap, sizeof *m->datas);
+  if (m->ndatas == m->datacap) {
+    void* grown = grow(m->datas, &m->datacap, sizeof *m->datas);
+    if (!grown) {
+      free(d->name);
+      free(d);
+      fail(m, "out of memory");
+      return NULL;
+    }
+    m->datas = grown;
+  }
+  if (name_map_put(&m->data_names, d->name, m->ndatas) != 0) {
+    free(d->name);
+    free(d);
+    fail(m, "out of memory");
+    return NULL;
+  }
   m->datas[m->ndatas++] = d;
   return d;
 }
@@ -613,11 +758,34 @@ QbeFunc* qbe_func(QbeModule* m, const char* name, const QbeType* ret,
     return NULL;
   }
   f = calloc(1, sizeof *f);
+  if (!f) {
+    fail(m, "out of memory");
+    return NULL;
+  }
   f->name = xstrdup(name);
+  if (!f->name) {
+    free(f);
+    fail(m, "out of memory");
+    return NULL;
+  }
   f->ret = ret;
   f->export_ = export_;
-  if (m->nfuncs == m->funccap)
-    m->funcs = grow(m->funcs, &m->funccap, sizeof *m->funcs);
+  if (m->nfuncs == m->funccap) {
+    void* grown = grow(m->funcs, &m->funccap, sizeof *m->funcs);
+    if (!grown) {
+      free(f->name);
+      free(f);
+      fail(m, "out of memory");
+      return NULL;
+    }
+    m->funcs = grown;
+  }
+  if (name_map_put(&m->func_names, f->name, m->nfuncs) != 0) {
+    free(f->name);
+    free(f);
+    fail(m, "out of memory");
+    return NULL;
+  }
   m->funcs[m->nfuncs++] = f;
   return f;
 }
@@ -630,11 +798,24 @@ static int func_check(QbeModule* m, QbeFunc* f) {
   return 0;
 }
 
-static int add_temp(QbeFunc* f, const QbeType* type, const char* name) {
-  if (f->ntemps == f->tempcap)
-    f->temps = grow(f->temps, &f->tempcap, sizeof *f->temps);
+static int add_temp(QbeModule* m, QbeFunc* f, const QbeType* type,
+                    const char* name) {
+  char* copy;
+  if (f->ntemps == f->tempcap) {
+    QbeTemp* grown = grow(f->temps, &f->tempcap, sizeof *f->temps);
+    if (!grown)
+      return fail(m, "out of memory");
+    f->temps = grown;
+  }
+  copy = xstrdup(name);
+  if (!copy)
+    return fail(m, "out of memory");
+  if (name_map_put(&f->temp_names, copy, f->ntemps) != 0) {
+    free(copy);
+    return fail(m, "out of memory");
+  }
   f->temps[f->ntemps].type = type;
-  f->temps[f->ntemps].name = xstrdup(name);
+  f->temps[f->ntemps].name = copy;
   f->ntemps++;
   return 0;
 }
@@ -654,7 +835,7 @@ static int define_temp(QbeModule* m, QbeFunc* f, const char* res,
                   kind_char(t->type->kind), kind_char(type->kind));
     return 0;
   }
-  return add_temp(f, type, res);
+  return add_temp(m, f, type, res);
 }
 
 int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
@@ -672,12 +853,25 @@ int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
       return fail(m, "duplicate parameter %%%s in $%s", name, f->name);
   if (find_temp(f, name) != NULL)
     return fail(m, "duplicate parameter %%%s in $%s", name, f->name);
-  if (f->nparams == f->paramcap)
-    f->params = grow(f->params, &f->paramcap, sizeof *f->params);
-  f->params[f->nparams].type = type;
-  f->params[f->nparams].name = xstrdup(name);
-  f->nparams++;
-  return add_temp(f, type, name);
+  if (f->nparams == f->paramcap) {
+    QbeTemp* grown = grow(f->params, &f->paramcap, sizeof *f->params);
+    if (!grown)
+      return fail(m, "out of memory");
+    f->params = grown;
+  }
+  {
+    char* copy = xstrdup(name);
+    if (!copy)
+      return fail(m, "out of memory");
+    if (add_temp(m, f, type, name) != 0) {
+      free(copy);
+      return -1;
+    }
+    f->params[f->nparams].type = type;
+    f->params[f->nparams].name = copy;
+    f->nparams++;
+  }
+  return 0;
 }
 
 int qbe_local(QbeModule* m, QbeFunc* f, const QbeType* type,
@@ -700,9 +894,32 @@ QbeBlock* qbe_block(QbeModule* m, QbeFunc* f, const char* name) {
     return NULL;
   }
   b = calloc(1, sizeof *b);
+  if (!b) {
+    fail(m, "out of memory");
+    return NULL;
+  }
   b->name = xstrdup(name);
-  if (f->nblocks == f->blockcap)
-    f->blocks = grow(f->blocks, &f->blockcap, sizeof *f->blocks);
+  if (!b->name) {
+    free(b);
+    fail(m, "out of memory");
+    return NULL;
+  }
+  if (f->nblocks == f->blockcap) {
+    void* grown = grow(f->blocks, &f->blockcap, sizeof *f->blocks);
+    if (!grown) {
+      free(b->name);
+      free(b);
+      fail(m, "out of memory");
+      return NULL;
+    }
+    f->blocks = grown;
+  }
+  if (name_map_put(&f->block_names, b->name, f->nblocks) != 0) {
+    free(b->name);
+    free(b);
+    fail(m, "out of memory");
+    return NULL;
+  }
   f->blocks[f->nblocks++] = b;
   return b;
 }
@@ -1239,7 +1456,7 @@ int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
       t = find_temp(f, v.name);
       if (t == NULL) {
         /* forward reference: a pred block defining it later */
-        if (add_temp(f, type, v.name) != 0)
+        if (add_temp(m, f, type, v.name) != 0)
           return -1;
       } else if (t->type != type) {
         return fail(m, "phi argument %%%s was declared with type %c",

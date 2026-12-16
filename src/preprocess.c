@@ -113,37 +113,33 @@ static int apply_cli_directives(Lexer* lexer, Source* source) {
 static int process_forced_includes(Lexer* lexer, Source* source,
   PpTokenList* out) {
   const Config* config = lexer->config;
-  if (!config)
+  Source* cmd;
+  int status = 0;
+
+  if (!config || config->forced_include_count == 0)
     return 0;
+  /* A forced include searches the working directory first (like GCC's
+     command-line pseudo-source) and then the normal quoted search chain.
+     Using a pseudo-source with no slash for the includer also gives
+     diagnostics the <command-line> location. */
+  cmd = source_create_memory("<command-line>", "", 0);
+  if (!cmd)
+    return source_error(source, 1, 1, "out of memory while including");
   for (size_t i = 0; i < config->forced_include_count; i++) {
     const struct forced_include* entry = &config->forced_includes[i];
     Token* directive = token_create_pp(TOKEN_PP_IDENTIFIER, "include", 7);
     struct include_pending* record;
-    int status;
-    if (!directive)
-      return source_error(source, 1, 1, "out of memory while including");
+    if (!directive) {
+      status = source_error(cmd, 1, 1, "out of memory while including");
+      break;
+    }
     directive->line = 1;
     directive->column = 1;
-    directive->origin = source;
-    {
-      Source* base = NULL;
-      FILE* probe = fopen(entry->path, "rb");
-      if (probe) {
-        fclose(probe);
-        base = source_create_memory("", "", 0);
-        if (!base) {
-          token_destroy(directive);
-          return source_error(source, 1, 1,
-            "out of memory while including");
-        }
-      }
-      status = include_process(lexer, base ? base : source, directive,
-        entry->path, 0);
-      source_destroy(base);
-    }
+    directive->origin = cmd;
+    status = include_process(lexer, cmd, directive, entry->path, 0);
     token_destroy(directive);
     if (status != 0)
-      return status;
+      break;
     record = lexer->pending;
     if (!record)
       continue;
@@ -158,15 +154,17 @@ static int process_forced_includes(Lexer* lexer, Source* source,
             token_destroy(record->items[j]);
           free(record->items);
           free(record);
-          return source_error(source, 1, 1,
-            "out of memory while including");
+          status = source_error(cmd, 1, 1, "out of memory while including");
+          goto done;
         }
       }
     }
     free(record->items);
     free(record);
   }
-  return 0;
+done:
+  source_destroy(cmd);
+  return status;
 }
 
 int preprocess_run(Lexer* lexer) {

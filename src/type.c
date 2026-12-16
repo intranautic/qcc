@@ -233,6 +233,7 @@ Type* type_atomic(Type* type) {
   *copy = *type;
   copy->is_atomic = true;
   copy->builtin = false;
+  copy->owned = false;
   return copy;
 }
 

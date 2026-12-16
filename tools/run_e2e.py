@@ -347,6 +347,60 @@ class E2E(unittest.TestCase):
             self.assertEqual(run([qbin], cwd=tmp).returncode,
                              run([gbin], cwd=tmp).returncode)
 
+    def test_macro_value_newline_is_not_a_directive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "newline.c")
+            src.write_text(
+                "int main(void) { return INJECT == 1 ? 0 : 1; }\n")
+            qbin = os.path.join(tmp, "q")
+            gbin = os.path.join(tmp, "g")
+            flags = ["-D", "INJECT=1\n#error injected"]
+            q = run([QCC] + flags + [str(src), "-o", qbin], cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(q.stderr, "")
+            g = run(["gcc", "-std=c99", "-O0"] + flags +
+                    [str(src), "-o", gbin], cwd=tmp)
+            self.assertEqual(g.returncode, 0, g.stderr)
+            self.assertEqual(run([qbin], cwd=tmp).returncode, 0)
+            self.assertEqual(run([gbin], cwd=tmp).returncode, 0)
+
+    def test_forced_include_search_starts_at_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = Path(tmp, "sub")
+            sub.mkdir()
+            # A forced include must not fall back to the source file's
+            # directory: only cwd and the normal include chain are searched.
+            (sub / "only_in_source_dir.h").write_text("#define BAD 1\n")
+            src = sub / "main.c"
+            src.write_text("int main(void) { return 0; }\n")
+            q = run([QCC, "-include", "only_in_source_dir.h", str(src),
+                     "-o", os.path.join(tmp, "q")], cwd=tmp)
+            self.assertNotEqual(q.returncode, 0)
+            self.assertIn("<command-line>:1:1: error:", q.stderr)
+            g = run(["gcc", "-std=c99", "-include", "only_in_source_dir.h",
+                     str(src), "-o", os.path.join(tmp, "g")], cwd=tmp)
+            self.assertNotEqual(g.returncode, 0)
+            # cwd wins over the source directory and over -I directories.
+            (Path(tmp) / "pick.h").write_text("#define PICK 7\n")
+            (sub / "pick.h").write_text("#define PICK 9\n")
+            inc = Path(tmp, "inc")
+            inc.mkdir()
+            (inc / "pick.h").write_text("#define PICK 11\n")
+            src.write_text(
+                "int main(void) { return PICK == 7 ? 0 : 1; }\n")
+            qbin = os.path.join(tmp, "q2")
+            q = run([QCC, "-I", str(inc), "-include", "pick.h", str(src),
+                     "-o", qbin], cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(run([qbin], cwd=tmp).returncode, 0)
+            # A forced include not in cwd falls through to -I.
+            (Path(tmp) / "pick.h").unlink()
+            qbin = os.path.join(tmp, "q3")
+            q = run([QCC, "-I", str(inc), "-include", "pick.h", str(src),
+                     "-o", qbin], cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(run([qbin], cwd=tmp).returncode, 1)
+
     def test_include_path_options(self):
         with tempfile.TemporaryDirectory() as tmp:
             for sub in ("quote", "isys", "after"):
@@ -407,6 +461,32 @@ class E2E(unittest.TestCase):
             self.assertTrue(any(LOCATED.match(line)
                                 for line in p.stderr.splitlines()), p.stderr)
             self.assertFalse(os.path.exists(out))
+
+    def test_output_temp_cleanup_and_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "outmode.c")
+            src.write_text("int main(void) { return 0; }\n")
+            outputs = ["prog", "outmode.o", "outmode.s", "outmode.i",
+                       "outmode.ir"]
+            commands = [
+                [QCC, str(src), "-o", os.path.join(tmp, outputs[0])],
+                [QCC, "-c", str(src), "-o", os.path.join(tmp, outputs[1])],
+                [QCC, "-S", str(src), "-o", os.path.join(tmp, outputs[2])],
+                [QCC, "-E", str(src), "-o", os.path.join(tmp, outputs[3])],
+                [QCC, "--dump-ir", str(src), "-o", os.path.join(tmp, outputs[4])],
+            ]
+            for cmd, out in zip(commands, outputs):
+                p = run(cmd, cwd=tmp)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(p.stderr, "")
+                path = os.path.join(tmp, out)
+                self.assertTrue(os.path.isfile(path))
+                self.assertFalse(os.path.islink(path))
+                self.assertGreater(os.stat(path).st_mode & 0o444, 0)
+            self.assertTrue(os.access(os.path.join(tmp, outputs[0]), os.X_OK))
+            leftovers = [n for n in os.listdir(tmp)
+                         if ".qcc." in n or n.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
 
     def test_toolchain_failure(self):
         src = os.path.join(FIXTURES, "basic.c")

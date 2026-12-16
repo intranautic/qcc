@@ -8,35 +8,151 @@
 #include <unistd.h>
 #include <time.h>
 
+#include "qcc/path.h"
 #include "qcc/qcc.h"
 #include "qcc/ir_emit.h"
 #include "qcc/toolchain.h"
+
+static char *append_suffix(const char *base, const char *suffix) {
+  size_t base_len = strlen(base);
+  size_t suffix_len = strlen(suffix);
+  char *out;
+
+  if (base_len > (size_t)-1 - suffix_len - 1)
+    return NULL;
+  out = (char *)malloc(base_len + suffix_len + 1);
+  if (!out)
+    return NULL;
+  memcpy(out, base, base_len);
+  memcpy(out + base_len, suffix, suffix_len + 1);
+  return out;
+}
+
+/* Mode a newly created ordinary file had under fopen("wb"). */
+static mode_t output_creation_mode(mode_t base) {
+  mode_t mask = umask(0);
+  umask(mask);
+  return base & ~mask;
+}
+
+static int make_adjacent_template(const char *dst, char **path_out) {
+  static const char suffix[] = ".qcc.XXXXXX";
+  size_t len = strlen(dst);
+  char *path;
+
+  if (len > (size_t)-1 - sizeof suffix) {
+    fprintf(stderr, "qcc: error: output path is too long\n");
+    return -1;
+  }
+  path = (char *)malloc(len + sizeof suffix);
+  if (!path) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    return -1;
+  }
+  memcpy(path, dst, len);
+  memcpy(path + len, suffix, sizeof suffix);
+  *path_out = path;
+  return 0;
+}
+
+/* Create the output temp with mkstemp and an fopen-compatible mode. */
+static int open_output_temp(const char *dst, char **tmp_out, FILE **out_out) {
+  char *tmp = NULL;
+  int fd;
+  FILE *out;
+
+  if (make_adjacent_template(dst, &tmp) != 0)
+    return -1;
+  fd = mkstemp(tmp);
+  if (fd < 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(errno));
+    free(tmp);
+    return -1;
+  }
+  if (fchmod(fd, output_creation_mode(0666)) != 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(errno));
+    close(fd);
+    unlink(tmp);
+    free(tmp);
+    return -1;
+  }
+  out = fdopen(fd, "wb");
+  if (!out) {
+    int saved = errno;
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(saved));
+    close(fd);
+    unlink(tmp);
+    free(tmp);
+    return -1;
+  }
+  *tmp_out = tmp;
+  *out_out = out;
+  return 0;
+}
+
+/* Reserve a unique adjacent path for a tool that will write the output. */
+static int create_tool_temp(const char *dst, char **tmp_out) {
+  char *tmp = NULL;
+  int fd;
+  int saved = 0;
+
+  if (make_adjacent_template(dst, &tmp) != 0)
+    return -1;
+  fd = mkstemp(tmp);
+  if (fd < 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(errno));
+    free(tmp);
+    return -1;
+  }
+  if (fchmod(fd, output_creation_mode(0666)) != 0)
+    saved = errno;
+  if (close(fd) != 0 && saved == 0)
+    saved = errno;
+  if (saved != 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(saved));
+    unlink(tmp);
+    free(tmp);
+    return -1;
+  }
+  *tmp_out = tmp;
+  return 0;
+}
+
+static int commit_tool_temp(const char *tmp, const char *dst, mode_t base) {
+  if (chmod(tmp, output_creation_mode(base)) != 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(errno));
+    unlink(tmp);
+    return -1;
+  }
+  if (rename(tmp, dst) != 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+      strerror(errno));
+    unlink(tmp);
+    return -1;
+  }
+  return 0;
+}
 
 static int copy_file(const char *src, const char *dst) {
   FILE *in = NULL, *out = NULL;
   char buf[8192];
   size_t n;
-  char *tmp;
+  char *tmp = NULL;
   int status = 1;
 
-  tmp = (char *)malloc(strlen(dst) + 40);
-  if (!tmp)
+  if (open_output_temp(dst, &tmp, &out) != 0)
     return 1;
-  snprintf(tmp, strlen(dst) + 40, "%s.qcc.%ld.tmp", dst, (long)getpid());
   in = fopen(src, "rb");
   if (!in) {
     fprintf(stderr, "qcc: error: cannot open '%s': %s\n", src,
       strerror(errno));
-    free(tmp);
-    return 1;
-  }
-  out = fopen(tmp, "wb");
-  if (!out) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
-    fclose(in);
-    free(tmp);
-    return 1;
+    goto done;
   }
   while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
     if (fwrite(buf, 1, n, out) != n) {
@@ -66,10 +182,8 @@ static int copy_file(const char *src, const char *dst) {
 done:
   if (in)
     fclose(in);
-  if (out) {
+  if (out)
     fclose(out);
-    unlink(tmp);
-  }
   if (status != 0)
     unlink(tmp);
   free(tmp);
@@ -83,11 +197,14 @@ static void remove_dir_contents(const char *dir) {
   if (!d)
     return;
   while ((ent = readdir(d)) != NULL) {
-    char path[4096];
+    char *path;
     if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
       continue;
-    snprintf(path, sizeof path, "%s/%s", dir, ent->d_name);
+    path = path_join(dir, ent->d_name);
+    if (!path)
+      continue;
     unlink(path);
+    free(path);
   }
   closedir(d);
   rmdir(dir);
@@ -130,27 +247,30 @@ static char *stem_name(const char *input) {
   return out;
 }
 
-static int make_temp_dir(char *buf, size_t cap) {
+static char *make_temp_dir(void) {
   const char *tmp = getenv("TMPDIR");
-  size_t len;
+  static const char suffix[] = "qcc-XXXXXX";
+  size_t len, need;
+  char *dir;
 
   if (!tmp || !*tmp)
     tmp = "/tmp";
   len = strlen(tmp);
-  if (len + 20 >= cap) {
-    fprintf(stderr, "qcc: error: temporary directory path too long\n");
-    return -1;
+  need = len + (tmp[len - 1] == '/' ? 0 : 1) + sizeof suffix;
+  dir = (char *)malloc(need);
+  if (!dir) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    return NULL;
   }
-  if (tmp[len - 1] == '/')
-    snprintf(buf, cap, "%sqcc-XXXXXX", tmp);
-  else
-    snprintf(buf, cap, "%s/qcc-XXXXXX", tmp);
-  if (!mkdtemp(buf)) {
+  snprintf(dir, need, "%s%sqcc-XXXXXX", tmp,
+    tmp[len - 1] == '/' ? "" : "/");
+  if (!mkdtemp(dir)) {
     fprintf(stderr, "qcc: error: cannot create temporary directory: %s\n",
       strerror(errno));
-    return -1;
+    free(dir);
+    return NULL;
   }
-  return 0;
+  return dir;
 }
 
 static int preprocess_file(const Config *config, const char *file);
@@ -181,35 +301,21 @@ static int dump_ir(const Config *config, Unit *unit, const char *file) {
       fprintf(stderr, "qcc: error: out of memory\n");
       return 1;
     }
-    tmp = (char *)malloc(strlen(outpath) + 40);
-    if (!tmp) {
-      free(outpath);
-      fprintf(stderr, "qcc: error: out of memory\n");
-      return 1;
-    }
-    snprintf(tmp, strlen(outpath) + 40, "%s.qcc.%ld.tmp", outpath,
-      (long)getpid());
-    out = fopen(tmp, "wb");
-    if (!out) {
-      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-        strerror(errno));
-      free(tmp);
-      free(outpath);
-      return 1;
-    }
+    if (open_output_temp(outpath, &tmp, &out) != 0)
+      goto done;
   }
   if (ir_dump(unit->ir, out) != 0) {
     fprintf(stderr, "qcc: error: cannot emit IR\n");
-    if (out != stdout)
-      fclose(out);
     goto done;
   }
   if (out != stdout) {
     if (fclose(out) != 0) {
+      out = NULL;
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
         strerror(errno));
       goto done;
     }
+    out = NULL;
     if (rename(tmp, outpath) != 0) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
         strerror(errno));
@@ -218,6 +324,8 @@ static int dump_ir(const Config *config, Unit *unit, const char *file) {
   }
   status = 0;
 done:
+  if (out && out != stdout)
+    fclose(out);
   if (status != 0 && tmp)
     unlink(tmp);
   free(tmp);
@@ -325,8 +433,8 @@ static int host_driver(const Config *config, char **argv) {
 
 static int emit_and_toolchain(const Config *config, Unit *unit,
   const char *file) {
-  char tmpdir[4096] = "";
-  char ilpath[4200], asmpath[4200], target_tmp[4200];
+  char *tmpdir = NULL;
+  char *base = NULL, *ilpath = NULL, *asmpath = NULL, *target_tmp = NULL;
   char *stem = NULL, *target = NULL;
   FILE *il = NULL;
   const char *suffix = NULL;
@@ -342,12 +450,26 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
     fprintf(stderr, "qcc: error: out of memory\n");
     goto done;
   }
-  if (config->dry_run)
-    strcpy(tmpdir, "<tmp>");
-  else if (make_temp_dir(tmpdir, sizeof tmpdir) != 0)
+  if (config->dry_run) {
+    tmpdir = strdup("<tmp>");
+    if (!tmpdir) {
+      fprintf(stderr, "qcc: error: out of memory\n");
+      goto done;
+    }
+  } else {
+    tmpdir = make_temp_dir();
+    if (!tmpdir)
+      goto done;
+  }
+  base = path_join(tmpdir, stem);
+  if (base) {
+    ilpath = append_suffix(base, ".ssa");
+    asmpath = append_suffix(base, ".s");
+  }
+  if (!base || !ilpath || !asmpath) {
+    fprintf(stderr, "qcc: error: out of memory\n");
     goto done;
-  snprintf(ilpath, sizeof ilpath, "%s/%s.ssa", tmpdir, stem);
-  snprintf(asmpath, sizeof asmpath, "%s/%s.s", tmpdir, stem);
+  }
 
   if (config->dry_run)
     goto commands;
@@ -359,8 +481,6 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
   }
   if (ir_emit_qbe(unit->ir, il) != 0) {
     fprintf(stderr, "qcc: error: cannot emit QBE IL\n");
-    fclose(il);
-    il = NULL;
     goto done;
   }
   if (fclose(il) != 0) {
@@ -391,8 +511,10 @@ commands:
     goto done;
   }
 
-  snprintf(target_tmp, sizeof target_tmp, "%s.qcc.%ld.tmp", target,
-    (long)getpid());
+  if (!config->dry_run && create_tool_temp(target, &target_tmp) != 0) {
+    status = 1;
+    goto done;
+  }
   cc_argv = calloc(config->as_count + 6, sizeof *cc_argv);
   if (!cc_argv) {
     status = 1;
@@ -413,20 +535,22 @@ commands:
     unlink(target_tmp);
     goto done;
   }
-  status = 1;
-  if (rename(target_tmp, target) != 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", target,
-      strerror(errno));
-    unlink(target_tmp);
-    goto done;
-  }
-  status = 0;
+  status = commit_tool_temp(target_tmp, target, 0666) != 0 ? 1 : 0;
 done:
+  if (il)
+    fclose(il);
+  if (target_tmp && status != 0)
+    unlink(target_tmp);
   free(cc_argv);
-  if (tmpdir[0] && !config->dry_run && keep)
+  if (tmpdir && !config->dry_run && keep)
     fprintf(stderr, "qcc: temporary files in %s\n", tmpdir);
-  if (tmpdir[0] && !config->dry_run && !keep)
+  if (tmpdir && !config->dry_run && !keep)
     remove_dir_contents(tmpdir);
+  free(base);
+  free(ilpath);
+  free(asmpath);
+  free(target_tmp);
+  free(tmpdir);
   free(stem);
   free(target);
   return status;
@@ -451,35 +575,27 @@ static int preprocess_file(const Config *config, const char *file) {
     unit_destroy(unit);
     return 1;
   }
-  (void)status;
   if (config->output) {
     outpath = strdup(config->output);
-    tmp = outpath ? (char *)malloc(strlen(outpath) + 40) : NULL;
-    if (!outpath || !tmp) {
+    if (!outpath) {
       fprintf(stderr, "qcc: error: out of memory\n");
       goto done;
     }
-    snprintf(tmp, strlen(outpath) + 40, "%s.qcc.%ld.tmp", outpath,
-      (long)getpid());
-    out = fopen(tmp, "wb");
-    if (!out) {
-      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-        strerror(errno));
+    if (open_output_temp(outpath, &tmp, &out) != 0)
       goto done;
-    }
   }
   if (unit_dump_pp(unit, out) != 0) {
     fprintf(stderr, "qcc: error: cannot emit preprocessed stream\n");
-    if (out != stdout)
-      fclose(out);
     goto done;
   }
   if (out != stdout) {
     if (fclose(out) != 0) {
+      out = NULL;
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
         strerror(errno));
       goto done;
     }
+    out = NULL;
     if (rename(tmp, outpath) != 0) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
         strerror(errno));
@@ -488,6 +604,8 @@ static int preprocess_file(const Config *config, const char *file) {
   }
   status = 0;
 done:
+  if (out && out != stdout)
+    fclose(out);
   if (status != 0 && tmp)
     unlink(tmp);
   free(tmp);
@@ -555,30 +673,54 @@ static int compile_file(const Config *config, const char *file) {
 }
 
 /* Compile each translation unit independently, then link once in input order. */
+static char *indexed_object_path(const char *dir, size_t index) {
+  size_t len = strlen(dir) + 32;
+  char *path = (char *)malloc(len);
+  int written;
+
+  if (!path)
+    return NULL;
+  written = snprintf(path, len, "%s/%zu.o", dir, index);
+  if (written < 0 || (size_t)written >= len) {
+    free(path);
+    return NULL;
+  }
+  return path;
+}
+
 static int link_inputs(const Config *config) {
   Config object = *config;
   const char *target = config->output ? config->output : "a.out";
   size_t n = config->input_count;
-  char dir[4096];
+  char *dir = NULL;
   char **objects = calloc(n, sizeof *objects);
   char **args = calloc(n + config->ld_count + 6, sizeof *args);
-  char *tmp = malloc(strlen(target) + 40);
+  char *tmp = NULL;
   int status = 1, highest = 0;
 
-  if (!objects || !args || !tmp) {
+  if (!objects || !args) {
     fprintf(stderr, "qcc: error: out of memory\n");
     goto done;
   }
-  if (config->dry_run)
-    strcpy(dir, "<tmp>");
-  else if (make_temp_dir(dir, sizeof dir) != 0)
-    goto done;
+  if (config->dry_run) {
+    dir = strdup("<tmp>");
+    if (!dir) {
+      fprintf(stderr, "qcc: error: out of memory\n");
+      goto done;
+    }
+  } else {
+    dir = make_temp_dir();
+    if (!dir)
+      goto done;
+  }
 
   object.mode = CONFIG_MODE_OBJECT;
   args[0] = "cc";
   for (size_t i = 0; i < n; i++) {
     const char *input = config->inputs[i];
     const char *ext = strrchr(input, '.');
+    char *path;
+    int code;
     if (!config->force_c[i] && ext && (!strcmp(ext, ".o") || !strcmp(ext, ".a"))) {
       objects[i] = config->dry_run ? strdup(input) : realpath(input, NULL);
       if (!objects[i]) {
@@ -588,11 +730,15 @@ static int link_inputs(const Config *config) {
       continue;
     }
     /* Index names keep equal basenames from different directories distinct. */
-    char path[4200];
-    snprintf(path, sizeof path, "%s/%zu.o", dir, i);
+    path = indexed_object_path(dir, i);
+    if (!path) {
+      fprintf(stderr, "qcc: error: out of memory\n");
+      goto cleanup;
+    }
     object.output = path;
-    int code = compile_file(&object, input);
+    code = compile_file(&object, input);
     if (code != 0) {
+      free(path);
       if (!config->pass_exit_codes) {
         status = code;
         goto cleanup;
@@ -601,17 +747,16 @@ static int link_inputs(const Config *config) {
         highest = code;
       continue;
     }
-    objects[i] = strdup(path);
-    if (!objects[i]) {
-      fprintf(stderr, "qcc: error: out of memory\n");
-      goto cleanup;
-    }
+    objects[i] = path;
   }
   if (highest) {
     status = highest;
     goto cleanup;
   }
-  snprintf(tmp, strlen(target) + 40, "%s.qcc.%ld.tmp", target, (long)getpid());
+  if (!config->dry_run && create_tool_temp(target, &tmp) != 0) {
+    status = 1;
+    goto cleanup;
+  }
   /* Preserve the position of order-sensitive linker options around archives. */
   size_t pos = 1, flag = 0;
   for (size_t i = 0; i <= n; i++) {
@@ -628,24 +773,25 @@ static int link_inputs(const Config *config) {
     goto cleanup;
   if (status != 0) {
     unlink(tmp);
-  } else if (rename(tmp, target) != 0) {
+  } else if (commit_tool_temp(tmp, target, 0777) != 0) {
     status = 1;
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", target, strerror(errno));
-    unlink(tmp);
   } else {
     status = 0;
   }
 cleanup:
   for (size_t i = 0; i < n; i++)
     free(objects[i]);
-  if (config->dry_run)
-    goto done;
-  if (config->keep_temps)
-    fprintf(stderr, "qcc: temporary files in %s\n", dir);
-  else
-    remove_dir_contents(dir);
+  if (dir && !config->dry_run) {
+    if (config->keep_temps)
+      fprintf(stderr, "qcc: temporary files in %s\n", dir);
+    else
+      remove_dir_contents(dir);
+  }
 done:
+  if (tmp && status != 0)
+    unlink(tmp);
   free(tmp);
+  free(dir);
   free(objects);
   free(args);
   return highest > status ? highest : status;

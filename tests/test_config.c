@@ -434,6 +434,18 @@ int main(void) {
     config_release(config);
   }
   {
+    /* A newline ends a GCC command-line macro value; it must not inject a
+       preprocessor directive into the synthetic command-line stream. */
+    char* argv[] = {(char*)"qcc", (char*)"-DINJECT=1\n#error injected",
+                    (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->pp_directive_count == 1);
+    assert(strcmp(config->pp_directives[0],
+                  "#undef INJECT\n#define INJECT 1\n") == 0);
+    config_release(config);
+  }
+  {
     char* argv[] = {(char*)"qcc", (char*)"-D", (char*)"a.c"};
     Config* config = parse(argv, 3);
     /* a.c is consumed as the macro argument, leaving no input */

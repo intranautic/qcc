@@ -42,11 +42,10 @@ void unit_set_config(Unit* unit, const Config* config) {
 }
 
 int unit_own_type(Unit* unit, Type* type) {
-  for (size_t i = 0; i < unit->owned_count; i++)
-    if (unit->owned_types[i] == type)
-      return 0;
   if (!unit || !type)
     return -1;
+  if (type->owned)
+    return 0;
 
   if (unit->owned_count == unit->owned_capacity) {
     size_t capacity = unit->owned_capacity ? unit->owned_capacity * 2 : 16;
@@ -58,6 +57,7 @@ int unit_own_type(Unit* unit, Type* type) {
   }
 
   unit->owned_types[unit->owned_count++] = type;
+  type->owned = true;
   return 0;
 }
 

@@ -9,6 +9,7 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -144,7 +145,73 @@ static void apply_line_delta(PpTokenList* out, size_t first, int delta) {
 }
 
 /*
- * Replace the token whose origin matches a pending record's marker with
+ * Marker-to-record table for one linear splice pass.  Markers are unique
+ * header Source pointers, so an open-addressed table without deletion is
+ * enough; each slot also records whether its record is anchored in the
+ * token stream being spliced.
+ */
+typedef struct OriginEntry {
+  Source* marker;
+  struct include_pending* record;
+  int anchored;
+  int consumed;
+} OriginEntry;
+
+typedef struct OriginMap {
+  OriginEntry* entries;
+  size_t capacity;
+} OriginMap;
+
+static size_t origin_hash(const Source* marker) {
+  uintptr_t x = (uintptr_t)marker;
+  x ^= x >> 4;
+  x *= (uintptr_t)2654435761u;
+  x ^= x >> 15;
+  return (size_t)x;
+}
+
+static int origin_map_init(OriginMap* map, size_t records) {
+  size_t capacity = 16;
+  while (capacity < records * 2 + 1)
+    capacity <<= 1;
+  map->entries = calloc(capacity, sizeof *map->entries);
+  if (!map->entries)
+    return -1;
+  map->capacity = capacity;
+  return 0;
+}
+
+static void origin_map_destroy(OriginMap* map) {
+  free(map->entries);
+  map->entries = NULL;
+  map->capacity = 0;
+}
+
+static OriginEntry* origin_map_find(OriginMap* map, const Source* marker) {
+  size_t mask = map->capacity - 1;
+  size_t index = origin_hash(marker) & mask;
+  while (map->entries[index].record) {
+    if (map->entries[index].marker == marker)
+      return &map->entries[index];
+    index = (index + 1) & mask;
+  }
+  return NULL;
+}
+
+static void origin_map_insert(OriginMap* map, struct include_pending* record) {
+  size_t mask = map->capacity - 1;
+  size_t index = origin_hash(record->marker) & mask;
+  while (map->entries[index].record) {
+    if (map->entries[index].marker == record->marker)
+      return;
+    index = (index + 1) & mask;
+  }
+  map->entries[index].marker = record->marker;
+  map->entries[index].record = record;
+}
+
+/*
+ * Replace each token whose origin matches a pending record's marker with
  * the record's items followed by that token itself: the enclosing driver
  * clones the directive line's newline only after include_process has
  * marked it, so exactly one such token exists per record.  Consumed
@@ -156,44 +223,78 @@ static void apply_line_delta(PpTokenList* out, size_t first, int delta) {
 static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
   bool spliced = true;
   while (spliced) {
-    spliced = false;
-    struct include_pending** link = &lexer->pending;
-    while (*link) {
-      struct include_pending* record = *link;
-      size_t at = *count;
-      for (size_t k = 0; k < *count; ++k) {
-        if ((*items)[k]->origin == record->marker) {
-          at = k;
-          break;
-        }
-      }
-      if (at == *count) {
-        /* not anchored in this stream */
-        link = &record->next;
-        continue;
-      }
+    size_t records = 0;
+    size_t extra = 0;
+    size_t anchored = 0;
+    OriginMap map = { NULL, 0 };
+    struct include_pending* record;
+    struct include_pending** link;
+    Token* err_at = NULL;
+    Token** merged;
+    size_t out = 0;
 
-      /* prefix + header stream + the marked newline + suffix */
-      size_t total = *count + record->count;
-      Token** merged = malloc((total ? total : 1) * sizeof *merged);
-      if (!merged)
-        return pp_located_error(lexer->pp_source, (*items)[at],
-          "out of memory while splicing includes");
-      memcpy(merged, *items, at * sizeof *merged);
-      memcpy(merged + at, record->items, record->count * sizeof *merged);
-      merged[at + record->count] = (*items)[at];
-      memcpy(merged + at + record->count + 1, *items + at + 1,
-        (*count - at - 1) * sizeof *merged);
-      free(*items);
-      free(record->items);
-      *link = record->next;
-      free(record);
-      *items = merged;
-      *count = total;
-      /* indexes shifted: restart the walk over the records */
-      spliced = true;
+    spliced = false;
+    for (record = lexer->pending; record; record = record->next)
+      records++;
+    if (records == 0)
+      break;
+    if (origin_map_init(&map, records) != 0)
+      return source_error(lexer->pp_source, 1, 1,
+        "out of memory while splicing includes");
+    for (record = lexer->pending; record; record = record->next)
+      origin_map_insert(&map, record);
+
+    for (size_t k = 0; k < *count; ++k) {
+      OriginEntry* entry = origin_map_find(&map, (*items)[k]->origin);
+      if (!entry || entry->anchored)
+        continue;
+      entry->anchored = 1;
+      anchored++;
+      extra += entry->record->count;
+      if (!err_at)
+        err_at = (*items)[k];
+    }
+    if (anchored == 0) {
+      origin_map_destroy(&map);
       break;
     }
+
+    merged = malloc((*count + extra ? *count + extra : 1) * sizeof *merged);
+    if (!merged) {
+      origin_map_destroy(&map);
+      return pp_located_error(lexer->pp_source, err_at,
+        "out of memory while splicing includes");
+    }
+    for (size_t k = 0; k < *count; ++k) {
+      OriginEntry* entry = origin_map_find(&map, (*items)[k]->origin);
+      if (entry && entry->anchored && !entry->consumed) {
+        if (entry->record->count)
+          memcpy(merged + out, entry->record->items,
+            entry->record->count * sizeof *merged);
+        out += entry->record->count;
+        entry->consumed = 1;
+      }
+      merged[out++] = (*items)[k];
+    }
+    free(*items);
+    *items = merged;
+    *count = out;
+
+    link = &lexer->pending;
+    while (*link) {
+      OriginEntry* entry;
+      record = *link;
+      entry = origin_map_find(&map, record->marker);
+      if (entry && entry->consumed) {
+        *link = record->next;
+        free(record->items);
+        free(record);
+        spliced = true;
+      } else {
+        link = &record->next;
+      }
+    }
+    origin_map_destroy(&map);
   }
   return 0;
 }
@@ -204,6 +305,31 @@ int include_splice(Lexer* lexer) {
   return splice_pending_into(lexer, &lexer->pp_tokens, &lexer->pp_count);
 }
 
+/* Try each directory in order; on success the opened header and its owned
+   path are returned, while *oom records a path allocation failure. */
+static Source* open_in_dirs(char* const* dirs, size_t count,
+  const char* filename, char** path_out, int* oom) {
+  for (size_t i = 0; i < count; i++) {
+    const char* dir = dirs[i];
+    char* path;
+    Source* header;
+    if (!dir || !*dir)
+      continue;
+    path = path_join(dir, filename);
+    if (!path) {
+      *oom = 1;
+      return NULL;
+    }
+    header = source_create(path);
+    if (header) {
+      *path_out = path;
+      return header;
+    }
+    free(path);
+  }
+  return NULL;
+}
+
 int include_process(Lexer* lexer, Source* includer, const Token* directive,
   const char* filename, int angled) {
   if (!lexer || !includer || !directive || !filename)
@@ -212,10 +338,10 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
   if (lexer->include_depth >= INCLUDE_DEPTH_MAX)
     return pp_located_error(includer, directive, "include nesting too deep");
 
-  /* Search order: quoted includes check the including file's directory;
-     then both forms walk -I directories in order and finally the default
-     system directories.  The winning path is owned by the lexer until its
-     teardown, after every Source that borrowed it is gone. */
+  /* GCC search order: quoted includes check the including file's directory,
+     then -iquote, -I, -isystem, standard system directories (unless
+     -nostdinc), and finally -idirafter.  The winning path is owned by the
+     lexer until its teardown, after every Source that borrowed it is gone. */
   Source* header = NULL;
   char* path = NULL;
   if (!angled) {
@@ -253,33 +379,26 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
 
   if (!header && lexer->config) {
     const Config* config = lexer->config;
-    size_t i;
-
-#define SEARCH_CONF_DIRS(list, count) \
-    for (i = 0; i < (count) && !header; i++) { \
-      const char* dir = (list)[i]; \
-      if (!dir || !*dir) \
-        continue; \
-      path = path_join(dir, filename); \
-      if (!path) \
-        return pp_located_error(includer, directive, \
-          "out of memory while including"); \
-      header = source_create(path); \
-      if (!header) { \
-        free(path); \
-        path = NULL; \
-      } \
-    }
+    int oom = 0;
 
     if (!angled)
-      SEARCH_CONF_DIRS(config->quote_paths, config->quote_count)
-    SEARCH_CONF_DIRS(config->include_paths, config->include_count)
-    SEARCH_CONF_DIRS(config->isystem_paths, config->isystem_count)
-    if (!config->no_std_inc)
-      SEARCH_CONF_DIRS(config->system_include_paths,
-        config->system_include_count)
-    SEARCH_CONF_DIRS(config->idirafter_paths, config->idirafter_count)
-#undef SEARCH_CONF_DIRS
+      header = open_in_dirs(config->quote_paths, config->quote_count,
+        filename, &path, &oom);
+    if (!header && !oom)
+      header = open_in_dirs(config->include_paths, config->include_count,
+        filename, &path, &oom);
+    if (!header && !oom)
+      header = open_in_dirs(config->isystem_paths, config->isystem_count,
+        filename, &path, &oom);
+    if (!header && !oom && !config->no_std_inc)
+      header = open_in_dirs(config->system_include_paths,
+        config->system_include_count, filename, &path, &oom);
+    if (!header && !oom)
+      header = open_in_dirs(config->idirafter_paths, config->idirafter_count,
+        filename, &path, &oom);
+    if (oom)
+      return pp_located_error(includer, directive,
+        "out of memory while including");
   }
 
   if (!header)

@@ -210,11 +210,8 @@ static int adopt_decl_type(Unit* unit, Type* type) {
   int status;
   size_t i;
 
-  if (!type || type->builtin)
+  if (!type || type->builtin || type->owned)
     return 0;
-  for (i = 0; i < unit->owned_count; i++)
-    if (unit->owned_types[i] == type)
-      return 0;
   if (type->kind & TYPE_FUNCTION) {
     status = unit_own_type(unit, type);
     if (status != 0)
