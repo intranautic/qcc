@@ -116,6 +116,27 @@ size_t ir_temp_count(const IrFunction *f) {
   return n;
 }
 
+size_t ir_temp_id_limit(const IrFunction *f) {
+  size_t limit = 0;
+  for (const IrTemp *t = f ? f->temps : NULL; t; t = t->next)
+    if (t->id + 1 > limit)
+      limit = t->id + 1;
+  return limit;
+}
+
+int ir_temp_types(const IrFunction *f, IrType *out, size_t count) {
+  if (!f || (count && !out))
+    return -1;
+  if (ir_temp_id_limit(f) > count)
+    return -1;
+  for (const IrTemp *t = f->temps; t; t = t->next) {
+    if (t->id >= count)
+      return -1;
+    out[t->id] = t->type;
+  }
+  return 0;
+}
+
 const char *ir_data_lookup(IrModule *m, const char *name) {
   if (!m || !name) return NULL;
   for (IrData *d = m->data_first; d; d = d->next)

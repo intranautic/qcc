@@ -1,6 +1,8 @@
 #include "qcc/optimize.h"
 #include "qcc/alloc.h"
 #include "qcc/cfg.h"
+#include "qcc/regalloc.h"
+#include "qcc/ir_emit.h"
 #include "qcc/ssa.h"
 
 #include <assert.h>
@@ -799,6 +801,92 @@ static void test_large_cfg_and_sparse_frontiers(void) {
   ir_module_destroy(m);
 }
 
+static void test_regalloc_classes_and_interference(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "ra_interf", IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  IrValue p, t1, t2, t3, out;
+  RegAllocResult *ra = NULL;
+  assert(f && entry);
+  assert(ir_param(f, "p", IR_W, &p) == 0);
+  t1 = ir_temp(f, IR_W);
+  t2 = ir_temp(f, IR_W);
+  t3 = ir_temp(f, IR_W);
+  out = ir_temp(f, IR_W);
+  assert(ir_append(entry, IR_ADD, t1, p, ir_imm(IR_W, 1)) == 0);
+  assert(ir_append(entry, IR_ADD, t2, p, ir_imm(IR_W, 2)) == 0);
+  assert(ir_append(entry, IR_ADD, t3, t1, t2) == 0);
+  assert(ir_append(entry, IR_COPY, out, t3, ir_none()) == 0);
+  assert(ir_ret(entry, out) == 0);
+  assert(regalloc_type_class(IR_W) == 0);
+  assert(regalloc_type_class(IR_L) == 1);
+  assert(regalloc_type_class(IR_PTR) == 1);
+  assert(regalloc_type_class(IR_S) == 2);
+  assert(regalloc_type_class(IR_D) == 3);
+  assert(regalloc_type_class(IR_VOID) < 0);
+
+  assert(regalloc_compute(f, 0, &ra) == 0 && ra != NULL);
+  assert(ra->ntemps == ir_temp_id_limit(f));
+  assert(ra->classes[ir_temp_id(p.temp)] == 0);
+  assert(ra->colors[ir_temp_id(t1.temp)] != REGALLOC_NO_COLOR);
+  assert(ra->colors[ir_temp_id(t2.temp)] != REGALLOC_NO_COLOR);
+  /* p, t1 and t2 are simultaneously live with incompatible values. */
+  assert(ra->colors[ir_temp_id(t1.temp)] != ra->colors[ir_temp_id(t2.temp)]);
+  assert(ra->colors[ir_temp_id(p.temp)] != ra->colors[ir_temp_id(t1.temp)]);
+  assert(ra->spills == 0);
+  /* out = copy t3 is a single-use copy chain and can share a color. */
+  assert(ra->roots[ir_temp_id(out.temp)] == ra->roots[ir_temp_id(t3.temp)]);
+  assert(ra->colors[ir_temp_id(out.temp)] == ra->colors[ir_temp_id(t3.temp)]);
+  assert(ra->coalesced >= 1);
+  regalloc_free(ra);
+
+  /* A bounded palette must spill rather than overflow the register limit. */
+  ra = NULL;
+  assert(regalloc_compute(f, 1, &ra) == 0 && ra != NULL);
+  assert(ra->spills > 0);
+  assert(ra->colors[ir_temp_id(t1.temp)] == REGALLOC_NO_COLOR);
+  assert(ra->colors[ir_temp_id(t2.temp)] == REGALLOC_NO_COLOR);
+  regalloc_free(ra);
+  ir_module_destroy(m);
+}
+
+static void test_regalloc_pass_and_emitter(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "ra_pass", IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  IrValue p, t1, copyv, t2;
+  RegAllocResult *ra = NULL;
+  char *buf = NULL;
+  size_t len = 0;
+  FILE *out;
+  assert(ir_param(f, "p", IR_W, &p) == 0);
+  t1 = ir_temp(f, IR_W);
+  copyv = ir_temp(f, IR_W);
+  t2 = ir_temp(f, IR_W);
+  assert(ir_append(entry, IR_ADD, t1, p, ir_imm(IR_W, 7)) == 0);
+  assert(ir_append(entry, IR_COPY, copyv, t1, ir_none()) == 0);
+  assert(ir_append(entry, IR_ADD, t2, copyv, ir_imm(IR_W, 1)) == 0);
+  assert(ir_ret(entry, t2) == 0);
+  assert(regalloc_compute(f, 0, &ra) == 0 && ra != NULL);
+  assert(ra->roots[ir_temp_id(copyv.temp)] == ra->roots[ir_temp_id(t1.temp)]);
+  regalloc_free(ra);
+
+  out = open_memstream(&buf, &len);
+  assert(out != NULL);
+  assert(ir_emit_qbe(m, out) == 0);
+  assert(fclose(out) == 0);
+  /* The emitter uses class-tagged virtual register names. */
+  assert(strstr(buf, "rw0") != NULL || strstr(buf, "rw1") != NULL);
+  free(buf);
+
+  assert(opt_pass_regalloc(m) == 0);
+  assert(ssa_verify(m) == 0);
+  buf = dump_module(m);
+  assert(strstr(buf, "copy") == NULL);
+  free(buf);
+  ir_module_destroy(m);
+}
+
 int main(void) {
   test_global_dce();
   test_global_initializers();
@@ -817,5 +905,7 @@ int main(void) {
   test_ctx_pass_registry();
   test_checked_allocations();
   test_large_cfg_and_sparse_frontiers();
+  test_regalloc_classes_and_interference();
+  test_regalloc_pass_and_emitter();
   return 0;
 }

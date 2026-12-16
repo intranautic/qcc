@@ -3,6 +3,7 @@
 #include "qcc/alloc.h"
 #include "qcc/cfg.h"
 #include "qcc/ssa.h"
+#include "qcc/regalloc.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -163,6 +164,39 @@ int opt_registry_run_pipeline(Optreg *r, IrModule *m,
   return opt_registry_run_pipeline_with(r, m, names, count, NULL);
 }
 
+int opt_pass_regalloc(IrModule *m) {
+  if (!m)
+    return -1;
+  for (IrFunction *f = m->first; f; f = f->next) {
+    RegAllocResult *ra = NULL;
+    if (regalloc_compute(f, 0, &ra) != 0 || !ra)
+      return -1;
+    for (IrBlock *b = f->first; b; b = b->next) {
+      IrInst *in = b->first;
+      while (in) {
+        IrInst *next = in->next;
+        if (in->op == IR_COPY && in->dest.temp && in->a.temp &&
+            ir_temp_type(in->dest.temp) == ir_temp_type(in->a.temp)) {
+          size_t d = ir_temp_id(in->dest.temp);
+          size_t s = ir_temp_id(in->a.temp);
+          if (d < ra->ntemps && s < ra->ntemps && d != s &&
+              ra->roots[d] == ra->roots[s]) {
+            IrValue src = { ir_temp_type(in->a.temp), in->a.temp, 0, NULL };
+            if (ir_replace_uses(f, in->dest.temp, src) != 0 ||
+                ir_erase_inst(b, in) != 0) {
+              regalloc_free(ra);
+              return -1;
+            }
+          }
+        }
+        in = next;
+      }
+    }
+    regalloc_free(ra);
+  }
+  return 0;
+}
+
 int opt_register_defaults(Optreg *r) {
   if (!r)
     return -1;
@@ -173,6 +207,7 @@ int opt_register_defaults(Optreg *r) {
       opt_registry_add(r, "copyprop", opt_pass_copyprop) != 0 ||
       opt_registry_add(r, "loop-vectorize", opt_pass_loop_vectorize) != 0 ||
       opt_registry_add(r, "loop-unroll", opt_pass_loop_unroll) != 0 ||
+      opt_registry_add(r, "regalloc", opt_pass_regalloc) != 0 ||
       opt_registry_add(r, "dce", opt_pass_dce) != 0 ||
       opt_registry_add(r, "global-dce", opt_pass_global_dce) != 0)
     return -1;
@@ -184,7 +219,7 @@ int opt_run_default(IrModule *m) {
     "cfg-simplify", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "mem2reg", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "constfold", "instcombine", "copyprop",
-    "dce", "loop-vectorize", "loop-unroll", "dce", "global-dce"
+    "dce", "loop-vectorize", "loop-unroll", "regalloc", "dce", "global-dce"
   };
   Optreg r;
   int status;

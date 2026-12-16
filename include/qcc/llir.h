@@ -124,6 +124,8 @@ size_t ir_temp_id(const IrTemp *t);
 IrFunction *ir_temp_owner(const IrTemp *t);
 IrType ir_temp_type(const IrTemp *t);
 size_t ir_temp_count(const IrFunction *f);
+size_t ir_temp_id_limit(const IrFunction *f);
+int ir_temp_types(const IrFunction *f, IrType *out, size_t count);
 const char *ir_data_string(IrModule *m, const char *bytes, size_t length);
 int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init);
 int ir_data_blob(IrModule *m, const char *name, int align,

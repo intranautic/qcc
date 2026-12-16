@@ -92,5 +92,6 @@ int opt_pass_loop_vectorize(IrModule *module);
 int opt_pass_loop_unroll(IrModule *module);
 int opt_pass_dce(IrModule *module);
 int opt_pass_global_dce(IrModule *module);
+int opt_pass_regalloc(IrModule *module);
 
 #endif /* OPTIMIZE_H_ */
