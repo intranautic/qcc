@@ -3818,6 +3818,19 @@ int lower_unit(Unit *unit, IrModule **out) {
     return 1;
   }
 
+  /* Qualifiers are not retained on individual LLIR memory operations.
+   * Conservatively disable widening across the unit when they occur. */
+  if (unit->lexer) {
+    for (size_t i = 0; i < unit->lexer->pp_count; i++) {
+      const char *s = unit->lexer->pp_tokens[i]->spelling;
+      if (s && (!strcmp(s, "volatile") || !strcmp(s, "_Atomic") ||
+                !strncmp(s, "__qcc_atomic_", 13))) {
+        l.module->has_ordered_memory = 1;
+        break;
+      }
+    }
+  }
+
   /* Collect file-scope objects before lowering functions so every
      identifier can refer to the data definition. */
   for (n = unit->tree->decl.body; n && !l.failed; n = n->next) {

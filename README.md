@@ -75,6 +75,21 @@ QCC AST and IR dumps are available only in native mode.
 for subprocess help. Available sysroot suffixes and offload targets depend
 on the host GCC build.
 
+## Loop optimizations
+
+The default native pipeline runs `loop-vectorize` and `loop-unroll` after
+SSA promotion and scalar cleanup. Both recognize straight-line, unit-step
+`for` loops with a constant nonnegative start, a signed `<` bound and a
+positive even trip count. Inspect the result with `./qcc --dump-ir file.c`.
+
+* `loop-vectorize` packs two adjacent 32-bit words into one 64-bit QBE
+  operation for constant fills and in-place AND, OR and XOR with a constant.
+  It skips units containing volatile or atomic qualifiers because the IR
+  does not retain those qualifiers on individual accesses.
+* `loop-unroll` duplicates eligible scalar bodies of up to 12 instructions,
+  preserving memory order and carrying reduction values into the second
+  iteration. Calls and loops with additional branches are excluded.
+
 ## Build
 
 ### Autotools

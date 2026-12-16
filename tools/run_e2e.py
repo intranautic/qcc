@@ -204,6 +204,35 @@ class E2E(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(Path(tmp, name + ".o").is_file())
 
+    def test_loop_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(FIXTURES, "loop_opt.c")
+            result = run([QCC, "--dump-ir", src], cwd=tmp)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            ir = result.stdout
+            self.assertIn("store 47244640267,", ir)  # two copies of 11
+            for op in ("xor", "or", "and"):
+                self.assertIn("=l " + op + " ", ir)
+            weighted = ir.split("$weighted(", 1)[1].split("}", 1)[0]
+            self.assertEqual(weighted.count("=w mul "), 2)
+            self.assertRegex(weighted, r"=w add %t[0-9]+, 2\n")
+            exe = run([QCC, src], cwd=tmp)
+            self.assertEqual(exe.returncode, 0, exe.stderr)
+            self.assertEqual(run(["./a.out"], cwd=tmp).returncode, 0)
+
+    def test_loop_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for qualifier, limit in [("", "7"), ("", "n"), ("volatile", "8")]:
+                with self.subTest(qualifier=qualifier, limit=limit):
+                    Path(tmp, "guard.c").write_text(
+                        f"void f({qualifier} int *p, int n) {{"
+                        f" for (int i = 0; i < {limit}; i++) p[i] ^= 3; }}")
+                    result = run([QCC, "--dump-ir", "guard.c"], cwd=tmp)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn("=l xor ", result.stdout)
+                    if not qualifier:
+                        self.assertEqual(result.stdout.count("=w xor "), 1)
+
     def test_global_dce(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "unit.c").write_text("""

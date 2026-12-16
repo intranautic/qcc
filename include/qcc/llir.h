@@ -62,6 +62,7 @@ struct IrModule {
   IrFunction *first, *last;
   IrData *data_first, *data_last;
   size_t data_count, next_string;
+  int has_ordered_memory; /* volatile or atomic accesses may be present */
 };
 struct IrParam {
   char *name;

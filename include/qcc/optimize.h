@@ -32,6 +32,8 @@ int opt_pass_mem2reg(IrModule *module);
 int opt_pass_constfold(IrModule *module);
 int opt_pass_instcombine(IrModule *module);
 int opt_pass_copyprop(IrModule *module);
+int opt_pass_loop_vectorize(IrModule *module);
+int opt_pass_loop_unroll(IrModule *module);
 int opt_pass_dce(IrModule *module);
 int opt_pass_global_dce(IrModule *module);
 

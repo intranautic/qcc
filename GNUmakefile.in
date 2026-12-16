@@ -129,11 +129,11 @@ am_libqcc_a_OBJECTS = src/ast.$(OBJEXT) src/cfg.$(OBJEXT) \
 	src/include.$(OBJEXT) src/ir_emit.$(OBJEXT) \
 	src/keyword.$(OBJEXT) src/lexer.$(OBJEXT) src/list.$(OBJEXT) \
 	src/literal.$(OBJEXT) src/llir.$(OBJEXT) src/logger.$(OBJEXT) \
-	src/lower.$(OBJEXT) src/macro.$(OBJEXT) src/optimize.$(OBJEXT) \
-	src/parser.$(OBJEXT) src/path.$(OBJEXT) src/ppexpr.$(OBJEXT) \
-	src/preprocess.$(OBJEXT) src/semantics.$(OBJEXT) \
-	src/source.$(OBJEXT) src/ssa.$(OBJEXT) src/symbol.$(OBJEXT) \
-	src/target.$(OBJEXT) src/token.$(OBJEXT) \
+	src/loop_opt.$(OBJEXT) src/lower.$(OBJEXT) src/macro.$(OBJEXT) \
+	src/optimize.$(OBJEXT) src/parser.$(OBJEXT) src/path.$(OBJEXT) \
+	src/ppexpr.$(OBJEXT) src/preprocess.$(OBJEXT) \
+	src/semantics.$(OBJEXT) src/source.$(OBJEXT) src/ssa.$(OBJEXT) \
+	src/symbol.$(OBJEXT) src/target.$(OBJEXT) src/token.$(OBJEXT) \
 	src/toolchain.$(OBJEXT) src/type.$(OBJEXT) \
 	src/unicode.$(OBJEXT) src/unit.$(OBJEXT)
 libqcc_a_OBJECTS = $(am_libqcc_a_OBJECTS)
@@ -206,17 +206,18 @@ am__depfiles_remade = src/$(DEPDIR)/ast.Po src/$(DEPDIR)/cfg.Po \
 	src/$(DEPDIR)/keyword.Po src/$(DEPDIR)/lexer.Po \
 	src/$(DEPDIR)/list.Po src/$(DEPDIR)/literal.Po \
 	src/$(DEPDIR)/llir.Po src/$(DEPDIR)/logger.Po \
-	src/$(DEPDIR)/lower.Po src/$(DEPDIR)/macro.Po \
-	src/$(DEPDIR)/optimize.Po src/$(DEPDIR)/parser.Po \
-	src/$(DEPDIR)/path.Po src/$(DEPDIR)/ppexpr.Po \
-	src/$(DEPDIR)/preprocess.Po src/$(DEPDIR)/qcc-main.Po \
-	src/$(DEPDIR)/semantics.Po src/$(DEPDIR)/source.Po \
-	src/$(DEPDIR)/ssa.Po src/$(DEPDIR)/symbol.Po \
-	src/$(DEPDIR)/target.Po src/$(DEPDIR)/token.Po \
-	src/$(DEPDIR)/toolchain.Po src/$(DEPDIR)/type.Po \
-	src/$(DEPDIR)/unicode.Po src/$(DEPDIR)/unit.Po \
-	tests/$(DEPDIR)/pp_dump.Po tests/$(DEPDIR)/test_config.Po \
-	tests/$(DEPDIR)/test_llir.Po tests/$(DEPDIR)/test_optimize.Po
+	src/$(DEPDIR)/loop_opt.Po src/$(DEPDIR)/lower.Po \
+	src/$(DEPDIR)/macro.Po src/$(DEPDIR)/optimize.Po \
+	src/$(DEPDIR)/parser.Po src/$(DEPDIR)/path.Po \
+	src/$(DEPDIR)/ppexpr.Po src/$(DEPDIR)/preprocess.Po \
+	src/$(DEPDIR)/qcc-main.Po src/$(DEPDIR)/semantics.Po \
+	src/$(DEPDIR)/source.Po src/$(DEPDIR)/ssa.Po \
+	src/$(DEPDIR)/symbol.Po src/$(DEPDIR)/target.Po \
+	src/$(DEPDIR)/token.Po src/$(DEPDIR)/toolchain.Po \
+	src/$(DEPDIR)/type.Po src/$(DEPDIR)/unicode.Po \
+	src/$(DEPDIR)/unit.Po tests/$(DEPDIR)/pp_dump.Po \
+	tests/$(DEPDIR)/test_config.Po tests/$(DEPDIR)/test_llir.Po \
+	tests/$(DEPDIR)/test_optimize.Po
 am__mv = mv -f
 AM_V_lt = $(am__v_lt_@AM_V@)
 am__v_lt_ = $(am__v_lt_@AM_DEFAULT_V@)
@@ -414,6 +415,7 @@ libqcc_a_SOURCES = src/ast.c \
   src/literal.c \
   src/llir.c \
   src/logger.c \
+  src/loop_opt.c \
   src/lower.c \
   src/macro.c \
   src/optimize.c \
@@ -597,6 +599,8 @@ src/literal.$(OBJEXT): src/$(am__dirstamp) \
 src/llir.$(OBJEXT): src/$(am__dirstamp) src/$(DEPDIR)/$(am__dirstamp)
 src/logger.$(OBJEXT): src/$(am__dirstamp) \
 	src/$(DEPDIR)/$(am__dirstamp)
+src/loop_opt.$(OBJEXT): src/$(am__dirstamp) \
+	src/$(DEPDIR)/$(am__dirstamp)
 src/lower.$(OBJEXT): src/$(am__dirstamp) src/$(DEPDIR)/$(am__dirstamp)
 src/macro.$(OBJEXT): src/$(am__dirstamp) src/$(DEPDIR)/$(am__dirstamp)
 src/optimize.$(OBJEXT): src/$(am__dirstamp) \
@@ -725,6 +729,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/literal.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/llir.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/logger.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/loop_opt.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/lower.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/macro.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@src/$(DEPDIR)/optimize.Po@am__quote@ # am--include-marker
@@ -1083,6 +1088,7 @@ distclean: distclean-am
 	-rm -f src/$(DEPDIR)/literal.Po
 	-rm -f src/$(DEPDIR)/llir.Po
 	-rm -f src/$(DEPDIR)/logger.Po
+	-rm -f src/$(DEPDIR)/loop_opt.Po
 	-rm -f src/$(DEPDIR)/lower.Po
 	-rm -f src/$(DEPDIR)/macro.Po
 	-rm -f src/$(DEPDIR)/optimize.Po
@@ -1170,6 +1176,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f src/$(DEPDIR)/literal.Po
 	-rm -f src/$(DEPDIR)/llir.Po
 	-rm -f src/$(DEPDIR)/logger.Po
+	-rm -f src/$(DEPDIR)/loop_opt.Po
 	-rm -f src/$(DEPDIR)/lower.Po
 	-rm -f src/$(DEPDIR)/macro.Po
 	-rm -f src/$(DEPDIR)/optimize.Po

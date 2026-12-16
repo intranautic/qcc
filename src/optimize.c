@@ -85,6 +85,8 @@ int opt_register_defaults(Optreg *r) {
       opt_registry_add(r, "constfold", opt_pass_constfold) != 0 ||
       opt_registry_add(r, "instcombine", opt_pass_instcombine) != 0 ||
       opt_registry_add(r, "copyprop", opt_pass_copyprop) != 0 ||
+      opt_registry_add(r, "loop-vectorize", opt_pass_loop_vectorize) != 0 ||
+      opt_registry_add(r, "loop-unroll", opt_pass_loop_unroll) != 0 ||
       opt_registry_add(r, "dce", opt_pass_dce) != 0 ||
       opt_registry_add(r, "global-dce", opt_pass_global_dce) != 0)
     return -1;
@@ -96,7 +98,7 @@ int opt_run_default(IrModule *m) {
     "cfg-simplify", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "mem2reg", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "constfold", "instcombine", "copyprop",
-    "dce", "global-dce"
+    "dce", "loop-vectorize", "loop-unroll", "dce", "global-dce"
   };
   Optreg r;
   int status;

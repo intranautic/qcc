@@ -26,6 +26,7 @@ libqcc_a_SOURCES = src/ast.c \
   src/literal.c \
   src/llir.c \
   src/logger.c \
+  src/loop_opt.c \
   src/lower.c \
   src/macro.c \
   src/optimize.c \
