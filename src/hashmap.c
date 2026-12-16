@@ -124,7 +124,8 @@ Entry* hashmap_nretrieve(Hashmap* hashmap, const char* key, size_t length) {
     index = hashmap_nhash(key, hashmap->capacity, length);
     for (size_t probes = 0; probes < hashmap->capacity && hashmap->entries[index].key; probes++) {
       if (!HASHMAP_DEAD(hashmap->entries[index].key)) {
-        if (!strncmp(hashmap->entries[index].key, key, length))
+        if (strlen(hashmap->entries[index].key) == length &&
+            memcmp(hashmap->entries[index].key, key, length) == 0)
           return &hashmap->entries[index];
       }
       index = (index + 1) % hashmap->capacity;

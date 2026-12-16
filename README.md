@@ -181,12 +181,18 @@ sudo ./scripts/install.sh
 sudo ./scripts/install.sh --uninstall
 ```
 
-Use `make check` to run both suites. The individual targets are
-`make tests` for configuration and frontend checks and `make e2e` for
-end-to-end compilation and execution.
+Use `make check` to run the unit probes, frontend and negative diagnostic
+suites, and the end-to-end compile-and-run suite. `make selfhost` performs a
+two-stage self-hosting build, and `make sanitize-check` reruns the unit,
+frontend, negative and end-to-end suites under AddressSanitizer and
+UndefinedBehaviorSanitizer. `make check-all` combines all three. See
+[`docs/testing.md`](docs/testing.md) for the test layout and instructions on
+adding cases.
 
 ```sh
 make check
+make selfhost
+make sanitize-check
 ```
 
 ## License

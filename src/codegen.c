@@ -37,6 +37,7 @@ struct QbeData {
   char* name;
   int align;
   int export_;
+  int thread_;
   QbeItem* items;
   size_t nitems, itemcap;
 };
@@ -258,6 +259,7 @@ static QbeVal mkres(const char* res, const QbeType* type) {
   v.kind = QBE_VAL_TEMP;
   v.type = type;
   v.imm = 0;
+  v.tls = 0;
   v.name = xstrdup(res);
   return v;
 }
@@ -271,6 +273,7 @@ QbeVal qbe_temp(const QbeType* type, const char* name) {
   v.type = type;
   v.name = name;
   v.imm = 0;
+  v.tls = 0;
   return v;
 }
 
@@ -280,6 +283,7 @@ QbeVal qbe_imm_w(int64_t value) {
   v.type = &base_types[QBE_W];
   v.name = NULL;
   v.imm = value;
+  v.tls = 0;
   return v;
 }
 
@@ -289,6 +293,7 @@ QbeVal qbe_imm_l(int64_t value) {
   v.type = &base_types[QBE_L];
   v.name = NULL;
   v.imm = value;
+  v.tls = 0;
   return v;
 }
 
@@ -298,6 +303,13 @@ QbeVal qbe_global(const char* name) {
   v.type = &base_types[QBE_L];
   v.name = name;
   v.imm = 0;
+  v.tls = 0;
+  return v;
+}
+
+QbeVal qbe_global_tls(const char* name) {
+  QbeVal v = qbe_global(name);
+  v.tls = 1;
   return v;
 }
 
@@ -494,6 +506,13 @@ int qbe_data_export(QbeModule* m, QbeData* d) {
   if (data_check(m, d) != 0)
     return -1;
   d->export_ = 1;
+  return 0;
+}
+
+int qbe_data_thread(QbeModule* m, QbeData* d) {
+  if (data_check(m, d) != 0)
+    return -1;
+  d->thread_ = 1;
   return 0;
 }
 
@@ -1362,6 +1381,8 @@ static void print_val(FILE* out, QbeVal v) {
     fprintf(out, "%lld", (long long)v.imm);
     break;
   case QBE_VAL_GLOBAL:
+    if (v.tls)
+      fputs("thread ", out);
     fprintf(out, "$%s", v.name);
     break;
   }
@@ -1418,6 +1439,8 @@ static void print_datadef(FILE* out, QbeData* d) {
   size_t j;
   if (d->export_)
     fputs("export ", out);
+  if (d->thread_)
+    fputs("thread ", out);
   fprintf(out, "data $%s =", d->name);
   if (d->align != 0)
     fprintf(out, " align %d", d->align);

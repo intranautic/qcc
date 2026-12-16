@@ -38,5 +38,7 @@ const Keyword* kwrd_map[KWRD_END] = {
   &(Keyword) { .kind = KWRD_ENUM, .str = "enum" },
   &(Keyword) { .kind = KWRD_INLINE, .str = "inline" },
   &(Keyword) { .kind = KWRD_ATOMIC, .str = "_Atomic" },
+  &(Keyword) { .kind = KWRD_THREAD_LOCAL, .str = "_Thread_local" },
+  &(Keyword) { .kind = KWRD___THREAD, .str = "__thread" },
 };
 

@@ -56,6 +56,8 @@ struct keyword {
 
     // C11 qualifier
     KWRD_ATOMIC,
+    KWRD_THREAD_LOCAL,
+    KWRD___THREAD,
     KWRD_END
   } kind;
   const char* str;

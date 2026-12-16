@@ -749,6 +749,10 @@ static Type* check_binary(Checker* checker, Node* node) {
     fail_node(checker, node, "out of memory");
     return NULL;
   }
+  if (TYPE_IS_INTEGER(lhs))
+    lhs = promote_integer(lhs);
+  if (TYPE_IS_INTEGER(rhs))
+    rhs = promote_integer(rhs);
   if (strcmp(op, ",") == 0) {
     node->sem_op = "comma";
     node->type = rhs;
@@ -1307,6 +1311,15 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
   }
   (void)second;
   (void)third;
+  if (!strcmp(op, "thread_fence") || !strcmp(op, "signal_fence")) {
+    if (count > 1) {
+      fail_node(checker, node, "atomic fence takes at most one operand");
+      return NULL;
+    }
+    node->type = pred_void;
+    node->sem_op = "qcc_atomic";
+    return node->type;
+  }
   if (count < 1) {
     fail_node(checker, node, "atomic builtin requires an operand");
     return NULL;
@@ -1316,33 +1329,33 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
     return NULL;
   }
   vt = first->ty_ptr;
-  if (!(TYPE_IS_INTEGER(vt) || TYPE_IS_FLOATING(vt) ||
-        (vt->kind & TYPE_POINTER))) {
+  if (!(TYPE_IS_INTEGER(vt) || (vt->kind & TYPE_ENUM) ||
+        vt->kind == TYPE_BOOL || (vt->kind & TYPE_POINTER))) {
     fail_node(checker, node, "unsupported atomic operand type '%s'",
       type_name(vt));
     return NULL;
   }
-  if (!strcmp(op, "load") || !strcmp(op, "is_lock_free") ||
-      !strcmp(op, "flag_test_and_set") || !strcmp(op, "flag_clear")) {
+  if (!strcmp(op, "is_lock_free")) {
     if (count != 1) {
-      fail_node(checker, node, "atomic builtin takes one operand");
+      fail_node(checker, node, "atomic_is_lock_free takes one operand");
+      return NULL;
+    }
+  } else if (!strcmp(op, "load") || !strcmp(op, "flag_test_and_set") ||
+             !strcmp(op, "flag_clear")) {
+    if (count != 1 && count != 2) {
+      fail_node(checker, node, "atomic builtin takes one or two operands");
       return NULL;
     }
   } else if (!strcmp(op, "store") || !strcmp(op, "exchange") ||
              !strncmp(op, "fetch_", 6)) {
-    if (count != 2) {
-      fail_node(checker, node, "atomic builtin takes two operands");
+    if (count != 2 && count != 3) {
+      fail_node(checker, node, "atomic builtin takes two or three operands");
       return NULL;
     }
   } else if (!strcmp(op, "compare_exchange")) {
-    if (count != 3) {
-      fail_node(checker, node, "atomic compare-exchange takes three operands");
-      return NULL;
-    }
-  } else if (!strcmp(op, "thread_fence") ||
-             !strcmp(op, "signal_fence")) {
-    if (count != 0) {
-      fail_node(checker, node, "atomic fence takes no operands");
+    if (count != 3 && count != 5) {
+      fail_node(checker, node,
+        "atomic compare-exchange takes three or five operands");
       return NULL;
     }
   } else {
@@ -1352,8 +1365,7 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
   if (!strcmp(op, "load") || !strcmp(op, "exchange") ||
       !strncmp(op, "fetch_", 6)) {
     node->type = vt;
-  } else if (!strcmp(op, "store") || !strcmp(op, "flag_clear") ||
-             !strcmp(op, "thread_fence") || !strcmp(op, "signal_fence")) {
+  } else if (!strcmp(op, "store") || !strcmp(op, "flag_clear")) {
     node->type = pred_void;
   } else {
     node->type = pred_int;
@@ -1588,6 +1600,11 @@ static Type* check_expr(Checker* checker, Node* node) {
       source = check_expr(checker, node->e.lhs);
       if (checker->failed)
         return NULL;
+      source = decay_array_type(checker, source);
+      if (!source) {
+        fail_node(checker, node, "out of memory");
+        return NULL;
+      }
       if (!source ||
           (!(target->kind & TYPE_VOID) &&
            !(((TYPE_IS_INTEGER(target) || TYPE_IS_FLOATING(target)) &&
@@ -1787,6 +1804,7 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
       mirror->kind = outer->kind;
       mirror->linkage = outer->linkage;
       mirror->duration = SYMBOL_DURATION_STATIC;
+      mirror->is_thread_local = outer->is_thread_local;
       mirror->id = outer->id;
       if (symtab_install(checker->table, mirror) < 0) {
         symbol_destroy(mirror);
@@ -1853,7 +1871,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   }
 
   /* typedef declarations bind a type name for the parser, not an object */
-  if (!is_parameter && node->storage_class == 3) {
+  if (!is_parameter && (node->storage_class & 3) == 3) {
     if (adopt_decl_type(checker->unit, spec_type) != 0) {
       fail_node(checker, node, "out of memory while adopting declaration type");
       return;
@@ -1940,12 +1958,14 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
   /* the binding of a function is visible to its own body, so it is created
      before the parameters of that function */
   if (name) {
-    storage = is_parameter ? 0 : node->storage_class;
+    storage = is_parameter ? 0 : (node->storage_class & 3);
     symbol = declare_binding(checker, name, type,
                              is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT,
                              is_parameter, has_definition, storage);
     if (checker->failed)
       return;
+    if (symbol)
+      symbol->is_thread_local = (node->storage_class & 4) != 0;
   }
 
   node->type = type;
@@ -2005,8 +2025,14 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       init = check_expr(checker, node->decl.init);
       if (checker->failed)
         return;
+      init = decay_array_type(checker, init);
+      if (!init) {
+        fail_token(checker, node_token(node->decl.init), "out of memory");
+        return;
+      }
       if (init && !type_assignable(type, init, node->decl.init) &&
-          !(type && (type->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION)))) {
+          !(type && (type->kind & TYPE_ARRAY) &&
+            node->decl.init->kind == NODE_STRING)) {
         fail_token(checker, node_token(node->decl.init),
           "incompatible initializer type '%s' for '%s'",
           type_name(init), token_text(name));

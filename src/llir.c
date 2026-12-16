@@ -95,7 +95,12 @@ IrValue ir_imm(IrType type, int64_t imm) {
 
 IrValue ir_global(const char *name, IrType type) {
   if (!name || !*name || (type != IR_PTR && type != IR_L)) return invalid_value();
-  return (IrValue){type, NULL, 0, name};
+  return (IrValue){type, NULL, 0, name, 0};
+}
+
+IrValue ir_global_tls(const char *name, IrType type) {
+  if (!name || !*name || (type != IR_PTR && type != IR_L)) return invalid_value();
+  return (IrValue){type, NULL, 0, name, 1};
 }
 
 IrValue ir_temp(IrFunction *f, IrType type) {
@@ -196,6 +201,18 @@ int ir_data_export(IrModule *m, const char *name) {
   for (d = m->data_first; d; d = d->next)
     if (!strcmp(d->name, name)) {
       d->exported = 1;
+      return 0;
+    }
+  return -1;
+}
+
+int ir_data_thread_local(IrModule *m, const char *name) {
+  IrData *d;
+  if (!m || !name)
+    return -1;
+  for (d = m->data_first; d; d = d->next)
+    if (!strcmp(d->name, name)) {
+      d->thread_local = 1;
       return 0;
     }
   return -1;
@@ -460,8 +477,8 @@ int ir_store(IrBlock *b, IrValue val, IrValue addr) {
 }
 
 static int call_build(IrBlock *b, IrValue dest, const char *callee,
-                      IrValue callee_val, int indirect, size_t named,
-                      size_t nargs, const IrValue *args) {
+                      IrValue callee_val, int indirect, int variadic,
+                      size_t named, size_t nargs, const IrValue *args) {
   IrValue *copy = NULL;
   IrInst *i;
   if (!b || b->term) return -1;
@@ -497,6 +514,7 @@ static int call_build(IrBlock *b, IrValue dest, const char *callee,
   i->callee_val = indirect ? callee_val : ir_none();
   i->named_nargs = named;
   i->indirect = indirect;
+  i->variadic = variadic ? 1 : 0;
   if (!indirect && !i->callee) { free(copy); free(i); return -1; }
   if (b->last) b->last->next = i;
   else b->first = i;
@@ -506,23 +524,23 @@ static int call_build(IrBlock *b, IrValue dest, const char *callee,
 
 int ir_call(IrBlock *b, IrValue dest, const char *callee,
             size_t nargs, const IrValue *args) {
-  return call_build(b, dest, callee, ir_none(), 0, nargs, nargs, args);
+  return call_build(b, dest, callee, ir_none(), 0, 0, nargs, nargs, args);
 }
 
 int ir_call_indirect(IrBlock *b, IrValue dest, IrValue callee,
                      size_t nargs, const IrValue *args) {
-  return call_build(b, dest, NULL, callee, 1, nargs, nargs, args);
+  return call_build(b, dest, NULL, callee, 1, 0, nargs, nargs, args);
 }
 
 int ir_call_variadic(IrBlock *b, IrValue dest, const char *callee,
                      size_t named, size_t nargs, const IrValue *args) {
-  return call_build(b, dest, callee, ir_none(), 0, named, nargs, args);
+  return call_build(b, dest, callee, ir_none(), 0, 1, named, nargs, args);
 }
 
 int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
                               size_t named, size_t nargs,
                               const IrValue *args) {
-  return call_build(b, dest, NULL, callee, 1, named, nargs, args);
+  return call_build(b, dest, NULL, callee, 1, 1, named, nargs, args);
 }
 
 int ir_vastart(IrBlock *b, IrValue addr) {
@@ -1039,7 +1057,7 @@ int ir_materialize_phi_globals(IrModule *m) {
 
 static void print_value(FILE *out, IrValue v) {
   if (v.temp) fprintf(out, "%%t%zu", v.temp->id);
-  else if (v.global) fprintf(out, "$%s", v.global);
+  else if (v.global) fprintf(out, "%s$%s", v.tls ? "thread " : "", v.global);
   else fprintf(out, "%" PRId64, v.imm);
 }
 

@@ -28,6 +28,7 @@ typedef struct {
   const IrTemp *temp; /* NULL for an immediate, global or ir_none() */
   int64_t imm;
   const char *global; /* module data symbol for an address, else NULL */
+  int tls;            /* global is thread-local */
 } IrValue;
 
 typedef struct {
@@ -55,6 +56,7 @@ struct IrData {
   int is_blob;  /* 1 for an arbitrary initialized byte object */
   int align;    /* explicit alignment, 0 when default */
   int exported;
+  int thread_local;
   IrDataPatch *patches;
   IrData *next;
 };
@@ -119,6 +121,7 @@ IrBlock *ir_block(IrFunction *f, const char *name);
 IrValue ir_temp(IrFunction *f, IrType type);
 IrValue ir_imm(IrType type, int64_t imm);
 IrValue ir_global(const char *name, IrType type);
+IrValue ir_global_tls(const char *name, IrType type);
 IrValue ir_none(void);
 size_t ir_temp_id(const IrTemp *t);
 IrFunction *ir_temp_owner(const IrTemp *t);
@@ -133,6 +136,7 @@ int ir_data_blob(IrModule *m, const char *name, int align,
 int ir_data_patch(IrModule *m, const char *name, size_t offset,
                   const char *symbol, int64_t addend);
 int ir_data_export(IrModule *m, const char *name);
+int ir_data_thread_local(IrModule *m, const char *name);
 const char *ir_data_lookup(IrModule *m, const char *name);
 int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out);
 int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs);

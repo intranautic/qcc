@@ -561,7 +561,7 @@ static int link_inputs(const Config *config) {
   size_t n = config->input_count;
   char dir[4096];
   char **objects = calloc(n, sizeof *objects);
-  char **args = calloc(n + config->ld_count + 4, sizeof *args);
+  char **args = calloc(n + config->ld_count + 6, sizeof *args);
   char *tmp = malloc(strlen(target) + 40);
   int status = 1, highest = 0;
 
@@ -620,6 +620,7 @@ static int link_inputs(const Config *config) {
     if (i < n)
       args[pos++] = objects[i];
   }
+  args[pos++] = "-latomic";
   args[pos++] = "-o";
   args[pos] = config->dry_run ? (char *)target : tmp;
   status = run_tool(config, args);

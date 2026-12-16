@@ -93,6 +93,7 @@ typedef struct {
   const QbeType* type; /* operand type; NULL only for unset values */
   const char* name;    /* temp/global name without sigil */
   int64_t imm;
+  int tls;             /* global operand is thread-local */
 } QbeVal;
 
 /* Phi argument: value coming from block `label`. */
@@ -106,6 +107,7 @@ QbeVal qbe_temp(const QbeType* type, const char* name);
 QbeVal qbe_imm_w(int64_t value);
 QbeVal qbe_imm_l(int64_t value);
 QbeVal qbe_global(const char* name);
+QbeVal qbe_global_tls(const char* name);
 
 /* Module lifecycle.  qbe_module_destroy frees every allocation made
    through the module; there is no other teardown call. */
@@ -129,6 +131,7 @@ int qbe_type_field(QbeModule* m, const QbeType* agg, const QbeType* type,
    default or a power of two. */
 QbeData* qbe_data(QbeModule* m, const char* name, int align);
 int qbe_data_export(QbeModule* m, QbeData* d);
+int qbe_data_thread(QbeModule* m, QbeData* d);
 int qbe_data_w(QbeModule* m, QbeData* d, int64_t value);
 int qbe_data_l(QbeModule* m, QbeData* d, int64_t value);
 int qbe_data_str(QbeModule* m, QbeData* d, const char* s, size_t len);

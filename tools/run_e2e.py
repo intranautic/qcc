@@ -274,6 +274,22 @@ class E2E(unittest.TestCase):
             exe = run([os.path.join(tmp, "linked")], cwd=tmp)
             self.assertEqual((exe.returncode, exe.stdout), (208, "ok\n"))
 
+    def test_pthread_option(self):
+        src = os.path.join(FIXTURES, "x86_pthread_tls.c")
+        with tempfile.TemporaryDirectory() as tmp:
+            qbin = os.path.join(tmp, "q")
+            gbin = os.path.join(tmp, "g")
+            q = run([QCC, "-pthread", src, "-o", qbin], cwd=tmp)
+            self.assertEqual(q.returncode, 0, q.stderr)
+            self.assertEqual(q.stderr, "")
+            g = run(["gcc", "-std=c99", "-O0", "-pthread", src, "-o", gbin],
+                    cwd=tmp)
+            self.assertEqual(g.returncode, 0, g.stderr)
+            qr = run([qbin], cwd=tmp)
+            gr = run([gbin], cwd=tmp)
+            self.assertEqual((qr.returncode, qr.stdout),
+                             (gr.returncode, gr.stdout))
+
     def test_reject_artifact(self):
         src = os.path.join(FIXTURES, "reject_global_init.c")
         with tempfile.TemporaryDirectory() as tmp:

@@ -74,5 +74,18 @@ int main(void) {
   assert(hashmap->in_use == 1);
   // should be no memory leaks or santitization errors
   hashmap_destroy(hashmap);
+
+  // lookup must match the whole key, not a prefix of a stored key
+  hashmap = hashmap_create();
+  assert(hashmap != NULL);
+  assert(hashmap_insert(hashmap, &(Entry){
+    .key = "alpha",
+    .value = (void *)1
+  }) != -1);
+  assert(hashmap_retrieve(hashmap, "al") == NULL);
+  assert(hashmap_retrieve(hashmap, "alph") == NULL);
+  assert(hashmap_retrieve(hashmap, "alpha") != NULL);
+  assert(hashmap_nretrieve(hashmap, "alphabet", 5)->value == (void *)1);
+  hashmap_destroy(hashmap);
   return 0;
 }

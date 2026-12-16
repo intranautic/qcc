@@ -165,6 +165,7 @@ static const struct driver_option {
   {"-Xlinker", SEPARATE, LINKER, "Pass one linker argument"},
   {"-pie", FLAG, LINKER, "Link a position-independent executable"},
   {"-shared", FLAG, LINKER, "Link a shared library"},
+  {"-pthread", FLAG, LINKER, "Enable pthread support"},
   {"-no-canonical-prefixes", FLAG, BOTH, "Keep relative toolchain prefixes"},
   {"-std=", JOINED, STANDARD, "Select a language standard (native C99)"},
   {"-x", ARG, LANGUAGE, "Select c, c++, assembler or none"},

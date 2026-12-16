@@ -361,6 +361,18 @@ int main(void) {
     config_release(config);
   }
 
+  /* -pthread is accepted and forwarded to the link command */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-pthread", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->input_count == 1);
+    assert(config->ld_count == 1);
+    assert(strcmp(config->ld_args[0].value, "-pthread") == 0);
+    assert(config->ld_args[0].before_input == 0);
+    config_release(config);
+  }
+
   /* releasing NULL is allowed */
   config_release(NULL);
 

@@ -125,6 +125,7 @@ struct type {
      carries the return type. */
   Type** param_types;
   int param_count;
+  bool is_atomic;
 };
 
 /* target binding: sizes, alignments, signedness and ranks come from the
@@ -165,6 +166,8 @@ Type* type_struct(void);
 /* function constructor: copies `count` parameter types; `has_prototype`
    distinguishes "f()" (0) from "f(void)"/parameter lists (1) */
 Type* type_func(Type* rtype, Type** params, int count, int has_prototype);
+Type* type_atomic(Type* type);
+bool type_isatomic(const Type* type);
 
 /* type checking functionality, check if two types are compatible*/
 int type_iseq(Type* t1, Type* t2);

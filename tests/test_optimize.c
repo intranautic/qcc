@@ -72,6 +72,23 @@ static void test_folding_and_instcombine(void) {
   assert(strstr(text, "add") == NULL && strstr(text, "mul") == NULL);
   free(text);
   ir_module_destroy(m);
+
+  /* Logical right shift must not sign-extend a negative word value. */
+  m = ir_module_new();
+  f = ir_function(m, "shr_logic", IR_W);
+  b = ir_block(f, "entry");
+  IrValue shr = ir_temp(f, IR_W), sar = ir_temp(f, IR_L);
+  assert(ir_append(b, IR_SHR, shr, ir_imm(IR_W, -1),
+                   ir_imm(IR_W, 4)) == 0);
+  assert(ir_append(b, IR_SAR, sar, ir_imm(IR_L, -1),
+                   ir_imm(IR_L, 4)) == 0);
+  assert(ir_ret(b, shr) == 0);
+  assert(opt_pass_constfold(m) == 0);
+  text = dump_module(m);
+  assert(strstr(text, "ret 268435455") != NULL);
+  assert(strstr(text, "sar -1, 4") == NULL);
+  free(text);
+  ir_module_destroy(m);
 }
 
 static void test_copyprop(void) {

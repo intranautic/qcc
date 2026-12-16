@@ -1,0 +1,112 @@
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "qcc/source.h"
+
+static char* capture_stderr(int (*fn)(void)) {
+  FILE* file = tmpfile();
+  int saved;
+  long length;
+  char* text;
+
+  assert(file != NULL);
+  fflush(stderr);
+  saved = dup(fileno(stderr));
+  assert(saved >= 0);
+  assert(dup2(fileno(file), fileno(stderr)) == fileno(stderr));
+  assert(fn() == 1);
+  fflush(stderr);
+  assert(dup2(saved, fileno(stderr)) == fileno(stderr));
+  close(saved);
+
+  assert(fseek(file, 0, SEEK_END) == 0);
+  length = ftell(file);
+  assert(length >= 0);
+  rewind(file);
+  text = malloc((size_t)length + 1);
+  assert(text != NULL);
+  if (length > 0)
+    assert(fread(text, (size_t)length, 1, file) == 1);
+  text[length] = '\0';
+  fclose(file);
+  return text;
+}
+
+static int diagnostic(void) {
+  return source_error(NULL, 2, 3, "boom %d", 7);
+}
+
+int main(void) {
+  const char* crlf = "int x;\r\nint y;\n";
+  const char* spliced = "a\\\nb ??= c";
+  Source* source;
+  char* path;
+  char* text;
+  int line = 0;
+  int column = 0;
+
+  assert(source_create("/definitely/missing/qcc_source.c") == NULL);
+
+  source = source_create_memory("virt.c", crlf, strlen(crlf));
+  assert(source != NULL);
+  assert(source->is_ready);
+  assert(source->size == strlen(crlf));
+  assert(source_translate(source) == 0);
+  assert(source_translate(source) == 0);
+  assert(source->logical != NULL);
+  assert(strcmp(source->logical, "int x;\nint y;\n") == 0);
+  assert(source->logical_size == strlen("int x;\nint y;\n"));
+
+  source_position(source, 0, &line, &column);
+  assert(line == 1 && column == 1);
+  source_position(source, 5, &line, &column);
+  assert(line == 1 && column == 6);
+  source_position(source, 8, &line, &column);
+  assert(line == 2 && column == 1);
+  source_position(source, 13, &line, &column);
+  assert(line == 2 && column == 6);
+  source_destroy(source);
+
+  source = source_create_memory("splice.c", spliced, strlen(spliced));
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "ab # c\n") == 0);
+  assert(source->logical_size == strlen("ab # c\n"));
+  source_position(source, 3, &line, &column);
+  assert(line == 2 && column == 1);
+  source_destroy(source);
+
+  source = source_create_memory("empty.c", "", 0);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(source->logical_size == 1);
+  assert(strcmp(source->logical, "\n") == 0);
+  source_destroy(source);
+
+  path = source_resolve_quoted("dir/sub/file.c", "header.h");
+  assert(path != NULL);
+  assert(strcmp(path, "dir/sub/header.h") == 0);
+  free(path);
+
+  path = source_resolve_quoted("file.c", "header.h");
+  assert(path != NULL);
+  assert(strcmp(path, "header.h") == 0);
+  free(path);
+
+  path = source_resolve_quoted(NULL, "header.h");
+  assert(path != NULL);
+  assert(strcmp(path, "header.h") == 0);
+  free(path);
+
+  assert(source_resolve_quoted("file.c", NULL) == NULL);
+
+  text = capture_stderr(diagnostic);
+  assert(strcmp(text, "<unknown>:2:3: error: boom 7\n") == 0);
+  free(text);
+
+  assert(source_translate(NULL) == -1);
+  return 0;
+}

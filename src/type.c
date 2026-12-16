@@ -221,6 +221,25 @@ Type* type_ptrfrom(Type* type) {
   return (type_isptr(type)) ? type->ty_ptr : NULL;
 }
 
+Type* type_atomic(Type* type) {
+  Type* copy;
+  if (!type || type->is_atomic)
+    return type;
+  if (type->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ARRAY | TYPE_FUNCTION))
+    return type;
+  copy = (Type*)malloc(sizeof *copy);
+  if (!copy)
+    return NULL;
+  *copy = *type;
+  copy->is_atomic = true;
+  copy->builtin = false;
+  return copy;
+}
+
+bool type_isatomic(const Type* type) {
+  return type && type->is_atomic;
+}
+
 Type* type_array(Type* type, int length) {
   return (type)
     ? INIT_ALLOC(Type, {

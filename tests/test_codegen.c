@@ -662,7 +662,7 @@ int main(void) {
   }
 
   {
-    /* Arithmetic is integer-only. */
+    /* Floating arithmetic accepts add/sub/mul/div. */
     QbeModule* m = qbe_module_new();
     QbeFunc* f = qbe_func(m, "f", tw, 0);
     assert(f != NULL);
@@ -670,6 +670,21 @@ int main(void) {
     assert(qbe_local(m, f, ts, "s1") == 0);
     assert(qbe_local(m, f, ts, "s2") == 0);
     assert(qbe_binop(m, f, QBE_ADD, "r", qbe_temp(ts, "s1"),
+                     qbe_temp(ts, "s2")) == 0);
+    assert(qbe_binop(m, f, QBE_DIV, "q", qbe_temp(ts, "s1"),
+                     qbe_temp(ts, "s2")) == 0);
+    qbe_module_destroy(m);
+  }
+
+  {
+    /* Integer-only operators reject floating operands. */
+    QbeModule* m = qbe_module_new();
+    QbeFunc* f = qbe_func(m, "f", tw, 0);
+    assert(f != NULL);
+    assert(qbe_block(m, f, "entry") != NULL);
+    assert(qbe_local(m, f, ts, "s1") == 0);
+    assert(qbe_local(m, f, ts, "s2") == 0);
+    assert(qbe_binop(m, f, QBE_REM, "r", qbe_temp(ts, "s1"),
                      qbe_temp(ts, "s2")) == -1);
     check_failed(m);
     qbe_module_destroy(m);

@@ -427,7 +427,8 @@ static int value_same(IrValue a, IrValue b) {
   if (a.temp || b.temp)
     return a.temp == b.temp;
   if (a.global || b.global)
-    return a.global && b.global && !strcmp(a.global, b.global);
+    return a.global && b.global && a.tls == b.tls &&
+      !strcmp(a.global, b.global);
   return a.imm == b.imm;
 }
 
@@ -441,7 +442,7 @@ static int retag_const(IrType type, IrValue v, IrValue *out) {
   if ((v.type == IR_L || v.type == IR_PTR) &&
       (type == IR_L || type == IR_PTR) && !v.temp) {
     if (v.global) {
-      *out = ir_global(v.global, type);
+      *out = v.tls ? ir_global_tls(v.global, type) : ir_global(v.global, type);
       return out->type == IR_INVALID ? -1 : 0;
     }
     *out = ir_imm(type, v.imm);
@@ -522,8 +523,14 @@ static int fold_binary(IrOp op, IrType type, int64_t av, int64_t bv,
   case IR_SHR:
   case IR_SAR: {
     unsigned sh = (unsigned)bv & (wide ? 63u : 31u);
-    if (wide) *out = av >> sh;
-    else *out = (int64_t)((int32_t)av >> sh);
+    if (op == IR_SHR) {
+      if (wide) *out = norm_value(type, ua >> sh);
+      else *out = (int64_t)((uint32_t)ua >> sh);
+    } else if (wide) {
+      *out = av >> sh;
+    } else {
+      *out = (int64_t)((int32_t)av >> sh);
+    }
     return 0;
   }
   default:

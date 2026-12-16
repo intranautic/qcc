@@ -61,7 +61,7 @@ static QbeVal qval(Emit *e, IrValue v) {
   const QbeType *qt = qbe_of(v.type);
 
   if (v.global)
-    return qbe_global(v.global);
+    return v.tls ? qbe_global_tls(v.global) : qbe_global(v.global);
   if (v.temp)
     return qbe_temp(qt, temp_name(e, v));
   if (v.type == IR_W)
@@ -72,6 +72,7 @@ static QbeVal qval(Emit *e, IrValue v) {
     imm.type = qt;
     imm.name = NULL;
     imm.imm = v.imm;
+    imm.tls = 0;
     return imm;
   }
   return qbe_imm_l(v.imm);
@@ -396,6 +397,8 @@ static int emit_data(QbeModule *qm, IrData *d) {
   qd = qbe_data(qm, d->name, align);
   bad = !qd;
   if (!bad && d->exported && qbe_data_export(qm, qd) != 0)
+    bad = 1;
+  if (!bad && d->thread_local && qbe_data_thread(qm, qd) != 0)
     bad = 1;
   if (bad)
     return -1;

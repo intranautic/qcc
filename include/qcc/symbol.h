@@ -51,6 +51,7 @@ struct symbol {
   bool tentative;     /* tentative definition (6.9.2p2) */
   bool is_parameter;  /* declared in a parameter list */
   bool is_enum_const; /* enumerator constant installed by the parser */
+  bool is_thread_local; /* thread-local storage duration qualifier */
   long long enum_value;
 };
 

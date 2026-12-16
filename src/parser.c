@@ -181,6 +181,7 @@ static const char* const decl_specifiers[] = {
    too; the specifier reader diagnoses the ones outside this slice */
 static const char* const declaration_leads[] = {
   "static", "extern", "register", "inline", "typedef",
+  "_Thread_local", "__thread",
   "const", "volatile", "restrict", "_Atomic", NULL
 };
 
@@ -255,7 +256,7 @@ static Type* parse_struct_specifier(Parser* parser, int is_union);
 static Type* parse_enum_specifier(Parser* parser);
 
 static const Token* parse_decl_spec(Parser* parser, Type** out_type,
-  const Token** out_storage, int in_params) {
+  const Token** out_storage, int* out_thread_local, int in_params) {
   static const unsigned never[] = {
     0x3FEu, 0x27Du, 0x273u, 0x263u, 0x227u,
     0x3DFu, 0x38Fu, 0x261u, 0x261u, 0x1FFu
@@ -264,6 +265,8 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
   const Token* storage_tok = NULL;
   unsigned seen = 0;
   int storage = 0;
+  int thread_local = 0;
+  int atomic = 0;
   int longs = 0;
   int i;
   Type* typedef_type = NULL;
@@ -273,6 +276,63 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
     const Token* token = parser_peek(parser);
     if (!token || !token->is_keyword || !token->spelling)
       break;
+    if (tok_is_keyword(token, "_Atomic")) {
+      if (tok_is_punct(parser_peek_next(parser), "(")) {
+        Type* inner = NULL;
+        parser_take(parser);
+        parser_take(parser);
+        if (!parse_decl_spec(parser, &inner, NULL, NULL, 0))
+          return NULL;
+        while (tok_is_punct(parser_peek(parser), "*")) {
+          parser_take(parser);
+          inner = type_ptrto(inner);
+          if (!inner) {
+            parser_fail(parser, token, "out of memory");
+            return NULL;
+          }
+        }
+        while (tok_in_keywords(parser_peek(parser), type_qualifiers))
+          parser_take(parser);
+        if (!tok_is_punct(parser_peek(parser), ")")) {
+          parser_fail(parser, parser_peek(parser),
+            "expected ')' after _Atomic type name");
+          return NULL;
+        }
+        parser_take(parser);
+        if (aggregate_type || seen || typedef_type) {
+          parser_fail(parser, token,
+            "two or more data types in declaration specifiers");
+          return NULL;
+        }
+        aggregate_type = type_atomic(inner);
+        if (!aggregate_type) {
+          parser_fail(parser, token, "out of memory");
+          return NULL;
+        }
+        if (!first) first = token;
+        continue;
+      }
+      atomic = 1;
+      parser_take(parser);
+      if (!first) first = token;
+      continue;
+    }
+    if (tok_is_keyword(token, "_Thread_local") ||
+        tok_is_keyword(token, "__thread")) {
+      if (in_params) {
+        parser_fail(parser, token, "storage class specified for parameter");
+        return NULL;
+      }
+      if (thread_local) {
+        parser_fail(parser, token,
+          "multiple thread-local specifiers in declaration specifiers");
+        return NULL;
+      }
+      thread_local = 1;
+      parser_take(parser);
+      if (!first) first = token;
+      continue;
+    }
     if (tok_is_keyword(token, "static") || tok_is_keyword(token, "extern")) {
       if (in_params) {
         parser_fail(parser, token, "storage class specified for parameter");
@@ -426,8 +486,18 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
     *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_ulong : pred_long;
   else
     *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_uint : pred_int;
+  if (atomic && *out_type) {
+    Type* marked = type_atomic(*out_type);
+    if (!marked) {
+      parser_fail(parser, first, "out of memory");
+      return NULL;
+    }
+    *out_type = marked;
+  }
   if (out_storage)
     *out_storage = storage_tok;
+  if (out_thread_local)
+    *out_thread_local = thread_local;
   return first;
 }
 
@@ -646,8 +716,8 @@ static Type* parser_infer_array_length(Parser* parser, Type* type, Node* init) {
 }
 
 static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
-                             const Token* storage_tok, int external,
-                             NodeList* out);
+                             const Token* storage_tok, int thread_local,
+                             int external, NodeList* out);
 
 /* 6.7.5: the '(' has already been consumed.  A parameter is a specifier
    sequence with a declarator of this slice: plain `*` chains and a name.
@@ -987,11 +1057,12 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
       parser_take(parser);
       break;
     }
-    spec = parse_decl_spec(parser, &base, &storage_tok, 0);
+    int member_thread_local = 0;
+    spec = parse_decl_spec(parser, &base, &storage_tok, &member_thread_local, 0);
     if (!spec)
       return NULL;
-    if (storage_tok) {
-      parser_fail(parser, storage_tok,
+    if (storage_tok || member_thread_local) {
+      parser_fail(parser, storage_tok ? storage_tok : parser_last(parser),
         "storage class specified in aggregate member declaration");
       return NULL;
     }
@@ -1328,7 +1399,7 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
       return list.head;
     }
     Type* base = NULL;
-    const Token* spec = parse_decl_spec(parser, &base, NULL, 1);
+    const Token* spec = parse_decl_spec(parser, &base, NULL, NULL, 1);
     if (!spec) {
       if (!parser->failed)
         parser_fail(parser, token, "expected parameter declaration");
@@ -1387,7 +1458,7 @@ static void free_decl_type(Type* type) {
 }
 
 static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
-  const Token* storage_tok, int external, NodeList* out) {
+  const Token* storage_tok, int thread_local, int external, NodeList* out) {
   int storage = 0;
   if (storage_tok && storage_tok->spelling) {
     if (!strcmp(storage_tok->spelling, "static")) storage = 1;
@@ -1403,7 +1474,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
     parser_take(parser);
     decl_node->decl.name = NULL;
     decl_node->type = spec_type;
-    decl_node->storage_class = 3;
+    decl_node->storage_class = 3 | (thread_local ? 4 : 0);
     node_span_end(decl_node, parser_last(parser));
     list_append(out, decl_node);
     return 0;
@@ -1426,7 +1497,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
       Node* node = parser_node(parser, NODE_OBJECT, spec);
       node->decl.name = decl.name;
       node->type = decl.type;
-      node->storage_class = 3;
+      node->storage_class = 3 | (thread_local ? 4 : 0);
       list_append(out, node);
     } else if (decl.is_function) {
       token = parser_peek(parser);
@@ -1450,7 +1521,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
         node->decl.params = decl.params;
         node->decl.body = body;
         node->type = decl.type;
-        node->storage_class = storage;
+        node->storage_class = storage | (thread_local ? 4 : 0);
         node_span_end(node, parser_last(parser));
         list_append(out, node);
         return 0;
@@ -1459,7 +1530,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
       node->decl.name = decl.name;
       node->decl.params = decl.params;
       node->type = decl.type;
-      node->storage_class = storage;
+      node->storage_class = storage | (thread_local ? 4 : 0);
       list_append(out, node);
     } else {
       token = parser_peek(parser);
@@ -1477,7 +1548,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
       node->decl.name = decl.name;
       node->decl.init = init;
       node->type = decl.type;
-      node->storage_class = storage;
+      node->storage_class = storage | (thread_local ? 4 : 0);
       list_append(out, node);
     }
     token = parser_peek(parser);
@@ -1529,14 +1600,16 @@ static Node* parse_block(Parser* parser) {
     if (tok_starts_declaration(parser, token)) {
       Type* spec_type = NULL;
       const Token* storage_tok = NULL;
-      const Token* spec = parse_decl_spec(parser, &spec_type, &storage_tok, 0);
+      int thread_local = 0;
+      const Token* spec = parse_decl_spec(parser, &spec_type, &storage_tok,
+                                           &thread_local, 0);
 
       if (!spec) {
         parser_fail(parser, token, "expected declaration specifier");
         return NULL;
       }
-      if (parse_declaration(parser, spec, spec_type, storage_tok, 0,
-                            &items) != 0)
+      if (parse_declaration(parser, spec, spec_type, storage_tok,
+                            thread_local, 0, &items) != 0)
         return NULL;
       continue;
     }
@@ -1677,8 +1750,9 @@ static Node* parse_statement(Parser* parser) {
       NodeList declarations = { NULL, NULL };
       Type* spec_type = NULL;
       const Token* storage_tok = NULL;
+      int thread_local = 0;
       const Token* spec = parse_decl_spec(parser, &spec_type, &storage_tok,
-                                           0);
+                                           &thread_local, 0);
 
       if (!spec) {
         parser_fail(parser, token, "expected declaration specifier");
@@ -1686,13 +1760,13 @@ static Node* parse_statement(Parser* parser) {
       }
       /* 6.8.5p3: a `for` loop declaration is an implicit block declaration;
          only `auto` storage is allowed there */
-      if (storage_tok) {
-        parser_fail(parser, storage_tok,
+      if (storage_tok || thread_local) {
+        parser_fail(parser, storage_tok ? storage_tok : parser_last(parser),
                     "storage class specified in 'for' loop declaration");
         return NULL;
       }
-      if (parse_declaration(parser, spec, spec_type, storage_tok, 0,
-                            &declarations) != 0)
+      if (parse_declaration(parser, spec, spec_type, storage_tok, thread_local,
+                            0, &declarations) != 0)
         return NULL;
       init = declarations.head;
     } else {
@@ -1996,7 +2070,7 @@ static Node* parse_postfix_expression(Parser* parser) {
         Type* agg = NULL;
         const Token* member;
         int offset = 0;
-        const Token* spec = parse_decl_spec(parser, &agg, NULL, 0);
+        const Token* spec = parse_decl_spec(parser, &agg, NULL, NULL, 0);
         if (!spec) {
           if (!parser->failed)
             parser_fail(parser, parser_peek(parser),
@@ -2041,7 +2115,7 @@ static Node* parse_postfix_expression(Parser* parser) {
         if (!parser_expect_punct(parser, ",",
               "expected ',' before va_arg type"))
           return NULL;
-        spec = parse_decl_spec(parser, &vtype, NULL, 0);
+        spec = parse_decl_spec(parser, &vtype, NULL, NULL, 0);
         if (!spec) {
           if (!parser->failed)
             parser_fail(parser, parser_peek(parser),
@@ -2173,7 +2247,7 @@ static Node* parse_unary_expression(Parser* parser) {
     Type* type = NULL;
 
     taken = parser_take(parser);
-    if (!parse_decl_spec(parser, &type, NULL, 0))
+    if (!parse_decl_spec(parser, &type, NULL, NULL, 0))
       return NULL;
     {
       ParsedDecl decl;
@@ -2237,7 +2311,7 @@ static Node* parse_unary_expression(Parser* parser) {
     if (tok_is_punct(parser_peek(parser), "(") &&
         tok_starts_declaration(parser, parser_peek_next(parser))) {
       parser_take(parser);
-      if (!parse_decl_spec(parser, &type, NULL, 0))
+      if (!parse_decl_spec(parser, &type, NULL, NULL, 0))
         return NULL;
 
       {
@@ -2453,6 +2527,7 @@ Node* parser_run(Parser* parser) {
     const Token* token = parser_peek(parser);
     const Token* spec;
     const Token* storage_tok = NULL;
+    int thread_local = 0;
     Type* spec_type = NULL;
     size_t before;
 
@@ -2466,14 +2541,14 @@ Node* parser_run(Parser* parser) {
     }
 
     before = parser->index;
-    spec = parse_decl_spec(parser, &spec_type, &storage_tok, 0);
+    spec = parse_decl_spec(parser, &spec_type, &storage_tok, &thread_local, 0);
     if (!spec) {
       parser_fail(parser, token, "expected external declaration");
       return NULL;
     }
 
-    if (parse_declaration(parser, spec, spec_type, storage_tok, 1,
-                          &items) != 0)
+    if (parse_declaration(parser, spec, spec_type, storage_tok, thread_local,
+                          1, &items) != 0)
       return NULL;
 
     /* every external declaration must consume at least one token */

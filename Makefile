@@ -17,7 +17,11 @@ OBJDIR := build/plain
 RELEASE := build/release
 OBJECTS := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 RELEASE_OBJECTS := $(patsubst src/%.c,$(RELEASE)/obj/%.o,$(SOURCES))
-PROBES := build/pp_dump build/test_llir build/test_optimize build/test_config
+UNIT_PROBES := build/test_config build/test_codegen build/test_error \
+	build/test_hashmap build/test_ir_emit build/test_llir \
+	build/test_optimize build/test_ast build/test_lexer build/test_logger build/test_parser \
+	build/test_source build/test_symbol build/test_token
+PROBES := build/pp_dump $(UNIT_PROBES)
 COMMON := -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP
 SYSTEM_QBE := $(shell command -v qbe 2>/dev/null)
 BACKEND := $(QBE)
@@ -25,7 +29,8 @@ ifeq ($(QBE),auto)
 BACKEND := $(if $(SYSTEM_QBE),system,bundled)
 endif
 
-.PHONY: all release debug check tests e2e install uninstall clean distclean format
+.PHONY: all release debug check check-all tests e2e ir-check multi-check negative selfhost \
+	sanitize-check install uninstall clean distclean format
 all: qcc
 release: $(RELEASE)/qcc
 debug: DEBUG = -DQCC_DEBUG
@@ -96,12 +101,33 @@ $(PROBES): build/%: tests/%.c $(filter-out $(OBJDIR)/main.o,$(OBJECTS))
 -include $(OBJECTS:.o=.d) $(RELEASE_OBJECTS:.o=.d) $(addsuffix .d,$(PROBES))
 
 check: tests e2e
+check-all: check selfhost sanitize-check
 tests: qcc $(PROBES)
-	./build/test_config
+	@set -e; for t in $(UNIT_PROBES); do \
+	  printf 'unit %s\n' "$$t"; "$$t" >/dev/null; \
+	done
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_tests.py
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_negative.py
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_ir.py
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_multi.py
 
 e2e: qcc
 	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_e2e.py
+
+ir-check:
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_ir.py
+
+multi-check:
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_multi.py
+
+negative:
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_negative.py
+
+selfhost: qcc
+	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_selfhost.py
+
+sanitize-check:
+	$(PYTHON3) tools/run_sanitize.py
 
 clean:
 	$(SHELL) scripts/clean-build.sh
