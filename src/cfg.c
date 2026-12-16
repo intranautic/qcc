@@ -43,23 +43,23 @@ CfgNode *cfg_node(Cfg *cfg, IrBlock *block) {
 }
 
 static int add_edge(CfgNode *from, CfgNode *to) {
-  CfgEdge *e;
-  for (e = from->succs; e; e = e->next)
-    if (e->block == to->block)
+  CfgEdge *succ, *pred;
+  for (succ = from->succs; succ; succ = succ->next)
+    if (succ->block == to->block)
       return 0;
-  e = calloc(1, sizeof(*e));
-  if (!e)
+  succ = calloc(1, sizeof(*succ));
+  pred = calloc(1, sizeof(*pred));
+  if (!succ || !pred) {
+    free(succ);
+    free(pred);
     return -1;
-  e->block = to->block;
-  e->next = from->succs;
-  from->succs = e;
-
-  e = calloc(1, sizeof(*e));
-  if (!e)
-    return -1;
-  e->block = from->block;
-  e->next = to->preds;
-  to->preds = e;
+  }
+  succ->block = to->block;
+  succ->next = from->succs;
+  from->succs = succ;
+  pred->block = from->block;
+  pred->next = to->preds;
+  to->preds = pred;
   return 0;
 }
 
@@ -120,49 +120,45 @@ int cfg_create(IrFunction *f, Cfg **out) {
       return -1;
     }
   }
-  /* Reachability and reverse postorder from the entry block. */
+  /* Reachability and reverse postorder from the entry block.  Explicit
+   * DFS frames keep a true preorder/postorder even for large CFGs. */
   int *seen = calloc(cfg->count, sizeof(*seen));
-  int *stack = malloc(cfg->count * 2 * sizeof(*stack));
-  size_t sp = 0;
-  if (!seen || !stack) {
-    free(seen); free(stack);
-    cfg_destroy(cfg);
-    return -1;
-  }
-  int entry = find_node(cfg, f->first);
-  stack[sp++] = entry;
-  seen[entry] = 1;
-  size_t order_count = 0;
+  int *nodes = malloc(cfg->count * sizeof(*nodes));
+  CfgEdge **edges = malloc(cfg->count * sizeof(*edges));
   size_t *post = malloc(cfg->count * sizeof(*post));
-  if (!post) {
-    free(seen); free(stack);
+  size_t sp = 0, order_count = 0;
+  int entry = find_node(cfg, f->first);
+  if (!seen || !nodes || !edges || !post) {
+    free(seen); free(nodes); free(edges); free(post);
     cfg_destroy(cfg);
     return -1;
   }
+  nodes[sp] = entry;
+  edges[sp] = cfg->nodes[entry].succs;
+  seen[entry] = 1;
+  sp++;
   while (sp) {
-    int idx = stack[sp - 1];
-    /* -1 marker encodes that children are done. */
-    if (idx < 0) {
-      sp--;
-      post[order_count++] = (size_t)(-idx - 1);
-      continue;
-    }
-    stack[sp - 1] = -(idx + 1);
-    CfgNode *node = &cfg->nodes[idx];
-    size_t child_start = sp;
-    for (CfgEdge *e = node->succs; e; e = e->next) {
+    int idx = nodes[sp - 1];
+    CfgEdge *e = edges[sp - 1];
+    int child = -1;
+    while (e) {
       int ci = find_node(cfg, e->block);
+      e = e->next;
       if (ci >= 0 && !seen[ci]) {
-        seen[ci] = 1;
-        if (sp >= cfg->count * 2) {
-          free(seen); free(stack); free(post);
-          cfg_destroy(cfg);
-          return -1;
-        }
-        stack[sp++] = ci;
+        child = ci;
+        break;
       }
     }
-    (void)child_start;
+    edges[sp - 1] = e;
+    if (child < 0) {
+      post[order_count++] = (size_t)idx;
+      sp--;
+      continue;
+    }
+    seen[child] = 1;
+    nodes[sp] = child;
+    edges[sp] = cfg->nodes[child].succs;
+    sp++;
   }
   cfg->reachable = order_count;
   for (size_t k = 0; k < order_count; k++) {
@@ -171,7 +167,8 @@ int cfg_create(IrFunction *f, Cfg **out) {
     cfg->nodes[idx].rpo_index = (int)k;
   }
   free(post);
-  free(stack);
+  free(edges);
+  free(nodes);
   free(seen);
   *out = cfg;
   return 0;
@@ -308,6 +305,115 @@ int cfg_sort_blocks(IrFunction *f) {
   }
   free(order);
   cfg_destroy(cfg);
+  return 0;
+}
+
+size_t cfg_pred_count(const CfgNode *node) {
+  size_t n = 0;
+  for (const CfgEdge *e = node ? node->preds : NULL; e; e = e->next)
+    n++;
+  return n;
+}
+
+size_t cfg_succ_count(const CfgNode *node) {
+  size_t n = 0;
+  for (const CfgEdge *e = node ? node->succs : NULL; e; e = e->next)
+    n++;
+  return n;
+}
+
+IrBlock *cfg_pred_at(const CfgNode *node, size_t index) {
+  const CfgEdge *e = node ? node->preds : NULL;
+  while (e && index--)
+    e = e->next;
+  return e ? e->block : NULL;
+}
+
+IrBlock *cfg_succ_at(const CfgNode *node, size_t index) {
+  const CfgEdge *e = node ? node->succs : NULL;
+  while (e && index--)
+    e = e->next;
+  return e ? e->block : NULL;
+}
+
+int cfg_edge_exists(const Cfg *cfg, const IrBlock *from, const IrBlock *to) {
+  const CfgNode *node;
+  const CfgEdge *e;
+  if (!cfg || !from || !to)
+    return 0;
+  node = cfg_node((Cfg *)cfg, (IrBlock *)from);
+  if (!node)
+    return 0;
+  for (e = node->succs; e; e = e->next)
+    if (e->block == to)
+      return 1;
+  return 0;
+}
+
+int cfg_refresh(Cfg *cfg) {
+  Cfg *fresh = NULL;
+  if (!cfg || !cfg->function)
+    return -1;
+  if (cfg_create(cfg->function, &fresh) != 0)
+    return -1;
+  for (size_t i = 0; i < cfg->count; i++) {
+    CfgEdge *e = cfg->nodes[i].preds;
+    while (e) {
+      CfgEdge *next = e->next;
+      free(e);
+      e = next;
+    }
+    e = cfg->nodes[i].succs;
+    while (e) {
+      CfgEdge *next = e->next;
+      free(e);
+      e = next;
+    }
+  }
+  free(cfg->nodes);
+  *cfg = *fresh;
+  free(fresh);
+  return 0;
+}
+
+int cfg_critical_edges(const Cfg *cfg, CfgEdgePair **edges_out,
+                       size_t *count_out) {
+  CfgEdgePair *edges;
+  size_t count = 0, at = 0;
+  if (!cfg || !edges_out || !count_out)
+    return -1;
+  *edges_out = NULL;
+  *count_out = 0;
+  for (size_t i = 0; i < cfg->count; i++) {
+    const CfgNode *from = &cfg->nodes[i];
+    if (!from->reachable || cfg_succ_count(from) <= 1)
+      continue;
+    for (const CfgEdge *e = from->succs; e; e = e->next) {
+      const CfgNode *to = cfg_node((Cfg *)cfg, e->block);
+      if (to && to->reachable && cfg_pred_count(to) > 1)
+        count++;
+    }
+  }
+  if (!count)
+    return 0;
+  edges = calloc(count, sizeof(*edges));
+  if (!edges)
+    return -1;
+  for (size_t i = 0; i < cfg->count; i++) {
+    const CfgNode *from = &cfg->nodes[i];
+    if (!from->reachable || cfg_succ_count(from) <= 1)
+      continue;
+    for (const CfgEdge *e = from->succs; e; e = e->next) {
+      const CfgNode *to = cfg_node((Cfg *)cfg, e->block);
+      if (to && to->reachable && cfg_pred_count(to) > 1) {
+        edges[at].from = from->block;
+        edges[at].to = to->block;
+        at++;
+      }
+    }
+  }
+  *edges_out = edges;
+  *count_out = at;
   return 0;
 }
 

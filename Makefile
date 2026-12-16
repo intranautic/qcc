@@ -1,6 +1,6 @@
 # Standalone GNU Make build. After ./configure, GNUmakefile takes precedence.
 CC              ?= cc
-CFLAGS          ?= -g
+CFLAGS          ?= -O2
 RELEASE_CFLAGS  ?= -O2 -DNDEBUG
 PYTHON3         ?= python3
 INSTALL         ?= install

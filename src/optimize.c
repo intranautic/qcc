@@ -4,6 +4,7 @@
 #include "qcc/ssa.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,15 @@
 /* ------------------------------------------------------------------ */
 /* Pass registry                                                       */
 /* ------------------------------------------------------------------ */
+
+struct OptContext {
+  IrModule *module;
+  IrFunction *function;
+  Cfg *cfg;
+  size_t *idom;
+  size_t mutations;
+  char error[256];
+};
 
 int opt_registry_init(Optreg *r) {
   if (!r)
@@ -30,8 +40,9 @@ void opt_registry_release(Optreg *r) {
   r->count = r->cap = 0;
 }
 
-int opt_registry_add(Optreg *r, const char *name, optpass_t run) {
-  if (!r || !name || !*name || !run)
+static int registry_add_pass(Optreg *r, const char *name, optpass_t run,
+                             optpass_ctx_t run_ctx, unsigned flags) {
+  if (!r || !name || !*name || (!run && !run_ctx))
     return -1;
   if (opt_registry_find(r, name))
     return -1;
@@ -47,8 +58,19 @@ int opt_registry_add(Optreg *r, const char *name, optpass_t run) {
   if (!r->passes[r->count].name)
     return -1;
   r->passes[r->count].run = run;
+  r->passes[r->count].run_ctx = run_ctx;
+  r->passes[r->count].flags = flags;
   r->count++;
   return 0;
+}
+
+int opt_registry_add(Optreg *r, const char *name, optpass_t run) {
+  return registry_add_pass(r, name, run, NULL, 0);
+}
+
+int opt_registry_add_ctx(Optreg *r, const char *name, optpass_ctx_t run,
+                         unsigned flags) {
+  return registry_add_pass(r, name, NULL, run, flags);
 }
 
 const OptPass *opt_registry_find(const Optreg *r, const char *name) {
@@ -60,21 +82,81 @@ const OptPass *opt_registry_find(const Optreg *r, const char *name) {
   return NULL;
 }
 
-int opt_registry_run_pass(Optreg *r, IrModule *m, const char *name) {
+static int run_pass_entry(const OptPass *p, IrModule *m, size_t *mutations) {
+  OptContext *ctx;
+  int status;
+  if (!p || !m)
+    return -1;
+  ctx = opt_context_create(m);
+  if (!ctx)
+    return -1;
+  status = p->run_ctx ? p->run_ctx(ctx) : p->run(m);
+  if (mutations)
+    *mutations += opt_context_mutations(ctx);
+  opt_context_destroy(ctx);
+  return status == 0 ? 0 : -1;
+}
+
+int opt_registry_run_pass_with(Optreg *r, IrModule *m, const char *name,
+                               OptRunStats *stats) {
   const OptPass *p = opt_registry_find(r, name);
+  size_t mutations = 0;
+  int status;
+  if (stats) {
+    stats->executed = 0;
+    stats->mutations = 0;
+  }
   if (!p)
     return -1;
-  return p->run(m) == 0 ? 0 : -1;
+  status = run_pass_entry(p, m, &mutations);
+  if (stats) {
+    stats->executed = 1;
+    stats->mutations = mutations;
+  }
+  return status;
+}
+
+int opt_registry_run_pass(Optreg *r, IrModule *m, const char *name) {
+  return opt_registry_run_pass_with(r, m, name, NULL);
+}
+
+int opt_registry_run_pipeline_with(Optreg *r, IrModule *m,
+                                   const char *const *names, size_t count,
+                                   OptRunStats *stats) {
+  size_t mutations = 0, executed = 0;
+  if (stats) {
+    stats->executed = 0;
+    stats->mutations = 0;
+  }
+  if (!r || !m || (count && !names))
+    return -1;
+  for (size_t i = 0; i < count; i++) {
+    const OptPass *p = opt_registry_find(r, names[i]);
+    size_t mut = 0;
+    int status;
+    if (!p)
+      return -1;
+    status = run_pass_entry(p, m, &mut);
+    executed++;
+    mutations += mut;
+    if (status != 0) {
+      if (stats) {
+        stats->executed = executed;
+        stats->mutations = mutations;
+      }
+      return -1;
+    }
+  }
+  if (stats) {
+    stats->executed = executed;
+    stats->mutations = mutations;
+  }
+  return 0;
 }
 
 int opt_registry_run_pipeline(Optreg *r, IrModule *m,
                               const char *const *names, size_t count) {
-  if (!r || !m || (count && !names))
-    return -1;
-  for (size_t i = 0; i < count; i++)
-    if (opt_registry_run_pass(r, m, names[i]) != 0)
-      return -1;
-  return 0;
+  return opt_registry_run_pipeline_with(r, m, names, count, NULL);
 }
 
 int opt_register_defaults(Optreg *r) {
@@ -112,6 +194,186 @@ int opt_run_default(IrModule *m) {
     sizeof(pipeline) / sizeof(pipeline[0]));
   opt_registry_release(&r);
   return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* Context-aware pass helpers                                          */
+/* ------------------------------------------------------------------ */
+
+OptContext *opt_context_create(IrModule *module) {
+  OptContext *ctx;
+  if (!module)
+    return NULL;
+  ctx = calloc(1, sizeof(*ctx));
+  if (!ctx)
+    return NULL;
+  ctx->module = module;
+  ctx->function = module->first;
+  return ctx;
+}
+
+void opt_context_invalidate_cfg(OptContext *ctx) {
+  if (!ctx)
+    return;
+  cfg_destroy(ctx->cfg);
+  ctx->cfg = NULL;
+  free(ctx->idom);
+  ctx->idom = NULL;
+}
+
+void opt_context_destroy(OptContext *ctx) {
+  if (!ctx)
+    return;
+  opt_context_invalidate_cfg(ctx);
+  free(ctx);
+}
+
+IrModule *opt_context_module(OptContext *ctx) {
+  return ctx ? ctx->module : NULL;
+}
+
+IrFunction *opt_context_function(OptContext *ctx) {
+  return ctx ? ctx->function : NULL;
+}
+
+int opt_context_set_function(OptContext *ctx, IrFunction *function) {
+  int found = 0;
+  if (!ctx || !function)
+    return -1;
+  for (IrFunction *f = ctx->module ? ctx->module->first : NULL; f;
+       f = f->next)
+    if (f == function) {
+      found = 1;
+      break;
+    }
+  if (!found)
+    return -1;
+  ctx->function = function;
+  opt_context_invalidate_cfg(ctx);
+  return 0;
+}
+
+int opt_context_cfg(OptContext *ctx, Cfg **cfg_out) {
+  if (!ctx || !cfg_out)
+    return -1;
+  *cfg_out = NULL;
+  if (!ctx->function)
+    return -1;
+  if (!ctx->cfg) {
+    if (cfg_create(ctx->function, &ctx->cfg) != 0)
+      return -1;
+  }
+  *cfg_out = ctx->cfg;
+  return 0;
+}
+
+int opt_context_idom(OptContext *ctx, const size_t **idom_out) {
+  Cfg *cfg = NULL;
+  if (!ctx || !idom_out)
+    return -1;
+  *idom_out = NULL;
+  if (opt_context_cfg(ctx, &cfg) != 0)
+    return -1;
+  if (!ctx->idom) {
+    if (cfg_dominators(cfg, &ctx->idom) != 0)
+      return -1;
+  }
+  *idom_out = ctx->idom;
+  return 0;
+}
+
+size_t opt_context_mutations(const OptContext *ctx) {
+  return ctx ? ctx->mutations : 0;
+}
+
+int opt_context_mark_changed(OptContext *ctx) {
+  if (!ctx)
+    return -1;
+  ctx->mutations++;
+  opt_context_invalidate_cfg(ctx);
+  return 0;
+}
+
+int opt_context_fail(OptContext *ctx, const char *message) {
+  if (ctx) {
+    if (message)
+      snprintf(ctx->error, sizeof(ctx->error), "%s", message);
+    else
+      ctx->error[0] = '\0';
+  }
+  return -1;
+}
+
+const char *opt_context_error(const OptContext *ctx) {
+  return ctx ? ctx->error : NULL;
+}
+
+static int ctx_mutated(OptContext *ctx) {
+  if (!ctx)
+    return -1;
+  ctx->mutations++;
+  opt_context_invalidate_cfg(ctx);
+  return 0;
+}
+
+int opt_ctx_split_block(OptContext *ctx, IrBlock *block, IrInst *at,
+                        IrBlock **out) {
+  if (ir_split_block(block, at, out) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_split_edge(OptContext *ctx, IrBlock *from, IrBlock *to,
+                       IrBlock **out) {
+  if (ir_split_edge(from, to, out) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_merge_blocks(OptContext *ctx, IrBlock *first, IrBlock *second) {
+  if (ir_merge_blocks(first, second) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_fold_jnz(OptContext *ctx, IrBlock *block, int condition) {
+  if (ir_fold_jnz(block, condition) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_erase_inst(OptContext *ctx, IrBlock *block, IrInst *inst) {
+  if (ir_erase_inst(block, inst) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_replace_inst(OptContext *ctx, IrBlock *block, IrInst *inst,
+                         IrValue value) {
+  if (ir_replace_inst(block, inst, value) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_block_remove(OptContext *ctx, IrFunction *function,
+                         IrBlock *block) {
+  if (ir_block_remove(function, block) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_phi_add_arg(OptContext *ctx, IrBlock *block, IrInst *phi,
+                        IrBlock *pred, IrValue value) {
+  if (ir_phi_add_arg(block, phi, pred, value) != 0)
+    return -1;
+  return ctx_mutated(ctx);
+}
+
+int opt_ctx_phi_remove_arg(OptContext *ctx, IrBlock *block, IrInst *phi,
+                           IrBlock *pred) {
+  if (ir_phi_remove_arg(block, phi, pred) != 0)
+    return -1;
+  return ctx_mutated(ctx);
 }
 
 /* ------------------------------------------------------------------ */

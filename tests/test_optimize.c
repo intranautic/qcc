@@ -414,6 +414,316 @@ static void test_global_initializers(void) {
   ir_module_destroy(m);
 }
 
+static int phi_has_pred(IrBlock *block, IrBlock *pred) {
+  IrInst *i;
+  for (i = block->first; i && i->op == IR_PHI; i = i->next)
+    for (size_t k = 0; k < i->nphi; k++)
+      if (i->phi[k].block == pred)
+        return 1;
+  return 0;
+}
+
+static void test_cfg_queries_and_critical_edges(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "crit", IR_W);
+  IrBlock *entry = ir_block(f, "entry"), *a = ir_block(f, "a");
+  IrBlock *b = ir_block(f, "b"), *c = ir_block(f, "c");
+  IrBlock *join = ir_block(f, "join");
+  Cfg *cfg = NULL;
+  CfgEdgePair *pairs = NULL;
+  size_t count = 0;
+
+  assert(ir_jnz(entry, ir_imm(IR_W, 1), a, b) == 0);
+  assert(ir_jnz(a, ir_imm(IR_W, 1), join, c) == 0);
+  assert(ir_jmp(b, join) == 0);
+  assert(ir_ret(c, ir_imm(IR_W, 0)) == 0);
+  assert(ir_ret(join, ir_imm(IR_W, 0)) == 0);
+  assert(cfg_create(f, &cfg) == 0);
+  CfgNode *an = cfg_node(cfg, a);
+  CfgNode *jn = cfg_node(cfg, join);
+  assert(an && jn);
+  assert(cfg_succ_count(an) == 2);
+  assert(cfg_pred_count(jn) == 2);
+  assert(cfg_pred_at(jn, 0) != cfg_pred_at(jn, 1));
+  assert(cfg_succ_at(an, 0) != cfg_succ_at(an, 1));
+  assert(cfg_edge_exists(cfg, a, join) == 1);
+  assert(cfg_edge_exists(cfg, a, b) == 0);
+  int saw_a = 0, saw_b = 0;
+  for (size_t k = 0; k < cfg_pred_count(jn); k++) {
+    IrBlock *p = cfg_pred_at(jn, k);
+    if (p == a) saw_a = 1;
+    if (p == b) saw_b = 1;
+  }
+  assert(saw_a && saw_b);
+
+  assert(cfg_critical_edges(cfg, &pairs, &count) == 0);
+  assert(count == 1);
+  assert(pairs && pairs[0].from == a && pairs[0].to == join);
+  free(pairs);
+  pairs = NULL;
+
+  assert(ir_fold_jnz(a, 1) == 0);
+  assert(cfg_refresh(cfg) == 0);
+  assert(cfg_node(cfg, c)->reachable == 0);
+  assert(cfg_node(cfg, join)->reachable == 1);
+  assert(cfg_succ_count(cfg_node(cfg, a)) == 1);
+  assert(cfg_edge_exists(cfg, a, join) == 1);
+  assert(cfg_edge_exists(cfg, a, c) == 0);
+  assert(cfg_critical_edges(cfg, &pairs, &count) == 0);
+  assert(count == 0 && pairs == NULL);
+  cfg_destroy(cfg);
+  ir_module_destroy(m);
+}
+
+static void test_cfg_mutations(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "split", IR_W);
+  IrBlock *entry = ir_block(f, "entry"), *b1 = ir_block(f, "b1");
+  IrBlock *b2 = ir_block(f, "b2"), *join = ir_block(f, "join");
+  IrValue v = ir_temp(f, IR_W), pv = ir_temp(f, IR_W);
+  IrPhiArg args[2];
+  IrBlock *tail = NULL;
+  Cfg *cfg = NULL;
+
+  assert(ir_jnz(entry, ir_imm(IR_W, 1), b1, b2) == 0);
+  assert(ir_append(b1, IR_COPY, v, ir_imm(IR_W, 7), ir_none()) == 0);
+  assert(ir_jmp(b1, join) == 0);
+  assert(ir_jmp(b2, join) == 0);
+  args[0].block = b1;
+  args[0].value = ir_imm(IR_W, 7);
+  args[1].block = b2;
+  args[1].value = ir_imm(IR_W, 9);
+  assert(ir_phi(join, pv, 2, args) == 0);
+  assert(ir_ret(join, pv) == 0);
+  IrInst *first = b1->first;
+  assert(ir_split_block(b1, first, &tail) == 0);
+  assert(tail && tail->function == f);
+  assert(b1->term == IR_JMP && b1->target == tail);
+  assert(tail->first == first && tail->term == IR_JMP && tail->target == join);
+  assert(phi_has_pred(join, tail));
+  assert(!phi_has_pred(join, b1));
+  assert(ssa_verify(m) == 0);
+  assert(cfg_create(f, &cfg) == 0);
+  assert(cfg->count == 5);
+  assert(cfg_edge_exists(cfg, b1, tail));
+  assert(cfg_edge_exists(cfg, tail, join));
+  assert(!cfg_edge_exists(cfg, b1, join));
+  cfg_destroy(cfg);
+  cfg = NULL;
+
+  assert(ir_merge_blocks(b1, tail) == 0);
+  assert(b1->term == IR_JMP && b1->target == join);
+  assert(b1->first == first);
+  assert(phi_has_pred(join, b1));
+  assert(!phi_has_pred(join, tail));
+  assert(ssa_verify(m) == 0);
+  assert(cfg_create(f, &cfg) == 0);
+  assert(cfg->count == 4);
+  cfg_destroy(cfg);
+  cfg = NULL;
+
+  IrValue p2 = ir_temp(f, IR_W);
+  IrInst *phi = ir_phi_front(b2, p2, 0, NULL);
+  assert(phi != NULL);
+  assert(ir_split_block(b2, phi, &tail) < 0);
+  ir_module_destroy(m);
+
+  /* Edge splitting on one arm of a branch and phi predecessor retagging. */
+  m = ir_module_new();
+  f = ir_function(m, "edge", IR_W);
+  entry = ir_block(f, "entry");
+  IrBlock *a = ir_block(f, "a"), *b = ir_block(f, "b");
+  IrBlock *c = ir_block(f, "c"), *j = ir_block(f, "j");
+  IrValue edge_pv = ir_temp(f, IR_W);
+  assert(ir_jnz(entry, ir_imm(IR_W, 1), a, b) == 0);
+  assert(ir_jnz(a, ir_imm(IR_W, 1), j, c) == 0);
+  assert(ir_jmp(b, j) == 0);
+  assert(ir_ret(c, ir_imm(IR_W, 0)) == 0);
+  IrPhiArg eargs[2];
+  eargs[0].block = a;
+  eargs[0].value = ir_imm(IR_W, 1);
+  eargs[1].block = b;
+  eargs[1].value = ir_imm(IR_W, 2);
+  assert(ir_phi(j, edge_pv, 2, eargs) == 0);
+  assert(ir_ret(j, edge_pv) == 0);
+  assert(ir_split_edge(a, j, &tail) == 0);
+  assert(a->target == tail && a->otherwise == c);
+  assert(tail->term == IR_JMP && tail->target == j);
+  assert(phi_has_pred(j, tail));
+  assert(!phi_has_pred(j, a));
+  assert(ssa_verify(m) == 0);
+  assert(ir_split_edge(a, b, &tail) < 0);
+  ir_module_destroy(m);
+
+  /* Both arms to the same target do not form a single splittable edge. */
+  m = ir_module_new();
+  f = ir_function(m, "same", IR_VOID);
+  entry = ir_block(f, "entry");
+  b = ir_block(f, "same_target");
+  assert(ir_jnz(entry, ir_imm(IR_W, 1), b, b) == 0);
+  assert(ir_ret(b, ir_none()) == 0);
+  assert(ir_split_edge(entry, b, &tail) < 0);
+  ir_module_destroy(m);
+
+  /* Merge a linear pair of blocks. */
+  m = ir_module_new();
+  f = ir_function(m, "merge", IR_W);
+  entry = ir_block(f, "entry");
+  a = ir_block(f, "a");
+  b = ir_block(f, "b");
+  IrValue mv = ir_temp(f, IR_W);
+  assert(ir_jmp(entry, a) == 0);
+  assert(ir_append(a, IR_COPY, mv, ir_imm(IR_W, 5), ir_none()) == 0);
+  assert(ir_jmp(a, b) == 0);
+  assert(ir_ret(b, mv) == 0);
+  assert(ir_merge_blocks(entry, a) == 0);
+  assert(f->first == entry && entry->next == b && f->last == b);
+  assert(entry->term == IR_JMP && entry->target == b);
+  assert(entry->first && entry->first->op == IR_COPY);
+  assert(ir_merge_blocks(b, entry) < 0);
+  ir_module_destroy(m);
+}
+
+static void test_opt_context_api(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f1 = ir_function(m, "f1", IR_W);
+  IrBlock *e1 = ir_block(f1, "e1");
+  IrFunction *f2 = ir_function(m, "f2", IR_W);
+  IrBlock *e2 = ir_block(f2, "e2");
+  IrFunction *work = ir_function(m, "work", IR_W);
+  IrBlock *e = ir_block(work, "e"), *a = ir_block(work, "a");
+  IrBlock *b = ir_block(work, "b"), *join = ir_block(work, "join");
+  IrValue t = ir_temp(work, IR_W), pv = ir_temp(work, IR_W);
+  assert(ir_ret(e1, ir_imm(IR_W, 0)) == 0);
+  assert(ir_ret(e2, ir_imm(IR_W, 1)) == 0);
+  assert(ir_jnz(e, ir_imm(IR_W, 1), a, b) == 0);
+  assert(ir_append(a, IR_COPY, t, ir_imm(IR_W, 1), ir_none()) == 0);
+  assert(ir_jmp(a, join) == 0);
+  assert(ir_jmp(b, join) == 0);
+  IrInst *phi = ir_phi_front(join, pv, 0, NULL);
+  assert(phi != NULL);
+  assert(ir_ret(join, ir_imm(IR_W, 0)) == 0);
+
+  OptContext *ctx = opt_context_create(m);
+  assert(ctx != NULL);
+  assert(opt_context_module(ctx) == m);
+  assert(opt_context_function(ctx) == f1);
+  Cfg *cfg = NULL;
+  const size_t *idom = NULL;
+  assert(opt_context_cfg(ctx, &cfg) == 0);
+  assert(cfg && cfg->function == f1);
+  assert(opt_context_idom(ctx, &idom) == 0);
+  assert(idom != NULL);
+  assert(opt_context_set_function(ctx, f2) == 0);
+  assert(opt_context_function(ctx) == f2);
+  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->function == f2);
+  IrModule *other = ir_module_new();
+  IrFunction *foreign = ir_function(other, "foreign", IR_W);
+  assert(opt_context_set_function(ctx, foreign) < 0);
+  assert(opt_context_function(ctx) == f2);
+  ir_module_destroy(other);
+  assert(opt_context_set_function(ctx, work) == 0);
+
+  assert(opt_context_mutations(ctx) == 0);
+  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->count == 4);
+  IrBlock *sp = NULL;
+  assert(opt_ctx_split_edge(ctx, a, join, &sp) == 0);
+  assert(opt_context_mutations(ctx) == 1);
+  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->count == 5);
+  assert(opt_ctx_merge_blocks(ctx, a, sp) == 0);
+  assert(opt_context_mutations(ctx) == 2);
+  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->count == 4);
+  assert(opt_ctx_phi_add_arg(ctx, join, phi, a, ir_imm(IR_W, 2)) == 0);
+  assert(opt_context_mutations(ctx) == 3);
+  assert(opt_ctx_phi_remove_arg(ctx, join, phi, a) == 0);
+  assert(opt_context_mutations(ctx) == 4);
+  assert(opt_ctx_erase_inst(ctx, a, a->first) == 0);
+  assert(opt_context_mutations(ctx) == 5);
+  assert(a->first == NULL);
+  IrBlock *scratch = ir_block(work, "scratch");
+  IrValue u = ir_temp(work, IR_W);
+  assert(ir_append(scratch, IR_COPY, u, ir_imm(IR_W, 3), ir_none()) == 0);
+  assert(opt_ctx_replace_inst(ctx, scratch, scratch->first,
+           ir_imm(IR_W, 7)) == 0);
+  assert(opt_context_mutations(ctx) == 6);
+  assert(scratch->first == NULL);
+  assert(opt_ctx_block_remove(ctx, work, scratch) == 0);
+  assert(opt_context_mutations(ctx) == 7);
+  assert(opt_ctx_fold_jnz(ctx, e, 1) == 0);
+  assert(opt_context_mutations(ctx) == 8);
+  assert(e->term == IR_JMP && e->target == a);
+  assert(opt_ctx_block_remove(ctx, work, b) == 0);
+  assert(opt_context_mutations(ctx) == 9);
+  IrBlock *sp2 = NULL;
+  assert(opt_ctx_split_block(ctx, a, NULL, &sp2) == 0);
+  assert(opt_context_mutations(ctx) == 10);
+  assert(a->term == IR_JMP && a->target == sp2);
+  assert(sp2 && sp2->term == IR_JMP && sp2->target == join);
+  assert(opt_context_mark_changed(ctx) == 0);
+  assert(opt_context_mutations(ctx) == 11);
+  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->function == work);
+  assert(opt_context_fail(ctx, "boom") == -1);
+  assert(strcmp(opt_context_error(ctx), "boom") == 0);
+  opt_context_destroy(ctx);
+  ir_module_destroy(m);
+}
+
+static int ctx_count;
+static int ctx_analysis(OptContext *ctx) {
+  assert(opt_context_module(ctx) != NULL);
+  ctx_count++;
+  return 0;
+}
+static int ctx_mutate(OptContext *ctx) {
+  ctx_count++;
+  return opt_context_mark_changed(ctx);
+}
+static int ctx_fail(OptContext *ctx) {
+  ctx_count++;
+  return opt_context_fail(ctx, "ctx failed");
+}
+
+static void test_ctx_pass_registry(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "f", IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  Optreg r;
+  OptRunStats stats;
+  const char *names[] = { "analysis", "mutate", "legacy" };
+  const char *fail_names[] = { "analysis", "fail", "analysis" };
+  assert(ir_ret(entry, ir_imm(IR_W, 0)) == 0);
+  assert(opt_registry_init(&r) == 0);
+  assert(opt_registry_add_ctx(&r, "analysis", ctx_analysis,
+    OPT_PASS_ANALYSIS) == 0);
+  assert(opt_registry_add_ctx(&r, "mutate", ctx_mutate,
+    OPT_PASS_MUTATES_CFG) == 0);
+  assert(opt_registry_add(&r, "legacy", pass_a) == 0);
+  assert(opt_registry_add_ctx(&r, "fail", ctx_fail, 0) == 0);
+  const OptPass *p = opt_registry_find(&r, "mutate");
+  assert(p && p->run_ctx == ctx_mutate && p->flags == OPT_PASS_MUTATES_CFG);
+  assert(opt_registry_add_ctx(&r, "mutate", ctx_analysis, 0) < 0);
+  assert(opt_registry_add_ctx(&r, "bad", NULL, 0) < 0);
+
+  ctx_count = 0;
+  assert(opt_registry_run_pass_with(&r, m, "analysis", &stats) == 0);
+  assert(stats.executed == 1 && stats.mutations == 0 && ctx_count == 1);
+  assert(opt_registry_run_pass_with(&r, m, "mutate", &stats) == 0);
+  assert(stats.executed == 1 && stats.mutations == 1 && ctx_count == 2);
+  assert(opt_registry_run_pass_with(&r, m, "missing", &stats) < 0);
+  assert(stats.executed == 0 && stats.mutations == 0);
+
+  log_count = 0;
+  ctx_count = 0;
+  assert(opt_registry_run_pipeline_with(&r, m, names, 3, &stats) == 0);
+  assert(stats.executed == 3 && stats.mutations == 1);
+  assert(ctx_count == 2 && log_count == 1);
+  assert(opt_registry_run_pipeline_with(&r, m, fail_names, 3, &stats) < 0);
+  assert(stats.executed == 2 && stats.mutations == 0);
+  opt_registry_release(&r);
+  assert(r.passes == NULL && r.count == 0);
+  ir_module_destroy(m);
+}
+
 int main(void) {
   test_global_dce();
   test_global_initializers();
@@ -426,5 +736,9 @@ int main(void) {
   test_mem2reg_escape();
   test_ssa_dominance();
   test_mutation_helpers();
+  test_cfg_queries_and_critical_edges();
+  test_cfg_mutations();
+  test_opt_context_api();
+  test_ctx_pass_registry();
   return 0;
 }
