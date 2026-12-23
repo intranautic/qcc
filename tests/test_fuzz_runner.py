@@ -1,8 +1,10 @@
 import os
+import shlex
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -179,10 +181,9 @@ class FuzzRunnerTests(unittest.TestCase):
                 "fi\n")
         body = (
             log_scan +
-            "if [ \"$1\" = '-fsyntax-only' ]; then\n"
-            "  echo 'case.c:1: error: fake malformed' >&2\n"
-            "  exit 1\n"
-            "fi\n"
+            "for arg in \"$@\"; do\n"
+            "  if [ \"$arg\" = '-fsyntax-only' ]; then exec gcc \"$@\"; fi\n"
+            "done\n"
             "out=''\n"
             "prev=''\n"
             "for arg in \"$@\"; do\n"
@@ -422,6 +423,13 @@ class FuzzRunnerTests(unittest.TestCase):
                 os.path.join(artifacts, "campaign.json")))
             with open(os.path.join(corpus, "two.c"), "w") as handle:
                 handle.write("int two(void) { return 2; }\n")
+            plain_replay = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "21",
+                "--iterations", "1", "--mutations", "0",
+                "--corpus", corpus, "--replay", "0")
+            self.assertNotEqual(plain_replay.returncode, 0)
+            self.assertIn("corpus snapshot mismatch",
+                          plain_replay.stdout + plain_replay.stderr)
             replay = self._run(
                 "--qcc", qcc, "--cc", cc, "--seed", "21",
                 "--iterations", "1", "--mutations", "0",
@@ -613,6 +621,130 @@ class FuzzRunnerTests(unittest.TestCase):
             cwd=REPO, capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("usage:", proc.stdout.lower())
+
+    def test_reproduce_command_quotes_and_preserves_options(self):
+        options = {
+            "seed": 4,
+            "iterations": 3,
+            "timeout": 7.5,
+            "qcc": "/tmp/qcc build/qcc",
+            "cc": "gcc",
+            "mutations": 0,
+            "category": "arithmetic,bitwise",
+            "corpus": "/tmp/corpus dir",
+            "artifacts": "/tmp/artifacts dir",
+            "env": ["FUZZ_X=value with spaces"],
+        }
+        case = run_fuzz.FuzzInput(
+            source="int main(void){return 0;}\n",
+            category="arithmetic", kind="valid", iteration=2, case_index=4)
+        command = run_fuzz._reproduce_command(options, case)
+        parts = shlex.split(command)
+        self.assertEqual(parts[:2], ["python3", "tools/run_fuzz.py"])
+        self.assertIn("--replay", parts)
+        self.assertEqual(parts[parts.index("--replay") + 1], "2")
+        for flag, value in (
+                ("--timeout", "7.5"),
+                ("--qcc", "/tmp/qcc build/qcc"),
+                ("--mutations", "0"),
+                ("--category", "arithmetic,bitwise"),
+                ("--corpus", "/tmp/corpus dir"),
+                ("--artifacts", "/tmp/artifacts dir"),
+                ("--env", "FUZZ_X=value with spaces")):
+            self.assertIn(flag, parts)
+            self.assertEqual(parts[parts.index(flag) + 1], value)
+
+    def test_run_timeout_kills_descendants_with_cancel_token(self):
+        token = run_fuzz.WorkerCancellation()
+        started = time.monotonic()
+        result = run_fuzz._run(
+            ["sh", "-c", "sleep 5 & exit 0"],
+            0.25, cancel=token, phase="descendant-timeout")
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 2.0)
+        self.assertTrue(result.timed_out)
+
+    def test_invalid_oracle_requires_reference_rejection(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._script(root, "accepting-cc", "exit 0")
+            qcc = self._failing_compiler(root, "rejecting-qcc")
+            case = run_fuzz.FuzzInput(
+                source="int main(void) { return 0; }\n",
+                category="invalid", kind="invalid", iteration=0,
+                case_index=0)
+            outcome = run_fuzz.run_invalid_case(
+                case, root, qcc, 5.0, cc=cc)
+            self.assertFalse(outcome.passed)
+            self.assertIsNotNone(outcome.failure)
+            self.assertEqual(
+                outcome.failure.failure_class,
+                "invalid-reference-accepted")
+
+    def test_mutated_minimizer_preserves_qcc_branch(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._script(root, "cc", "exit 0")
+            qcc = self._script(
+                root, "qcc",
+                "if [ \"$1\" = '-fsyntax-only' ]; then\n"
+                "  if grep -q branchreject \"$2\"; then\n"
+                "    touch leftover.o; echo 'case.c:1: error: x' >&2; exit 1\n"
+                "  fi\n"
+                "  if grep -q branchaccept \"$2\"; then\n"
+                "    touch leftover.o; exit 0\n"
+                "  fi\n"
+                "fi\n"
+                "exit 0")
+            original = run_fuzz.FuzzInput(
+                source="/*branchreject*/ int main(void){return 0;}\n",
+                category="mutated", kind="mutated", iteration=0,
+                case_index=0)
+            workdir = tempfile.mkdtemp(dir=root)
+            outcome = run_fuzz.run_mutated_case(
+                original, workdir, qcc, 5.0)
+            self.assertFalse(outcome.passed)
+            failure = outcome.failure
+            self.assertIsNotNone(failure)
+            self.assertEqual(failure.failure_class, "leftover-files")
+            predicate = run_fuzz.make_minimize_predicate(
+                original, qcc, cc, 5.0, None, failure)
+            self.assertFalse(predicate("int other;\n"))
+            branch_mismatch = "/*branchaccept*/ int other;\n"
+            self.assertFalse(predicate(branch_mismatch))
+            self.assertTrue(predicate(original.source))
+
+    def test_atomic_no_overwrite_race_and_sanitizer_normalization(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "entry.json")
+            with open(path, "wb") as handle:
+                handle.write(b"original")
+            real_exists = run_fuzz.os.path.exists
+
+            def lying_exists(candidate):
+                if os.path.abspath(candidate) == os.path.abspath(path):
+                    return False
+                return real_exists(candidate)
+
+            run_fuzz.os.path.exists = lying_exists
+            try:
+                wrote = run_fuzz._atomic_write_bytes(
+                    path, b"replacement", overwrite=False)
+            finally:
+                run_fuzz.os.path.exists = real_exists
+            self.assertFalse(wrote)
+            self.assertEqual(open(path, "rb").read(), b"original")
+        first = run_fuzz._sanitizer_detail(
+            "==111==ERROR: AddressSanitizer: heap-buffer-overflow on "
+            "address 0xdeadbeef at pc 0x1234\n"
+            "SUMMARY: AddressSanitizer: heap-buffer-overflow "
+            "/tmp/a/case.c:12:34 in fn\n")
+        second = run_fuzz._sanitizer_detail(
+            "==999==ERROR: AddressSanitizer: heap-buffer-overflow on "
+            "address 0xcafebabe at pc 0x9988\n"
+            "SUMMARY: AddressSanitizer: heap-buffer-overflow "
+            "/tmp/b/case.c:77:9 in fn\n")
+        self.assertEqual(first, second)
+        self.assertNotIn("0xdeadbeef", first)
+        self.assertNotIn("/tmp/a", first)
 
 
 if __name__ == "__main__":

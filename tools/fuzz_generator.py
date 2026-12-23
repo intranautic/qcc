@@ -105,6 +105,40 @@ _FLOAT = TypeSpec("float", "float", 32, True, True)
 _DOUBLE = TypeSpec("double", "float", 64, True, True)
 
 
+def derive_feature_tags(source):
+    """Derive truthful feature tags from the emitted C source."""
+    tags = set()
+    if "struct " in source:
+        tags.add("structs")
+    if "union " in source:
+        tags.add("unions")
+    if "enum " in source:
+        tags.add("enums")
+    if "[" in source:
+        tags.add("arrays")
+    if "int *" in source or " *p" in source or " *ptr" in source:
+        tags.add("pointers")
+    if "(*" in source:
+        tags.add("function_pointers")
+    if "va_list" in source or "..." in source:
+        tags.add("variadic")
+    if "{." in source or "[0] =" in source:
+        tags.add("designated_init")
+    if "#define" in source:
+        tags.add("macros")
+    if "fuzz_fact(n - 1)" in source:
+        tags.add("recursion")
+    if "switch (" in source:
+        tags.add("switch")
+    if "for (" in source and "if (" in source and "{" in source:
+        tags.add("scopes")
+    if "double" in source and "%.6f" in source:
+        tags.add("floats")
+    if "static int fuzz_global" in source:
+        tags.add("globals")
+    return tuple(sorted(tags))
+
+
 class ProgramGenerator:
     def __init__(self, seed):
         self.seed = int(seed)
@@ -268,12 +302,6 @@ class ProgramGenerator:
         return 'printf("%%lld\\n", (long long)(%s));' % expr
 
     def _build_program(self, category):
-        self._tags.update((
-            "arrays", "structs", "unions", "enums", "pointers",
-            "function_pointers", "variadic", "designated_init", "macros",
-            "recursion", "switch", "scopes", "floats", "globals",
-        ))
-
         rng = self.rng
         a_val = rng.randint(1, 7)
         b_val = rng.randint(1, 7)
@@ -423,7 +451,7 @@ class ProgramGenerator:
             source=source,
             category=category,
             kind="valid",
-            tags=tuple(sorted(self._tags)),
+            tags=derive_feature_tags(source),
             operator="",
         )
 

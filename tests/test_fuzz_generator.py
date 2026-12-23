@@ -171,6 +171,23 @@ class FuzzGeneratorTests(unittest.TestCase):
                 self.assertEqual(first.stdout, second.stdout)
                 self.assertNotEqual(first.stdout, "")
 
+    def test_derive_feature_tags_from_source_snippets(self):
+        self.assertEqual(
+            fuzz_generator.derive_feature_tags(
+                "typedef struct S { int x; } S; int main(void) { return 0; }\n"),
+            ("structs",))
+        self.assertEqual(
+            fuzz_generator.derive_feature_tags(
+                "void f(int n, ...) { va_list ap; switch (n) { default: break; } }\n"),
+            ("switch", "variadic"))
+        self.assertEqual(
+            fuzz_generator.derive_feature_tags(
+                "int a[3] = {[0] = 2}; int (*fp)(int) = 0;\n"),
+            ("arrays", "designated_init", "function_pointers"))
+        case = fuzz_generator.ProgramGenerator(20261222).valid_case(0, "types")
+        self.assertEqual(case.tags,
+                         fuzz_generator.derive_feature_tags(case.source))
+
 
 if __name__ == "__main__":
     unittest.main()

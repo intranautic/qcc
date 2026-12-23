@@ -8,10 +8,11 @@ handled gracefully (clean accept or clean reject).
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -74,6 +75,7 @@ class FailureInfo:
     detail: str
     signature: str
     message: str
+    branch: str = ""
 
 
 @dataclass
@@ -157,6 +159,13 @@ def _collapse(text):
     return re.sub(r"\s+", " ", text.strip())
 
 
+def _normalize_detail_locations(text):
+    text = re.sub(
+        r"(?:[A-Za-z]:)?(?:[^\s:()]+/)*[^\s:()]+:\d+(?::\d+)?",
+        "<loc>", text)
+    return re.sub(r"\b0x[0-9a-fA-F]+\b", "0xADDR", text)
+
+
 def _sanitizer_detail(output):
     lines = output.splitlines()
     name = ""
@@ -168,6 +177,7 @@ def _sanitizer_detail(output):
             if name == "runtime error":
                 name = "UndefinedBehaviorSanitizer"
         cleaned = _collapse(re.sub(r"==\d+==", "", line))
+        cleaned = _normalize_detail_locations(cleaned)
         if cleaned and not summary and (
                 match or "ERROR:" in line or "SUMMARY:" in line):
             summary = cleaned
@@ -188,7 +198,8 @@ def normalize_error_detail(stderr):
     for line in lines:
         index = line.find("error:")
         if index >= 0:
-            detail = _collapse(line[index + len("error:"):])
+            detail = _collapse(_normalize_detail_locations(
+                line[index + len("error:"):]))
             if detail:
                 return detail
     for line in lines:
@@ -196,7 +207,7 @@ def normalize_error_detail(stderr):
             return _sanitizer_detail(stderr)
     for line in lines:
         if line.strip():
-            return _collapse(line)
+            return _collapse(_normalize_detail_locations(line))
     return ""
 
 
@@ -238,7 +249,16 @@ def _run(cmd, timeout, cwd=None, env=None, cancel=None, phase="run"):
     )
     registered = False
     if cancel is not None and hasattr(cancel, "register"):
-        cancel.register(proc)
+        if not cancel.register(proc):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.communicate(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+            return RunResult(None, "", "", False, False, "cancelled")
         registered = True
 
     def _kill_and_drain():
@@ -246,7 +266,17 @@ def _run(cmd, timeout, cwd=None, env=None, cancel=None, phase="run"):
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        return proc.communicate()
+        try:
+            return proc.communicate(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                return proc.communicate(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                return "", ""
 
     try:
         if cancel is None:
@@ -259,18 +289,22 @@ def _run(cmd, timeout, cwd=None, env=None, cancel=None, phase="run"):
                              proc.returncode < 0, phase)
 
         deadline = time.monotonic() + timeout
-        while proc.poll() is None:
+        while True:
             if _cancel_requested(cancel):
                 stdout, stderr = _kill_and_drain()
                 return RunResult(None, stdout, stderr, False, False,
                                  "cancelled")
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 stdout, stderr = _kill_and_drain()
                 return RunResult(None, stdout, stderr, True, False, phase)
-            time.sleep(0.01)
-        stdout, stderr = proc.communicate()
-        return RunResult(proc.returncode, stdout, stderr, False,
-                         proc.returncode < 0, phase)
+            try:
+                stdout, stderr = proc.communicate(
+                    timeout=min(0.05, remaining))
+                return RunResult(proc.returncode, stdout, stderr, False,
+                                 proc.returncode < 0, phase)
+            except subprocess.TimeoutExpired:
+                continue
     finally:
         if registered:
             cancel.unregister(proc)
@@ -282,6 +316,24 @@ def _signal_name(returncode):
         return signal.Signals(number).name
     except ValueError:
         return "signal-%d" % number
+
+
+def _failure_branch(result):
+    if result.timed_out:
+        return "timeout"
+    if result.signaled:
+        return "signaled"
+    if result.returncode is None:
+        if result.phase == "cancelled":
+            return "cancelled"
+        return "unknown"
+    return "accepted" if result.returncode == 0 else "rejected"
+
+
+def _with_branch(failure, result):
+    if failure is None:
+        return None
+    return replace(failure, branch=_failure_branch(result))
 
 
 def _process_failure(case, result, message, timeout_class="qcc-timeout",
@@ -430,9 +482,29 @@ def run_valid_case(case, workdir, qcc, cc, timeout, env=None, cancel=None):
     return _outcome_pass(case, case_dir)
 
 
-def run_invalid_case(case, workdir, qcc, timeout, env=None, cancel=None):
+def run_invalid_case(case, workdir, qcc, timeout, env=None, cancel=None,
+                     cc="gcc"):
     case_dir = _new_case_dir(workdir, case)
     source = _write_case(case_dir, case.source)
+    reference = _run(
+        [cc, "-std=c99", "-fsyntax-only", source], timeout, cwd=case_dir,
+        env=env, phase="reference-syntax", cancel=cancel)
+    if reference.timed_out:
+        failure = make_failure(
+            case.kind, "invalid-reference-accepted", "reference-timeout",
+            "reference compiler timed out checking malformed input")
+        return _outcome_fail(case, failure, case_dir)
+    if reference.signaled:
+        failure = make_failure(
+            case.kind, "invalid-reference-accepted",
+            "reference-signal:%s" % _signal_name(reference.returncode),
+            "reference compiler terminated while checking malformed input")
+        return _outcome_fail(case, failure, case_dir)
+    if reference.returncode == 0:
+        failure = make_failure(
+            case.kind, "invalid-reference-accepted", "reference-accepted",
+            "reference compiler accepted malformed input")
+        return _outcome_fail(case, failure, case_dir)
     proc = _run(
         [qcc, "-fsyntax-only", source], timeout, cwd=case_dir, env=env,
         phase="qcc-syntax", cancel=cancel)
@@ -478,22 +550,22 @@ def run_mutated_case(case, workdir, qcc, timeout, env=None, cancel=None):
     failure = _process_failure(
         case, proc, "qcc mutated input handling: %s")
     if failure:
-        return _outcome_fail(case, failure, case_dir)
+        return _outcome_fail(case, _with_branch(failure, proc), case_dir)
     failure = _check_sanitizer(case, "qcc mutated input handling", proc)
     if failure:
-        return _outcome_fail(case, failure, case_dir)
+        return _outcome_fail(case, _with_branch(failure, proc), case_dir)
     leftovers = _leftovers(case_dir)
     if leftovers:
         failure = make_failure(
             case.kind, "leftover-files", leftovers[0],
             "mutated input handling left output files: %s" %
             ", ".join(leftovers))
-        return _outcome_fail(case, failure, case_dir)
+        return _outcome_fail(case, _with_branch(failure, proc), case_dir)
     if proc.stdout:
         failure = make_failure(
             case.kind, "diagnostic-missing", "unexpected-stdout",
             "mutated input handling wrote to stdout:\n%s" % proc.stdout)
-        return _outcome_fail(case, failure, case_dir)
+        return _outcome_fail(case, _with_branch(failure, proc), case_dir)
     if proc.returncode == 0:
         return _outcome_pass(case, case_dir)
     if "error:" not in proc.stderr:
@@ -502,7 +574,7 @@ def run_mutated_case(case, workdir, qcc, timeout, env=None, cancel=None):
             case.kind, "diagnostic-missing", detail,
             "qcc rejected mutated input without a diagnostic:\n%s%s" %
             (proc.stdout, proc.stderr))
-        return _outcome_fail(case, failure, case_dir)
+        return _outcome_fail(case, _with_branch(failure, proc), case_dir)
     return _outcome_pass(case, case_dir)
 
 
@@ -594,17 +666,19 @@ def _atomic_write_bytes(path, data, overwrite=False):
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if not overwrite and os.path.exists(path):
-            os.unlink(temporary)
+        if overwrite:
+            os.replace(temporary, path)
+            return True
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
             return False
-        os.replace(temporary, path)
         return True
-    except Exception:
+    finally:
         try:
             os.unlink(temporary)
-        except OSError:
+        except FileNotFoundError:
             pass
-        raise
 
 
 def _json_bytes(payload):
@@ -798,7 +872,7 @@ def _run_oracle(case, workdir, qcc, cc, timeout, env=None, cancel=None):
                               cancel=cancel)
     if case.kind == "invalid":
         return run_invalid_case(case, workdir, qcc, timeout, env,
-                                cancel=cancel)
+                                cancel=cancel, cc=cc)
     return run_mutated_case(case, workdir, qcc, timeout, env,
                             cancel=cancel)
 
@@ -847,7 +921,7 @@ def make_minimize_predicate(input_case, qcc, cc, timeout, env,
                     cache[candidate] = False
                     return False
                 outcome = run_invalid_case(
-                    trial, workdir, qcc, timeout, env)
+                    trial, workdir, qcc, timeout, env, cc=cc)
                 result = (
                     not outcome.passed and outcome.failure is not None and
                     outcome.failure.signature == original_signature)
@@ -867,6 +941,10 @@ def make_minimize_predicate(input_case, qcc, cc, timeout, env,
                 return result
             outcome = run_mutated_case(trial, workdir, qcc, timeout, env)
             if outcome.passed or outcome.failure is None:
+                cache[candidate] = False
+                return False
+            if original_failure.branch and \
+                    outcome.failure.branch != original_failure.branch:
                 cache[candidate] = False
                 return False
             result = outcome.failure.signature == original_signature
@@ -907,13 +985,27 @@ def _reproduce_command(options, input_case):
         parts.extend(["--qcc", str(qcc)])
     if cc:
         parts.extend(["--cc", str(cc)])
-    if options.get("mutations", 1) != 1:
-        parts.extend(["--mutations", str(options.get("mutations"))])
+    timeout = options.get("timeout")
+    if timeout is not None:
+        parts.extend(["--timeout", str(timeout)])
+    mutations = options.get("mutations")
+    if mutations is not None:
+        parts.extend(["--mutations", str(mutations)])
     if options.get("category"):
         parts.extend(["--category", str(options.get("category"))])
     if options.get("corpus"):
         parts.extend(["--corpus", str(options.get("corpus"))])
-    return " ".join(parts)
+    if options.get("artifacts"):
+        parts.extend(["--artifacts", str(options.get("artifacts"))])
+    env_values = options.get("env") or ()
+    if isinstance(env_values, str):
+        env_values = [env_values]
+    for value in env_values:
+        if value:
+            parts.extend(["--env", str(value)])
+    if options.get("no_minimize"):
+        parts.append("--no-minimize")
+    return shlex.join(parts)
 
 
 def _minimized_dict(result):
@@ -937,12 +1029,21 @@ def write_artifact(artifact_root, input_case, failure, snapshot, options,
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", failure.signature)
     stem = stem.strip("._-")[:100] or "failure"
     stem = "%s-%s" % (stem, content_hash(failure.signature)[:12])
-    target = os.path.join(artifact_root, stem)
+    target = None
     suffix = 1
-    while os.path.exists(target):
-        target = os.path.join(artifact_root, "%s-%d" % (stem, suffix))
-        suffix += 1
-    os.makedirs(target)
+    while target is None:
+        candidate = (os.path.join(artifact_root, stem) if suffix == 1
+                     else os.path.join(artifact_root,
+                                       "%s-%d" % (stem, suffix)))
+        if os.path.exists(candidate):
+            suffix += 1
+            continue
+        try:
+            os.makedirs(candidate)
+        except FileExistsError:
+            suffix += 1
+            continue
+        target = candidate
     with open(os.path.join(target, "case.c"), "w", encoding="utf-8") as handle:
         handle.write(input_case.source)
     options = _options_dict(options)
@@ -1299,6 +1400,13 @@ def main(argv=None):
                 print("qcc fuzz: %s" % error, file=sys.stderr)
                 return 2
             manifest_snapshot = recorded
+    if args.replay is not None and manifest_snapshot is None and \
+            args.corpus is not None:
+        print("qcc fuzz: corpus snapshot mismatch: replay with --corpus "
+              "requires a campaign manifest (--artifacts)",
+              file=sys.stderr)
+        return 2
+    if args.artifacts:
         write_campaign_manifest(args.artifacts, args.seed, options, snapshot)
     if args.replay is not None:
         recorded = manifest_snapshot if manifest_snapshot is not None \
