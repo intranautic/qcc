@@ -606,5 +606,14 @@ class FuzzRunnerTests(unittest.TestCase):
             self.assertEqual(metadata["input"]["kind"], "valid")
 
 
+    def test_sanitizer_target_script_help_or_smoke(self):
+        script = os.path.join(REPO, "tools", "run_fuzz_sanitize.py")
+        proc = subprocess.run(
+            [sys.executable, script, "--help"],
+            cwd=REPO, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("usage:", proc.stdout.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

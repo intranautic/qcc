@@ -1208,7 +1208,7 @@ def parse_args(argv):
     parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--mutations", type=int, default=1)
-    parser.add_argument("--category", default=None)
+    parser.add_argument("--category", default=os.environ.get("FUZZ_CATEGORY") or None)
     parser.add_argument("--max-failures", type=int, default=1)
     parser.add_argument("--artifacts", default=None)
     parser.add_argument("--corpus", default=None)

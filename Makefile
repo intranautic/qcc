@@ -31,7 +31,8 @@ BACKEND := $(if $(SYSTEM_QBE),system,bundled)
 endif
 
 .PHONY: all release debug check check-all unit tests e2e ir-check multi-check \
-	negative selfhost sanitize-check fuzz install uninstall clean distclean format
+	negative selfhost sanitize-check fuzz fuzz-sanitize install uninstall \
+	clean distclean format
 all: qcc
 release: $(RELEASE)/qcc
 debug: DEBUG = -DQCC_DEBUG
@@ -134,7 +135,14 @@ sanitize-check:
 fuzz: qcc
 	QCC_BUILD_DIR="$(CURDIR)" FUZZ_SEED="$(FUZZ_SEED)" \
 	FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
+	FUZZ_CATEGORY="$(FUZZ_CATEGORY)" \
 	$(PYTHON3) tools/run_fuzz.py
+
+fuzz-sanitize:
+	QCC_BUILD_DIR="$(CURDIR)" FUZZ_SEED="$(FUZZ_SEED)" \
+	FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
+	FUZZ_CATEGORY="$(FUZZ_CATEGORY)" \
+	$(PYTHON3) tools/run_fuzz_sanitize.py
 
 clean:
 	$(SHELL) scripts/clean-build.sh
