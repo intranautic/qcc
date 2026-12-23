@@ -47,10 +47,11 @@ silently miscompiling.
 
 ## Functions and locals
 
-Each function gets an entry block and a map of local slots. Automatic and
-static locals with storage are represented by `IR_ALLOC` slots and typed
+Automatic locals with storage are represented by `IR_ALLOC` slots and typed
 load/store instructions; `collect_locals()` finds declarations before body
-lowering. Scopes map identifiers to slots/global symbols. Control flow lowers
+lowering. Block-scope static/thread-local locals are emitted as named `IrData`
+objects (matching the checker's storage/linkage classification) rather than
+stack slots. Scopes map identifiers to slots/global symbols. Control flow lowers
 to explicit basic blocks and jumps (`new_block`, `emit_jmp`), including labels
 and `goto`, short-circuit logic, ternaries, loops, `switch`/`case` jumps, and
 returns. `break`/`continue` target stacks handle nested statements.

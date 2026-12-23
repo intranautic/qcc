@@ -13,6 +13,8 @@ a target profile and a typed low-level IR. Each component has its own page:
   frontend and lowering.
 * [Symbols and AST](symbol.md) — declaration/binding representation and
   semantics annotations.
+* [Diagnostics](diagnostics.md) — located error helpers, source/caret
+  rendering, color modes and driver options.
 * [Testing](testing.md) — unit probes, frontend/diagnostic suites, end-to-end,
   self-hosting, sanitizers and the grammar-driven fuzz suite.
 * [Todo](todo.md) — open compiler-wide work.

@@ -378,3 +378,54 @@ int qcc_error_eof(Source* source, const char* fmt, ...) {
   va_end(args);
   return status;
 }
+
+/* a note is one header line; it never consumes a failure status */
+static int note_emit(const char* path, int line, int column,
+                     const char* fmt, va_list args) {
+  fprintf(stderr, "%s:%d:%d: note: ", path ? path : "<unknown>", line, column);
+  vfprintf(stderr, fmt, args);
+  fputc('\n', stderr);
+  return 1;
+}
+
+int qcc_error_note_at(const char* path, int line, int column,
+                      const char* fmt, ...) {
+  va_list args;
+  int status;
+
+  va_start(args, fmt);
+  status = note_emit(path, line, column, fmt, args);
+  va_end(args);
+  return status;
+}
+
+int qcc_error_note_source(Source* source, int line, int column,
+                          const char* fmt, ...) {
+  va_list args;
+  int status;
+
+  va_start(args, fmt);
+  status = note_emit(QCC_ERROR_PATH(source), line, column, fmt, args);
+  va_end(args);
+  return status;
+}
+
+int qcc_error_note_token(Source* source, const Token* token,
+                         const char* fmt, ...) {
+  va_list args;
+  int status;
+  int line = 1;
+  int column = 1;
+
+  if (token) {
+    line = token->line;
+    column = token->column;
+    if (token->origin)
+      source = token->origin;
+  }
+
+  va_start(args, fmt);
+  status = note_emit(QCC_ERROR_PATH(source), line, column, fmt, args);
+  va_end(args);
+  return status;
+}

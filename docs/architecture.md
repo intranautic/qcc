@@ -22,6 +22,7 @@ Each component has its own document; see [readme.md](readme.md) for the index.
 | Optimization | `optimize.c`, `loop_opt.c` |
 | Register placement and QBE emission | `regalloc.c`, `ir_emit.c`, `codegen.c` |
 | Driver and toolchain | `main.c`, `config.c`, `path.c`, `toolchain.c`, `unit.c` |
+| Diagnostics | `error.c`, `logger.c`, `source.c`, `color.h` |
 
 `dataflow.c`/`dataflow.h` and `lopt.h` are currently empty placeholders.
 Liveness is implemented inside `regalloc.c`; dominators and dominance frontiers
@@ -127,6 +128,11 @@ clear previous results so the same unit can be re-run safely.
   so `ir_emit_qbe()` consumes the exact IR the placement was computed for.
   The emitter uses the placement's names (`rwN`/`rlN`/`rsN`/`rdN`) for colored
   temps and `t<N>` for uncolored temps.
+* **Diagnostics** — frontend and lowering report located diagnostics through
+  `error.c` (`qcc_error_*`/`source_error`), which share one output path,
+  `#line`-aware logical/physical position mapping, optional source-line/caret
+  rendering and terminal-aware color selection. See
+  [diagnostics.md](diagnostics.md).
 
 ## Recent structural changes reflected here
 

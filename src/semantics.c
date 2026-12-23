@@ -26,6 +26,7 @@
 /* a `case` value seen once in one switch body (6.8.1p4) */
 typedef struct case_value {
   long long value;
+  const Node* node;
   struct case_value* next;
 } CaseValue;
 
@@ -33,6 +34,7 @@ typedef struct case_value {
 typedef struct {
   CaseValue* values;
   int has_default;
+  const Node* default_node;
 } SwitchContext;
 
 /* a label or a goto, remembered with the statement that spelled it */
@@ -113,6 +115,181 @@ static const char* token_text(const Token* token) {
   if (!token)
     return "?";
   return symbol_name(token) ? symbol_name(token) : "?";
+}
+
+/* --- typo suggestions -------------------------------------------------- */
+
+/*
+ * Bounded edit distance between two identifiers, accepting one adjacent
+ * transposition as a single edit.  Case differences count as one edit
+ * during distance computation but are folded for the comparison below, so
+ * a name that differs only by case still gets suggested.
+ */
+static int suggest_distance(const char* left, const char* right) {
+  size_t n = strlen(left);
+  size_t m = strlen(right);
+  int prev[128], cur[128], prev2[128];
+  size_t i, j;
+
+  if (n >= 128 || m >= 128)
+    return 1000;
+  for (j = 0; j <= m; j++)
+    prev[j] = (int)j;
+  prev2[0] = 0;
+  for (i = 1; i <= n; i++) {
+    unsigned char a = (unsigned char)left[i - 1];
+    cur[0] = (int)i;
+    if (a >= 'A' && a <= 'Z')
+      a = (unsigned char)(a - 'A' + 'a');
+    for (j = 1; j <= m; j++) {
+      unsigned char b = (unsigned char)right[j - 1];
+      int cost;
+      int value;
+      if (b >= 'A' && b <= 'Z')
+        b = (unsigned char)(b - 'A' + 'a');
+      cost = a == b ? 0 : 1;
+      value = prev[j] + 1;
+      if (cur[j - 1] + 1 < value)
+        value = cur[j - 1] + 1;
+      if (prev[j - 1] + cost < value)
+        value = prev[j - 1] + cost;
+      if (i > 1 && j > 1) {
+        unsigned char a_prev = (unsigned char)left[i - 2];
+        unsigned char b_prev = (unsigned char)right[j - 2];
+        if (a_prev >= 'A' && a_prev <= 'Z')
+          a_prev = (unsigned char)(a_prev - 'A' + 'a');
+        if (b_prev >= 'A' && b_prev <= 'Z')
+          b_prev = (unsigned char)(b_prev - 'A' + 'a');
+        if (a == b_prev && a_prev == b && prev2[j - 2] + 1 < value)
+          value = prev2[j - 2] + 1;
+      }
+      cur[j] = value;
+    }
+    if (i > 1) {
+      for (j = 0; j <= m; j++)
+        prev2[j] = prev[j];
+    } else {
+      for (j = 0; j <= m; j++)
+        prev2[j] = prev[j];
+    }
+    for (j = 0; j <= m; j++)
+      prev[j] = cur[j];
+  }
+  return prev[m];
+}
+
+static int suggest_threshold(const char* name) {
+  size_t length = strlen(name);
+  if (length <= 1)
+    return 0;
+  if (length <= 3)
+    return 1;
+  if (length <= 7)
+    return 2;
+  return 3;
+}
+
+static int suggest_consider(const char* name, const char* candidate,
+                            char* best, size_t best_size, int* best_distance) {
+  int limit = suggest_threshold(name);
+  int distance;
+
+  if (!candidate || !*candidate || strcmp(candidate, name) == 0)
+    return 0;
+  distance = suggest_distance(name, candidate);
+  if (distance > limit)
+    return 0;
+  if (distance < *best_distance ||
+      (distance == *best_distance && best[0] && strcmp(candidate, best) < 0)) {
+    snprintf(best, best_size, "%s", candidate);
+    *best_distance = distance;
+    return 1;
+  }
+  return 0;
+}
+
+static int suggest_scope_name(Scope* scope, const char* name, char* best,
+                              size_t best_size) {
+  Scope* current;
+  int found = 0;
+  int best_distance = 1000;
+
+  best[0] = '\0';
+  for (current = scope; current; current = current->upref) {
+    Hashmap* map = current->lookup;
+    size_t i;
+    if (!map)
+      continue;
+    for (i = 0; i < map->capacity; i++) {
+      Entry* entry = &map->entries[i];
+      if (!entry->key || !entry->value || entry->value == HASHMAP_TOMB)
+        continue;
+      if (suggest_consider(name, entry->key, best, best_size, &best_distance))
+        found = 1;
+    }
+  }
+  return found;
+}
+
+static int suggest_field_name(Type* comp, const char* name, char* best,
+                              size_t best_size, int* best_distance) {
+  Field* field;
+  int found = 0;
+
+  if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)))
+    return 0;
+  for (field = comp->ty_comp.fields; field; field = field->next) {
+    if (field->name && field->name->spelling) {
+      if (suggest_consider(name, field->name->spelling, best, best_size,
+                           best_distance))
+        found = 1;
+    } else if (!field->name) {
+      found |= suggest_field_name(field->type, name, best, best_size,
+                                  best_distance);
+    }
+  }
+  return found;
+}
+
+static void append_suggestion(char* message, size_t size,
+                              const char* suggestion) {
+  size_t used;
+  if (!suggestion || !*suggestion)
+    return;
+  used = strlen(message);
+  if (used >= size)
+    return;
+  snprintf(message + used, size - used, "; did you mean '%s'?", suggestion);
+}
+
+static const char* callable_name(const Node* callee) {
+  const Token* token = NULL;
+
+  if (!callee)
+    return NULL;
+  if (callee->kind == NODE_IDENT)
+    token = callee->ident.name;
+  else if (callee->kind == NODE_ACCESS)
+    token = callee->access.member;
+  if (!token || !symbol_name(token))
+    return NULL;
+  return symbol_name(token);
+}
+
+static int argument_count(const Node* args) {
+  int count = 0;
+  for (; args; args = args->next)
+    count++;
+  return count;
+}
+
+static void note_previous_declaration(Checker* checker,
+                                      const Symbol* existing) {
+  if (!existing || !existing->ident)
+    return;
+  qcc_error_note_token(checker->source, existing->ident,
+                       "previous declaration of '%s' was here",
+                       token_text(existing->ident));
 }
 
 /* first token of an expression, used to locate a diagnostic */
@@ -1019,9 +1196,19 @@ static Type* check_assign(Checker* checker, Node* node) {
 
   if (!same_aggregate && !ptr_add_assign &&
       !type_assignable(ltype, rtype, node->e.rhs)) {
-    fail_token(checker, node_token(node->e.rhs),
-      "incompatible type '%s' in an assignment to '%s'",
-      type_name(rtype), type_name(ltype));
+    char message[256];
+    const Token* target = node->e.lhs ? node_token(node->e.lhs) : NULL;
+    snprintf(message, sizeof message,
+             "incompatible type '%s' in an assignment to '%s'",
+             type_name(rtype), type_name(ltype));
+    if (target && (node->e.lhs->kind == NODE_IDENT ||
+                   node->e.lhs->kind == NODE_ACCESS)) {
+      size_t used = strlen(message);
+      if (used < sizeof message)
+        snprintf(message + used, sizeof message - used,
+                 "; target is '%s'", token_text(target));
+    }
+    fail_token(checker, node_token(node->e.rhs), "%s", message);
     return NULL;
   }
 
@@ -1144,6 +1331,7 @@ static Type* check_string(Checker* checker, Node* node) {
 
 static Type* check_call(Checker* checker, Node* node) {
   Type* callee = check_expr(checker, node->f.name);
+  const char* callee_name = callable_name(node->f.name);
   Node* arg;
   int count = 0;
 
@@ -1153,7 +1341,13 @@ static Type* check_call(Checker* checker, Node* node) {
       (callee->ty_ptr->kind & TYPE_FUNCTION))
     callee = callee->ty_ptr;
   if (!callee || !(callee->kind & TYPE_FUNCTION)) {
-    fail_node(checker, node, "called object is not a function");
+    if (callee_name)
+      fail_node(checker, node,
+                "called object is not a function ('%s' has type '%s')",
+                callee_name, callee ? type_name(callee) : "void");
+    else
+      fail_node(checker, node, "called object is not a function (type is '%s')",
+                callee ? type_name(callee) : "void");
     return NULL;
   }
   for (arg = node->f.args; arg; arg = arg->next) {
@@ -1168,7 +1362,16 @@ static Type* check_call(Checker* checker, Node* node) {
     if (callee->ty_func.has_prototype) {
       if (count >= callee->param_count) {
         if (!callee->ty_func.is_variadic) {
-          fail_node(checker, node, "too many arguments in function call");
+          int actual = argument_count(node->f.args);
+          if (callee_name)
+            fail_node(checker, node,
+                      "too many arguments in function call to '%s': "
+                      "expected %d, got %d",
+                      callee_name, callee->param_count, actual);
+          else
+            fail_node(checker, node,
+                      "too many arguments in function call: expected %d, got %d",
+                      callee->param_count, actual);
           return NULL;
         }
         if (!TYPE_IS_INTEGER(at) && !(at->kind & TYPE_POINTER) &&
@@ -1178,9 +1381,18 @@ static Type* check_call(Checker* checker, Node* node) {
           return NULL;
         }
       } else if (!type_assignable(callee->param_types[count], at, arg)) {
-        fail_token(checker, node_token(arg),
-          "incompatible argument type '%s' for parameter '%s'",
-          at ? type_name(at) : "void", type_name(callee->param_types[count]));
+        if (callee_name)
+          fail_token(checker, node_token(arg),
+            "incompatible argument type '%s' for parameter '%s' "
+            "(argument %d of call to '%s')",
+            at ? type_name(at) : "void", type_name(callee->param_types[count]),
+            count + 1, callee_name);
+        else
+          fail_token(checker, node_token(arg),
+            "incompatible argument type '%s' for parameter '%s' "
+            "(argument %d)",
+            at ? type_name(at) : "void", type_name(callee->param_types[count]),
+            count + 1);
         return NULL;
       }
     } else if (!at || (!TYPE_IS_INTEGER(at) &&
@@ -1207,7 +1419,14 @@ static Type* check_call(Checker* checker, Node* node) {
   if (callee->ty_func.has_prototype &&
       (callee->ty_func.is_variadic ? count < callee->param_count
                                    : count != callee->param_count)) {
-    fail_node(checker, node, "too few arguments in function call");
+    if (callee_name)
+      fail_node(checker, node,
+                "too few arguments in function call to '%s': expected %d, got %d",
+                callee_name, callee->param_count, count);
+    else
+      fail_node(checker, node,
+                "too few arguments in function call: expected %d, got %d",
+                callee->param_count, count);
     return NULL;
   }
   node->type = callee->ty_func.rtype;
@@ -1244,9 +1463,17 @@ static Type* apply_initializer_designators(Checker* checker, Node* des,
       if (agg && (agg->kind & (TYPE_STRUCT | TYPE_UNION))) {
         Field* found = find_aggregate_field(agg, des->access.member);
         if (!found) {
-          fail_token(checker, des->access.member,
-            "no member named '%s' in initializer",
-            token_text(des->access.member));
+          char message[256];
+          char suggestion[128];
+          int best_distance = 1000;
+          suggestion[0] = '\0';
+          suggest_field_name(agg, token_text(des->access.member), suggestion,
+                             sizeof suggestion, &best_distance);
+          snprintf(message, sizeof message,
+                   "no member named '%s' in initializer",
+                   token_text(des->access.member));
+          append_suggestion(message, sizeof message, suggestion);
+          fail_token(checker, des->access.member, "%s", message);
           return NULL;
         }
         elem_type = found->type;
@@ -1530,7 +1757,14 @@ static Type* check_expr(Checker* checker, Node* node) {
         return ft;
       }
       if (!symbol) {
-        fail_token(checker, name, "undeclared identifier '%s'", token_text(name));
+        char message[256];
+        char suggestion[128];
+        snprintf(message, sizeof message, "undeclared identifier '%s'",
+                 token_text(name));
+        if (suggest_scope_name(checker->table->current, token_text(name),
+                               suggestion, sizeof suggestion))
+          append_suggestion(message, sizeof message, suggestion);
+        fail_token(checker, name, "%s", message);
         return NULL;
       }
 
@@ -1691,9 +1925,16 @@ static Type* check_expr(Checker* checker, Node* node) {
       }
       field = find_aggregate_field(comp, node->access.member);
       if (!field) {
-        fail_token(checker, node->access.member,
-          "no member named '%s' in '%s'", token_text(node->access.member),
-          type_name(comp));
+        char message[256];
+        char suggestion[128];
+        int best_distance = 1000;
+        suggestion[0] = '\0';
+        suggest_field_name(comp, token_text(node->access.member), suggestion,
+                           sizeof suggestion, &best_distance);
+        snprintf(message, sizeof message, "no member named '%s' in '%s'",
+                 token_text(node->access.member), type_name(comp));
+        append_suggestion(message, sizeof message, suggestion);
+        fail_token(checker, node->access.member, "%s", message);
         return NULL;
       }
       node->sem_op = arrow ? "arrow" : "member";
@@ -1845,17 +2086,20 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
         fail_token(checker, name,
           "non-static declaration of '%s' follows static declaration",
           token_text(name));
+        note_previous_declaration(checker, existing);
         return NULL;
       }
       if (storage == 1 && existing->linkage != SYMBOL_LINKAGE_INTERNAL) {
         fail_token(checker, name,
           "static declaration of '%s' follows non-static declaration",
           token_text(name));
+        note_previous_declaration(checker, existing);
         return NULL;
       }
       compatible = types_compatible(existing, type);
       if (existing->kind != kind || !compatible) {
         fail_token(checker, name, "conflicting types for '%s'", token_text(name));
+        note_previous_declaration(checker, existing);
         return NULL;
       }
       if (compatible == 2) {
@@ -1864,6 +2108,7 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
       }
       if (has_definition && existing->defined) {
         fail_token(checker, name, "redefinition of '%s'", token_text(name));
+        note_previous_declaration(checker, existing);
         return NULL;
       }
       if (has_definition) {
@@ -1891,6 +2136,7 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
       if (existing->kind != kind || !compatible) {
         fail_token(checker, name, "conflicting types for '%s'",
                    token_text(name));
+        note_previous_declaration(checker, existing);
         return NULL;
       }
       if (compatible == 2)
@@ -1900,6 +2146,7 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
 
     fail_token(checker, name,
       "redeclaration of '%s' in the same scope", token_text(name));
+    note_previous_declaration(checker, existing);
     return NULL;
   }
 
@@ -1920,6 +2167,7 @@ static Symbol* declare_binding(Checker* checker, const Token* name, Type* type,
       if (outer->kind != kind || !compatible) {
         fail_token(checker, name, "conflicting types for '%s'",
                    token_text(name));
+        note_previous_declaration(checker, outer);
         return NULL;
       }
       if (compatible == 2)
@@ -2363,7 +2611,15 @@ static void check_statement(Checker* checker, Node* node) {
       for (case_value = checker->switch_ctx->values; case_value;
            case_value = case_value->next) {
         if (case_value->value == value) {
-          fail_node(checker, node, "duplicate case value");
+          fail_node(checker, node, "duplicate case value '%lld'", value);
+          if (case_value->node) {
+            const Node* previous = case_value->node;
+            qcc_error_note_source(previous->origin
+                                    ? previous->origin : checker->source,
+                                  previous->line, previous->column,
+                                  "previous case value '%lld' was here",
+                                  case_value->value);
+          }
           return;
         }
       }
@@ -2373,6 +2629,7 @@ static void check_statement(Checker* checker, Node* node) {
         return;
       }
       case_value->value = value;
+      case_value->node = node;
       case_value->next = checker->switch_ctx->values;
       checker->switch_ctx->values = case_value;
       check_statement(checker, node->c.ifnode);
@@ -2387,9 +2644,17 @@ static void check_statement(Checker* checker, Node* node) {
       }
       if (checker->switch_ctx->has_default) {
         fail_node(checker, node, "multiple default labels in one switch");
+        if (checker->switch_ctx->default_node) {
+          const Node* previous = checker->switch_ctx->default_node;
+          qcc_error_note_source(previous->origin
+                                  ? previous->origin : checker->source,
+                                previous->line, previous->column,
+                                "previous default label was here");
+        }
         return;
       }
       checker->switch_ctx->has_default = 1;
+      checker->switch_ctx->default_node = node;
       check_statement(checker, node->c.ifnode);
       return;
 
@@ -2611,6 +2876,14 @@ static void resolve_labels(Checker* checker) {
           /* the list is newest-first, so `label` re-declares `other` */
           fail_node(checker, label->node, "duplicate label '%s'",
                     token_text(label->name));
+          if (other->node) {
+            const Node* previous = other->node;
+            qcc_error_note_source(previous->origin
+                                    ? previous->origin : checker->source,
+                                  previous->line, previous->column,
+                                  "previous definition of label '%s' was here",
+                                  token_text(other->name));
+          }
           return;
         }
       }

@@ -116,7 +116,7 @@ class Frontend(unittest.TestCase):
         self.assertEqual(proc.stdout, "")
         self.assertEqual(
             proc.stderr,
-            "renamed.c:41:9: error: expected expression\n"
+            "renamed.c:41:9: error: expected expression before ';' token\n"
             "int x = ;\n"
             "        ^\n")
 
@@ -124,7 +124,8 @@ class Frontend(unittest.TestCase):
         self.assertGreater(proc.returncode, 0)
         self.assertEqual(proc.stdout, "")
         self.assertEqual(
-            proc.stderr, "renamed.c:41:9: error: expected expression\n")
+            proc.stderr,
+            "renamed.c:41:9: error: expected expression before ';' token\n")
 
         proc = run(renamed, "--dump-ast", "-fdiagnostics-color=always")
         self.assertGreater(proc.returncode, 0)
@@ -150,6 +151,51 @@ class Frontend(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
         self.assertIn("usage: qcc", proc.stderr)
+
+        # Expected-token errors name what was found instead.
+        proc = run("int f(void) { return 1 }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("expected ';' before '}' token", proc.stderr)
+        proc = run("int f(void) { return 1;\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("expected '}' before end of input", proc.stderr)
+
+        # Undeclared identifiers and misspelled members suggest nearby names.
+        proc = run("int f(void) { int counter = 0; return contar; }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn(
+            "undeclared identifier 'contar'; did you mean 'counter'?",
+            proc.stderr)
+        proc = run("struct S { int value; }; "
+                   "int f(struct S *s) { return s->valeu; }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("no member named 'valeu' in 'struct'; "
+                      "did you mean 'value'?", proc.stderr)
+
+        # Call diagnostics name the callee and show expected/actual counts.
+        proc = run("int f(int a) { return a; } "
+                   "int g(void) { return f(1, 2); }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("too many arguments in function call to 'f': "
+                      "expected 1, got 2", proc.stderr)
+        proc = run("int f(int a, int b) { return a + b; } "
+                   "int g(void) { return f(1); }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("too few arguments in function call to 'f': "
+                      "expected 2, got 1", proc.stderr)
+
+        # Conflicting declarations and duplicate switch labels/values point
+        # back to the earlier declaration with a located note.
+        proc = run("int f(void) { int x = 1; int x = 2; return x; }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("redeclaration of 'x' in the same scope", proc.stderr)
+        self.assertIn("note: previous declaration of 'x' was here",
+                      proc.stderr)
+        proc = run("int f(int x) { switch (x) { case 1: return 1; "
+                   "case 1: return 2; } return 0; }\n")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("duplicate case value '1'", proc.stderr)
+        self.assertIn("note: previous case value '1' was here", proc.stderr)
 
     def test_llir(self):
         if "QCC_BUILD_DIR" not in os.environ:

@@ -50,6 +50,9 @@ directories (unless `-nostdinc`), then `-idirafter`. `-l`/`-L`, `-pthread`,
 in input order. `-Wa,...`/`-Xassembler` pass assembler arguments through
 `cc`; `-B DIR` selects QBE/prefix search paths; `-time` and
 `-pass-exit-codes` control timing output and exit status aggregation.
+`-fdiagnostics-show-caret`/`-fno-diagnostics-show-caret` and
+`-fdiagnostics-color[=auto|always|never]` configure native diagnostic
+rendering (see [diagnostics.md](diagnostics.md)).
 
 GCC-specific frontend or pipeline options (C++/assembly inputs, other
 standards, `-Wp`, `-Xpreprocessor`, `-pipe`, `-specs=`, `--sysroot=`,

@@ -75,7 +75,7 @@ Annotation rules include:
 * Calls annotate each argument with the prototype parameter type, or with the
   default-argument-promoted type when no prototype applies. Casts annotate
   their operand with the cast target; subscripts annotate the index with its
-  promoted integer type; `sizeof`/`alignof` contexts check operands.
+  promoted integer type; `sizeof` checks its operand expression/type.
 * Atomic builtins (`__atomic_*`, `__sync_*`, `atomic_*` forms routed through
   `qcc_atomic`) require integer/pointer value operands, type-check pointer
   arguments and annotate value/order arguments according to the operation.
@@ -102,3 +102,12 @@ thread-local storage, and GNU-compatible attributes/asm no-ops. Unsupported
 constructs (for example non-constant-only parser array bounds such as VLAs,
 unsupported floating forms, constructs outside the documented target profile)
 produce located diagnostics rather than reaching lowering.
+
+## Diagnostic details
+
+Name-resolution failures (`undeclared identifier`, `no member named`) append
+a `did you mean '...'?` suggestion when a visible binding or aggregate field
+is within a small edit distance. Call diagnostics include callee names and
+argument counts/indices, and redeclaration/redefinition/conflicting-type
+errors emit a `note:` at the previous declaration. Duplicate `case` values,
+`default` labels and labels note the earlier occurrence.

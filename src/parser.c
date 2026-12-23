@@ -47,6 +47,39 @@ static Source* parser_source(Parser* parser) {
   return (parser && parser->lexer) ? parser->lexer->pp_source : NULL;
 }
 
+/* a short printable spelling of `token` for "found ..." diagnostic text */
+static const char* parser_token_label(const Token* token, char* buffer,
+                                      size_t size) {
+  const char* spelling;
+  size_t i;
+  size_t out = 0;
+
+  if (!token)
+    return NULL;
+  spelling = token->spelling;
+  if (!spelling)
+    spelling = token->cclass == TOKEN_CLASS_IDENT && token->value.ident
+                  ? token->value.ident
+                  : NULL;
+  if (!spelling || !*spelling)
+    return "?";
+  for (i = 0; spelling[i] && out + 1 < size; i++) {
+    unsigned char c = (unsigned char)spelling[i];
+    if (out + 3 >= size)
+      break;
+    if (c < 0x20 || c == 0x7f)
+      c = '?';
+    buffer[out++] = (char)c;
+  }
+  if (spelling[i] && out + 4 <= size) {
+    buffer[out++] = '.';
+    buffer[out++] = '.';
+    buffer[out++] = '.';
+  }
+  buffer[out] = '\0';
+  return buffer;
+}
+
 static void parser_fail(Parser* parser, const Token* token,
                         const char* fmt, ...) {
   char message[256];
@@ -60,6 +93,22 @@ static void parser_fail(Parser* parser, const Token* token,
   va_start(args, fmt);
   vsnprintf(message, sizeof message, fmt, args);
   va_end(args);
+
+  /* like gcc/clang, expected-foo diagnostics name what was found instead */
+  if (strncmp(message, "expected ", 9) == 0 &&
+      !strstr(message, " before ")) {
+    size_t used = strlen(message);
+    char label[48];
+    if (token) {
+      const char* found = parser_token_label(token, label, sizeof label);
+      if (used < sizeof message)
+        snprintf(message + used, sizeof message - used,
+                 " before '%s' token", found ? found : "?");
+    } else if (used < sizeof message) {
+      snprintf(message + used, sizeof message - used,
+               " before end of input");
+    }
+  }
 
   if (token) {
     qcc_error_token(source, token, "%s", message);
@@ -845,7 +894,7 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
   parser_skip_attributes(parser);
   const Token* token = parser_peek(parser);
   if (!token) {
-    parser_fail(parser, parser_last(parser), "expected declarator");
+    parser_fail(parser, NULL, "expected declarator");
     return -1;
   }
   if (tok_is_punct(token, "(")) {
@@ -1047,7 +1096,7 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
     const Token* storage_tok = NULL;
     const Token* spec;
     if (!token) {
-      parser_fail(parser, parser_last(parser), "expected '}'");
+      parser_fail(parser, NULL, "expected '}'");
       return NULL;
     }
     if (tok_is_punct(token, "}")) {
@@ -1200,7 +1249,7 @@ static Type* parse_enum_specifier(Parser* parser) {
     int64_t value = next_value;
     Symbol* sym;
     if (!name) {
-      parser_fail(parser, parser_last(parser), "expected '}'");
+      parser_fail(parser, NULL, "expected '}'");
       return NULL;
     }
     if (tok_is_punct(name, "}")) {
@@ -1273,7 +1322,7 @@ static Node* parse_initializer(Parser* parser) {
     int saw_desig = 0;
 
     if (!token) {
-      parser_fail(parser, parser_last(parser), "expected '}'");
+      parser_fail(parser, NULL, "expected '}'");
       return NULL;
     }
     if (tok_is_punct(token, "}")) {
@@ -1374,7 +1423,7 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
   for (;;) {
     token = parser_peek(parser);
     if (!token) {
-      parser_fail(parser, parser_last(parser), "expected ')'");
+      parser_fail(parser, NULL, "expected ')'");
       return NULL;
     }
     if (tok_is_punct(token, ")")) {
@@ -1435,7 +1484,7 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
       if (out_has_proto) *out_has_proto = 1;
       return list.head;
     }
-    parser_fail(parser, token ? token : parser_last(parser),
+    parser_fail(parser, token,
       "expected ',' or ')'");
     return NULL;
   }
@@ -1489,7 +1538,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
     const Token* token = parser_peek(parser);
     if (storage == 3) {
       if (!decl.name) {
-        parser_fail(parser, token ? token : parser_last(parser),
+        parser_fail(parser, token,
           "expected identifier");
         return -1;
       }
@@ -1566,7 +1615,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
         node_span_end(out->tail, parser_last(parser));
       return 0;
     }
-    parser_fail(parser, token ? token : parser_last(parser), "expected ';'");
+    parser_fail(parser, token, "expected ';'");
     return -1;
   }
 }

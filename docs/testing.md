@@ -45,7 +45,8 @@ signal, or sanitizer output.
 * `tests/test_*.c` — standalone C unit probes linked against the compiler
   objects except `main.o`; each returns zero on success. They cover the
   token/source/lexer/parser/symbol/logger/AST modules, literal decoding and
-  constant evaluation (`test_literal`), configuration parsing, diagnostics,
+  constant evaluation (`test_literal`), configuration parsing, diagnostics
+  (located helpers, caret rendering and pty color gating in `test_error`),
   semantics conversion annotations (`test_semantics`), the QBE IL builder,
   LLIR mutation helpers, CFG/dominance, SSA verification and construction,
   optimizer/register-allocation placement and IR/QBE emission.

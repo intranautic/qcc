@@ -36,6 +36,9 @@ The parser handles:
 
 Syntax errors use `parser_fail()` with source locations and
 `parser_sync()` to recover far enough to report one diagnostic per parse.
+Expected-token messages append the found token spelling (`before ';' token`)
+or `before end of input`; EOF expectations therefore pass a `NULL` token so
+the diagnostic points at end-of-file rather than the preceding token.
 
 ## Parser-time constant evaluation
 

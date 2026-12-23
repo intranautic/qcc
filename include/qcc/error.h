@@ -16,6 +16,8 @@
  * to stderr, matching `source_error`, and returns 1 so that a caller can
  * propagate a positive status with `return qcc_error_...(...)`.  When
  * rendering is enabled, source line and caret context follow that line.
+ * Note helpers use the same location rules and print `path:line:column:
+ * note: message` without context.
  *
  * Positions are 1-based.  `qcc_error_token` uses the logical line and column
  * recorded on a preprocessing token, so a diagnostic reported after macro
@@ -38,6 +40,18 @@ void qcc_error_eof_position(Source* source, int* line, int* column);
 
 /* located diagnostic at the end-of-file position of `source` */
 int qcc_error_eof(Source* source, const char* fmt, ...);
+
+/*
+ * Located notes.  A note uses the same path and logical-position rules as
+ * the error helpers, but prints `note:` instead of `error:` and carries no
+ * source context.  Notes never change an exit status.
+ */
+int qcc_error_note_at(const char* path, int line, int column,
+                      const char* fmt, ...);
+int qcc_error_note_source(Source* source, int line, int column,
+                          const char* fmt, ...);
+int qcc_error_note_token(Source* source, const Token* token,
+                         const char* fmt, ...);
 
 /*
  * Opt-in source-context rendering.  When enabled, a diagnostic's first

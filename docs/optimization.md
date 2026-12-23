@@ -53,15 +53,16 @@ definitions.
 * **`constfold`** — folds constant unary/binary/comparison operations,
   extension/truncation, copies of constants and degenerate phis. Includes
   signed overflow/div-by-zero guards and 32-bit normalization.
-* **`instcombine`** — algebraic simplification of identities and constants,
-  including boolean/comparison patterns and redundant casts.
-* **`copyprop`** — propagates copies through operand use and cleans up
-  resulting copies/dead phis as applicable.
-* **`dce`** — removes instructions with no side effects and no live uses, and
-  dead phi arguments; CFG cleanup may remove now-trivial blocks.
-* **`cfg-simplify`** — removes unreachable blocks, folds constant `jnz`,
-  merges blocks/edges and deletes self-jumps; blocks affected by mutation are
-  refreshed.
+* **`instcombine`** — algebraic simplification of integer identity patterns
+  (`+ 0`, `* 0/1`, `- x x`, division/remainder by 1, masks/shifts by 0,
+  same-operand `&`/`|`/`^`) and self-comparisons to constants.
+* **`copyprop`** — propagates non-temporary constants/globals and retagged
+  `L`/`PTR` values through copy chains.
+* **`dce`** — removes pure instructions whose destination has no uses; stores,
+  calls and variadic operations are treated as side-effecting and kept.
+* **`cfg-simplify`** — folds conditional branches with constant conditions or
+  identical targets, removes unreachable blocks and drops phi arguments for
+  removed predecessors.
 * **`mem2reg`** — identifies promotable allocator slots (word/long/pointer
   scalars not escaping or accessed with unsupported widths), classifies unused
   slots for erasure and delegates real SSA construction to

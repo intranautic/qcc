@@ -2,7 +2,7 @@
 # Run from the build directory, never recursively across the checkout.
 set -eu
 
-rm -f qcc qcc-qbe libqcc.a config.log config.cache configure~ aclocal.m4~ GNUmakefile.in~
+rm -rf build dist qcc qcc-qbe libqcc.a config.log config.cache configure~ aclocal.m4~ GNUmakefile.in~
 rm -rf autom4te.cache .qbe-build
 
 # Automake recreates dependency files and directory stamps on the next build.
