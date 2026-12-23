@@ -86,6 +86,57 @@ class FuzzGeneratorTests(unittest.TestCase):
         control = generator.valid_case(2, "control_flow")
         self.assertIn("scopes", control.tags)
 
+    def test_all_categories_compile_with_gcc(self):
+        for seed in (20261222, 1):
+            generator = fuzz_generator.ProgramGenerator(seed)
+            for category in fuzz_generator.CATEGORIES:
+                for index in range(3):
+                    case = generator.valid_case(index, category)
+                    self.assertIn("int main(void)", case.source)
+                    self.assertTrue(
+                        gcc_syntax_ok(case.source),
+                        "seed=%s category=%s index=%s\n%s" %
+                        (seed, category, index, case.source))
+
+    def test_feature_tags_cover_advanced_families(self):
+        tags = set()
+        for seed in (20261222, 1):
+            generator = fuzz_generator.ProgramGenerator(seed)
+            for index, category in enumerate(fuzz_generator.CATEGORIES):
+                tags.update(generator.valid_case(index, category).tags)
+        required = {
+            "arrays", "structs", "unions", "enums", "pointers",
+            "function_pointers", "variadic", "designated_init",
+            "macros", "recursion", "switch", "scopes", "floats", "globals",
+        }
+        self.assertTrue(required.issubset(tags),
+                        "missing tags: %s" % sorted(required - tags))
+
+    def test_generated_programs_run_deterministically(self):
+        generator = fuzz_generator.ProgramGenerator(20261222)
+        categories = fuzz_generator.CATEGORIES[:12]
+        with tempfile.TemporaryDirectory() as root:
+            for position, category in enumerate(categories):
+                case = generator.valid_case(position, category)
+                src = os.path.join(root, "case%d.c" % position)
+                exe = os.path.join(root, "case%d" % position)
+                with open(src, "w") as handle:
+                    handle.write(case.source)
+                build = subprocess.run(
+                    ["gcc", "-std=c99", "-O0", src, "-o", exe],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(build.returncode, 0,
+                                 "%s\n%s" % (case.source, build.stderr))
+                first = subprocess.run([exe], capture_output=True, text=True,
+                                       timeout=30)
+                second = subprocess.run([exe], capture_output=True, text=True,
+                                        timeout=30)
+                self.assertEqual(first.returncode, 0,
+                                 "%s\n%s" % (case.source, first.stderr))
+                self.assertEqual(second.returncode, 0)
+                self.assertEqual(first.stdout, second.stdout)
+                self.assertNotEqual(first.stdout, "")
+
 
 if __name__ == "__main__":
     unittest.main()

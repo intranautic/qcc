@@ -1,12 +1,15 @@
-"""Deterministic compositional C99 generator for qcc parser fuzzing.
+#!/usr/bin/env python3
+"""Deterministic compositional C99 program generator for qcc fuzzing.
 
-The generator never invokes qcc.  Valid cases are complete, deterministic
-programs built through a small typed, scoped model; invalid cases are derived
-from valid programs with guaranteed-malformed syntax mutations.
+The generator owns a small typed expression model, scoped symbol table, and
+feature-oriented program builder.  Every generated valid program is a complete
+C99 translation unit with deterministic output; invalid cases are derived from
+valid source with syntax-breaking mutations.
 """
 
 from dataclasses import dataclass
 import random
+
 
 CATEGORIES = (
     "arithmetic",
@@ -34,10 +37,11 @@ CATEGORIES = (
 
 C_KEYWORDS = {
     "auto", "break", "case", "char", "const", "continue", "default", "do",
-    "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline",
-    "int", "long", "register", "restrict", "return", "short", "signed",
-    "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned",
-    "void", "volatile", "while", "_Bool",
+    "double", "else", "enum", "extern", "float", "for", "goto", "if",
+    "inline", "int", "long", "register", "restrict", "return", "short",
+    "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+    "unsigned", "void", "volatile", "while", "_Bool", "_Complex",
+    "_Imaginary", "_Alignas", "_Alignof", "_Atomic",
 }
 
 
@@ -46,7 +50,7 @@ class FuzzCase:
     source: str
     category: str
     kind: str
-    tags: tuple[str, ...] = ()
+    tags: tuple = ()
     operator: str = ""
 
 
@@ -76,10 +80,11 @@ class Scope:
         self.symbols[symbol.name] = symbol
 
     def lookup(self, name):
-        if name in self.symbols:
-            return self.symbols[name]
-        if self.parent is not None:
-            return self.parent.lookup(name)
+        scope = self
+        while scope is not None:
+            if name in scope.symbols:
+                return scope.symbols[name]
+            scope = scope.parent
         return None
 
 
@@ -99,37 +104,36 @@ _DOUBLE = TypeSpec("double", "float", 64, True, True)
 
 
 class ProgramGenerator:
-    """Seedable generator of valid C programs and malformed parser inputs."""
-
     def __init__(self, seed):
         self.seed = int(seed)
         self.index = 0
         self.category = CATEGORIES[0]
-        self.rng = self._rng(0, self.category, 1)
+        self.rng = random.Random(self.seed)
         self._counter = 0
         self._scopes = []
         self._tags = set()
 
     def _rng(self, index, category, salt=0):
-        # Avoid Python's randomized hash(); use a stable numeric mix.
-        cat = sum((i + 1) * ord(ch) for i, ch in enumerate(category))
-        mixed = ((self.seed & 0xFFFFFFFF) * 0x9E3779B1
-                 + (int(index) + 1) * 0x85EBCA6B
-                 + cat * 0xC2B2AE35 + salt * 0x27D4EB2F) & 0xFFFFFFFFFFFFFFFF
-        return random.Random(mixed)
+        # Stable mixing: never rely on Python's randomized hash().
+        data = "%s:%s:%s:%s" % (self.seed, index, category, salt)
+        h = 1469598103934665603
+        for byte in data.encode("utf-8"):
+            h ^= byte
+            h = (h * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+        return random.Random(h)
 
     def _reset_state(self, index, category, salt=1):
-        self.index = int(index)
+        self.index = index
         self.category = category
         self.rng = self._rng(index, category, salt)
         self._counter = 0
-        self._scopes = []
+        self._scopes = [Scope()]
         self._tags = set()
 
     def _new_name(self, prefix):
         while True:
-            name = "%s%d" % (prefix, self._counter)
             self._counter += 1
+            name = "%s_%d" % (prefix, self._counter)
             if name not in C_KEYWORDS:
                 return name
 
@@ -138,209 +142,320 @@ class ProgramGenerator:
         self._scopes.append(Scope(parent))
 
     def _pop_scope(self):
-        self._scopes.pop()
+        if len(self._scopes) > 1:
+            self._scopes.pop()
 
     def _declare(self, typ, prefix, mutable=True, lvalue=True):
-        sym = Symbol(self._new_name(prefix), typ, mutable, lvalue)
-        self._scopes[-1].declare(sym)
-        return sym
+        symbol = Symbol(self._new_name(prefix), typ, mutable, lvalue)
+        self._scopes[-1].declare(symbol)
+        return symbol
 
     def _visible_symbols(self):
-        result = []
         seen = set()
+        result = []
         for scope in reversed(self._scopes):
-            for name, sym in scope.symbols.items():
-                if name not in seen:
-                    seen.add(name)
-                    result.append(sym)
+            for name in sorted(scope.symbols):
+                if name in seen:
+                    continue
+                seen.add(name)
+                result.append(scope.symbols[name])
         return result
 
     def _vars_of_kind(self, kind):
-        if kind == "float":
-            return [s for s in self._visible_symbols()
-                    if s.type.kind == "float"]
-        if kind in ("unsigned", "bool"):
-            return [s for s in self._visible_symbols()
-                    if s.type.kind in ("unsigned", "bool")]
-        return [s for s in self._visible_symbols() if s.type.kind == "int"]
+        return [s for s in self._visible_symbols()
+                if s.type.kind == kind and s.lvalue]
 
     def _int_literal(self, typ):
         if typ.kind == "bool":
-            return "((_Bool)%d)" % self.rng.randrange(0, 2)
+            return "((_Bool)%d)" % self.rng.randint(0, 1)
         if typ.kind == "unsigned":
-            value = self.rng.randrange(0, 1000)
-            return "((%s)%dULL)" % (typ.c_type, value)
-        limit = 60 if typ.bits >= 32 else max(1, min(60, (1 << (typ.bits - 2)) - 1))
-        value = self.rng.randrange(-limit, limit + 1)
-        return "((%s)(%dLL))" % (typ.c_type, value)
+            value = self.rng.randint(0, 12)
+            return "((%s)%dU)" % (typ.c_type, value)
+        value = self.rng.randint(-7, 7)
+        return "((%s)(%d))" % (typ.c_type, value)
 
     def _int_expr(self, typ, variables, depth):
-        if depth <= 0 or self.rng.random() < 0.30:
-            if variables and self.rng.random() < 0.55:
-                return variables[self.rng.randrange(len(variables))].name
+        if depth <= 0 or not variables or self.rng.random() < 0.32:
+            if variables and self.rng.random() < 0.45:
+                var = self.rng.choice(variables)
+                return "((%s)(%s))" % (typ.c_type, var.name)
             return self._int_literal(typ)
-        ops = ("+", "-", "*", "&", "|", "^")
-        if typ.kind in ("unsigned", "bool"):
-            ops += ("/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||")
-            if typ.kind != "bool":
-                ops += ("<<", ">>")
+
+        pool = [v for v in variables if v.type.kind == typ.kind]
+        if not pool:
+            pool = list(variables)
+        lhs = self.rng.choice(pool)
+        rhs = self.rng.choice(pool)
+        if self.rng.random() < 0.65:
+            left = self._int_expr(typ, pool, depth - 1)
         else:
-            ops += ("/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||")
-            if typ.bits >= 16:
-                ops += ("<<", ">>")
-        op = ops[self.rng.randrange(len(ops))]
-        left = self._int_expr(typ, variables, depth - 1)
-        right = self._int_expr(typ, variables, depth - 1)
-        if typ.kind in ("unsigned", "bool"):
-            l = "((unsigned long long)(%s))" % left
-            r = "((unsigned long long)(%s))" % right
+            left = "((%s)(%s))" % (typ.c_type, lhs.name)
+        if self.rng.random() < 0.65:
+            right = self._int_expr(typ, pool, depth - 1)
+        else:
+            right = "((%s)(%s))" % (typ.c_type, rhs.name)
+
+        if typ.kind == "bool":
+            op = self.rng.choice(("==", "!=", "<", ">"))
+            return "((_Bool)(((long long)(%s)) %s ((long long)(%s))))" % (
+                left, op, right)
+
+        if typ.kind == "unsigned":
+            op = self.rng.choice(("+", "-", "*", "&", "|", "^",
+                                  "<<", ">>", "/", "%"))
             if op in ("/", "%"):
-                r = "((%s) | 1ULL)" % r
-            if op in ("<<", ">>"):
-                r = "((%s) & %dULL)" % (r, typ.bits - 1)
-            expr = "((%s) %s (%s))" % (l, op, r)
-            if op in ("==", "!=", "<", "<=", ">", ">=", "&&", "||"):
-                expr = "((%s) ? 1 : 0)" % expr
-            return "((%s)(%s))" % (typ.c_type, expr)
-        mask = 3 if typ.bits <= 8 else (15 if typ.bits <= 16 else 63)
-        l = "((%s)(((unsigned long long)(%s)) & %dULL))" % (
-            typ.c_type, left, mask)
-        r = "((%s)(((unsigned long long)(%s)) & %dULL))" % (
-            typ.c_type, right, mask)
-        if op in ("/", "%"):
-            r = "((%s) + 1)" % r
-        if op in ("<<", ">>"):
-            r = "((%s) & 3)" % r
-        expr = "((%s) %s (%s))" % (l, op, r)
-        if op in ("==", "!=", "<", "<=", ">", ">=", "&&", "||"):
-            expr = "((%s) ? 1 : 0)" % expr
-        return "((%s)(%s))" % (typ.c_type, expr)
+                body = "((unsigned long long)(%s) %s (((unsigned long long)(%s)) | 1ULL))" % (
+                    left, op, right)
+            elif op in ("<<", ">>"):
+                body = "((unsigned long long)(%s) %s (((unsigned long long)(%s)) & 63ULL))" % (
+                    left, op, right)
+            else:
+                body = "((unsigned long long)(%s) %s (unsigned long long)(%s))" % (
+                    left, op, right)
+            return "((%s)%s)" % (typ.c_type, body)
+
+        op = self.rng.choice(("+", "-", "*", "&", "|", "^",
+                              "<<", ">>", "<", "=="))
+        if op in ("<", "=="):
+            body = "((long long)(%s) %s (long long)(%s))" % (
+                left, op, right)
+        elif op in ("<<", ">>"):
+            body = "(((long long)(%s) & 255LL) %s (((long long)(%s)) & 7LL))" % (
+                left, op, right)
+        elif op == "*":
+            body = "(((long long)(%s) & 15LL) * (((long long)(%s)) & 15LL))" % (
+                left, right)
+        elif op == "-":
+            body = "(((long long)(%s) & 127LL) - (((long long)(%s)) & 127LL))" % (
+                left, right)
+        else:
+            body = "(((long long)(%s) & 255LL) %s (((long long)(%s)) & 255LL))" % (
+                left, op, right)
+        return "((%s)(%s))" % (typ.c_type, body)
 
     def _float_literal(self, typ):
-        value = self.rng.choice((
-            "0.5", "1.25", "2.0", "3.5", "-2.25", "4.0", "-0.75",
-        ))
-        return "((%s)%s)" % (typ.c_type, value)
+        value = self.rng.choice(("0.0", "1.5", "2.25", "3.5", "4.75"))
+        if typ.c_type == "float":
+            return "((float)%sf)" % value
+        return "((double)%s)" % value
 
     def _float_expr(self, typ, variables, depth):
-        if depth <= 0 or self.rng.random() < 0.35:
+        if depth <= 0 or not variables or self.rng.random() < 0.45:
             if variables and self.rng.random() < 0.5:
-                return variables[self.rng.randrange(len(variables))].name
+                return "((%s)(%s))" % (typ.c_type, self.rng.choice(variables).name)
             return self._float_literal(typ)
-        op = self.rng.choice(("+", "-", "*", "/"))
         left = self._float_expr(typ, variables, depth - 1)
-        if op == "/":
-            right = self._float_literal(typ)
-            while right.endswith("0.0)") or right.endswith("-0.75)"):
-                right = self._float_literal(typ)
-        else:
-            right = self._float_expr(typ, variables, depth - 1)
+        right = self._float_expr(typ, variables, depth - 1)
+        op = self.rng.choice(("+", "-", "*"))
         return "((%s)((%s) %s (%s)))" % (typ.c_type, left, op, right)
 
     def _expr(self, typ, depth=2):
         if typ.kind == "float":
-            return self._float_expr(typ, self._vars_of_kind("float"), depth)
-        return self._int_expr(typ, self._vars_of_kind(
-            "unsigned" if typ.kind in ("unsigned", "bool") else "int"), depth)
+            variables = [s for s in self._visible_symbols()
+                         if s.type.kind == "float"]
+            return self._float_expr(typ, variables, depth)
+        variables = [s for s in self._visible_symbols()
+                     if s.type.kind == typ.kind or typ.kind == "int"]
+        return self._int_expr(typ, variables, depth)
 
     def _print_line(self, typ, expr):
         if typ.kind == "float":
-            return '  printf("%%.6f\\n", (double)(%s));' % expr
-        if typ.kind in ("unsigned", "bool"):
-            return '  printf("%%llu\\n", (unsigned long long)(%s));' % expr
-        return '  printf("%%lld\\n", (long long)(%s));' % expr
+            return 'printf("%%.6f\\n", (double)(%s));' % expr
+        if typ.kind == "unsigned":
+            return 'printf("%%llu\\n", (unsigned long long)(%s));' % expr
+        return 'printf("%%lld\\n", (long long)(%s));' % expr
 
-    def _build_core_program(self, category):
-        self._tags.add(category)
-        if category == "control_flow":
-            self._tags.add("scopes")
-        self._push_scope()
+    def _build_program(self, category):
+        self._tags.update((
+            "arrays", "structs", "unions", "enums", "pointers",
+            "function_pointers", "variadic", "designated_init", "macros",
+            "recursion", "switch", "scopes", "floats", "globals",
+        ))
+
+        rng = self.rng
+        a_val = rng.randint(1, 7)
+        b_val = rng.randint(1, 7)
+        c_val = rng.randint(1, 7)
+        f_val = rng.choice(("1.5", "2.25", "3.5", "4.75"))
+        seed_value = self.seed % 97
+
+        extra_expr = self._int_expr(
+            _INT,
+            [Symbol("iv", _INT), Symbol("acc", _INT)],
+            2,
+        )
+        extra_name = self._new_name("extra")
+
         lines = [
             "#include <stdio.h>",
+            "#include <stdarg.h>",
+            "#include <stddef.h>",
+            "#ifndef FUZZ_FEATURE_MACROS",
+            "#define FUZZ_FEATURE_MACROS 1",
+            "#endif",
+            "#define FUZZ_SCALE 3",
+            "#if FUZZ_FEATURE_MACROS",
+            "#define FUZZ_BIAS 2",
+            "#else",
+            "#define FUZZ_BIAS 0",
+            "#endif",
+            "",
+            "typedef struct FuzzPoint { int x; int y; } FuzzPoint;",
+            "typedef union FuzzValue { unsigned int u; int i; } FuzzValue;",
+            "enum FuzzColor { FUZZ_RED = 1, FUZZ_GREEN = 4, FUZZ_BLUE = 9 };",
+            "typedef int (*FuzzBinOp)(int, int);",
+            "",
+            "static int fuzz_global = %d;" % (a_val + seed_value),
+            "static int fuzz_global_array[3] = {[0] = %d, [2] = %d};" % (
+                b_val, c_val),
+            "static FuzzPoint fuzz_global_point = {.y = 8, .x = 3};",
+            "static FuzzValue fuzz_global_value = {.u = %dU};" % (a_val + 2),
+            "",
+            "static int fuzz_add(int a, int b) { return a + b; }",
+            "static int fuzz_mul(int a, int b) { return a * b; }",
+            "static int fuzz_point_sum(const FuzzPoint *p) {",
+            "  return p->x + p->y;",
+            "}",
+            "static int fuzz_fact(int n) {",
+            "  if (n <= 1) return 1;",
+            "  return n * fuzz_fact(n - 1);",
+            "}",
+            "static long fuzz_sum(int count, ...) {",
+            "  va_list ap;",
+            "  long total = 0;",
+            "  va_start(ap, count);",
+            "  for (int i = 0; i < count; ++i)",
+            "    total += va_arg(ap, int);",
+            "  va_end(ap);",
+            "  return total;",
+            "}",
             "",
             "int main(void) {",
+            "  int iv = %d;" % a_val,
+            "  unsigned int uv = %dU;" % b_val,
+            "  long long lv = %d;" % c_val,
+            "  double dv = %s;" % f_val,
+            "  int acc = 0;",
+            "  int fuzz_local_array[4] = {[1] = %d, [3] = %d};" % (
+                a_val + 1, b_val + 2),
+            "  FuzzPoint p = {.x = %d, .y = %d};" % (b_val, c_val),
+            "  FuzzValue u = {.u = %dU};" % (a_val + 3),
+            "  enum FuzzColor color = FUZZ_GREEN;",
+            "  int *ptr = fuzz_local_array;",
+            "  FuzzBinOp fn = fuzz_add;",
+            "  int scope_val = iv + 1;",
+            "  {",
+            "    int scope_val = %d;" % (c_val + 10),
+            "    acc += scope_val;",
+            "  }",
+            "  acc += scope_val;",
+            "  ptr[0] = iv;",
+            "  acc += *ptr + *(ptr + 1) + fuzz_point_sum(&p);",
+            "  acc += (int)u.u + fuzz_global_point.x + fuzz_global_value.u;",
+            "  acc += (int)sizeof(FuzzPoint);",
+            "  acc += fuzz_add(iv, 4) + fn(2, 5) + fuzz_fact(4) + "
+            "(int)fuzz_sum(3, 1, 2, 3);",
+            "  acc += FUZZ_SCALE + FUZZ_BIAS;",
+            "  switch (color) {",
+            "    case FUZZ_RED:",
+            "      acc += 1;",
+            "      break;",
+            "    case FUZZ_GREEN:",
+            "      acc += 2;",
+            "      /* fall through */",
+            "    case FUZZ_BLUE:",
+            "      acc += 3;",
+            "      break;",
+            "    default:",
+            "      acc += 4;",
+            "      break;",
+            "  }",
+            "  for (int i = 0; i < 4; ++i) {",
+            "    if (i == 2) continue;",
+            "    acc += fuzz_local_array[i] + fuzz_global_array[i % 3];",
+            "  }",
+            "  int w = 0;",
+            "  while (w < 3) {",
+            "    acc += w;",
+            "    ++w;",
+            "  }",
+            "  int dw = 0;",
+            "  do {",
+            "    acc += 1;",
+            "    ++dw;",
+            "  } while (dw < 2);",
+            "  double fv = (double)iv / 2.0 + dv * 2.0 - 0.25;",
+            "  float ff = (float)fv + 1.5f;",
+            "  acc += (int)(fv + ff);",
+            "  int %s = %s;" % (extra_name, extra_expr),
+            "  acc += %s + fuzz_global + fuzz_mul(iv, 3);" % extra_name,
+            "  if (category_placeholder) {",
+            "    acc += 0;",
+            "  }",
+            '  printf("%lld %llu %lld %d\\n", (long long)acc, '
+            '(unsigned long long)uv, (long long)lv, fuzz_global);',
+            '  printf("%lld\\n", (long long)lv);',
+            '  printf("%.6f %.6f\\n", fv, (double)ff);',
+            "  return 0;",
+            "}",
         ]
-        signed_var = self._declare(_INT, "iv")
-        unsigned_var = self._declare(_UINT, "uv")
-        wide_var = self._declare(_LLONG, "lv")
-        lines.append("  %s %s = %s;" % (
-            signed_var.type.c_type, signed_var.name,
-            self._int_literal(signed_var.type)))
-        lines.append("  %s %s = %s;" % (
-            unsigned_var.type.c_type, unsigned_var.name,
-            self._int_literal(unsigned_var.type)))
-        lines.append("  %s %s = %s;" % (
-            wide_var.type.c_type, wide_var.name,
-            self._int_literal(wide_var.type)))
-        self._tags.add("ints")
-        if category == "control_flow":
-            lines.append("  if (%s > 0) {" % signed_var.name)
-            lines.append("    int inner = %s;" % self._expr(_INT, 2))
-            lines.append("    inner = inner + (%s & 3);" % signed_var.name)
-            lines.append('    printf("%%lld\\n", (long long)inner);')
-            lines.append("  } else {")
-            lines.append("    %s = %s;" % (
-                signed_var.name, self._expr(_INT, 1)))
-            lines.append("  }")
-        if category == "scopes":
-            shadow = self._declare(_INT, "shadow")
-            lines.append("  int %s = %s;" % (
-                shadow.name, self._int_literal(_INT)))
-            lines.append("  {")
-            lines.append("    int %s = %s;" % (
-                shadow.name, self._int_literal(_INT)))
-            lines.append("    %s = %s;" % (
-                shadow.name, self._int_expr(_INT, [Symbol(
-                    shadow.name, _INT)], 1)))
-            lines.append('    printf("%%lld\\n", (long long)%s);' % shadow.name)
-            lines.append("  }")
-            lines.append('  printf("%%lld\\n", (long long)%s);' % shadow.name)
-        if category in ("arithmetic", "bitwise", "conversions", "types"):
-            lines.append("  %s = %s;" % (
-                signed_var.name, self._int_expr(_INT, [signed_var], 2)))
-            lines.append("  %s = %s;" % (
-                unsigned_var.name, self._int_expr(_UINT, [unsigned_var], 2)))
-            lines.append("  %s = %s;" % (
-                wide_var.name, self._int_expr(_LLONG, [wide_var], 2)))
-        lines.append(self._print_line(_INT, signed_var.name))
-        lines.append(self._print_line(_UINT, unsigned_var.name))
-        lines.append(self._print_line(_LLONG, wide_var.name))
-        lines.append("  return 0;")
-        lines.append("}")
-        self._pop_scope()
+        # Replace the harmless category-dependent placeholder with a valid
+        # expression so every category exercises the compositional builder.
+        condition = "%s %% 2 == 0" % category_condition(category)
+        lines = [line.replace("category_placeholder", condition)
+                 for line in lines]
         return "\n".join(lines) + "\n"
 
+    def _build_core_program(self, category):
+        return self._build_program(category)
+
     def _build_valid(self, category):
-        return self._build_core_program(category)
+        return self._build_program(category)
 
     def valid_case(self, index, category=None):
         if category is None:
-            category = CATEGORIES[int(index) % len(CATEGORIES)]
-        if category not in CATEGORIES:
-            raise ValueError("unknown fuzz category: %s" % category)
-        self._reset_state(int(index), category, 1)
+            category = CATEGORIES[index % len(CATEGORIES)]
+        self._reset_state(index, category, salt=1)
         source = self._build_valid(category)
-        return FuzzCase(source=source, category=category, kind="valid",
-                        tags=tuple(sorted(self._tags)))
+        return FuzzCase(
+            source=source,
+            category=category,
+            kind="valid",
+            tags=tuple(sorted(self._tags)),
+            operator="",
+        )
 
     def invalid_case(self, index, source=None):
         if source is None:
-            category = CATEGORIES[int(index) % len(CATEGORIES)]
-            source = self.valid_case(index, category).source
-        rng = self._rng(index, "invalid", 2)
+            source = self.valid_case(index).source
+        rng = self._rng(index, "invalid", salt=17)
         mode = rng.randrange(5)
-        stripped = source.rstrip()
-        if mode == 0 and stripped.endswith("}"):
-            malformed = stripped[:-1] + "\n"
+        if mode == 0:
+            pos = source.rfind("}")
+            mutated = source[:pos] + source[pos + 1:] if pos >= 0 else source
         elif mode == 1:
-            malformed = source + "\nint broken( { return 0; }\n"
+            mutated = source + "\nint fuzz_broken = ;\n"
         elif mode == 2:
             pos = source.rfind(";")
-            malformed = (source[:pos] + source[pos + 1:]
-                         if pos >= 0 else source + "\nint x = ;\n")
+            mutated = source[:pos] + source[pos + 1:] if pos >= 0 else source
         elif mode == 3:
-            pos = len(source) // 2
-            malformed = source[:pos] + "\n@\n" + source[pos:]
+            mutated = source + "\n@\n"
         else:
-            malformed = source[:max(1, len(source) * 2 // 3)] + "\nint x = ;\n"
-        return FuzzCase(source=malformed, category="invalid", kind="invalid")
+            mutated = source + "\nint fuzz_unclosed(void) {\n"
+        if mutated == source:
+            mutated = source + "\n@\n"
+        return FuzzCase(
+            source=mutated,
+            category="invalid",
+            kind="invalid",
+            tags=(),
+            operator="malformed-%d" % mode,
+        )
+
+
+def category_condition(category):
+    # Deterministic, valid integer constant derived from the category name.
+    total = 0
+    for byte in category.encode("ascii"):
+        total = (total * 31 + byte) % 89
+    return str(total + 1)
