@@ -1,11 +1,29 @@
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
 import fuzz_generator  # noqa: E402
+
+
+def gcc_syntax_ok(source: str) -> bool:
+    with tempfile.NamedTemporaryFile("w", suffix=".c", delete=False) as tmp:
+        tmp.write(source)
+        path = tmp.name
+    try:
+        proc = subprocess.run(
+            ["gcc", "-std=c99", "-O0", "-fsyntax-only", path],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return proc.returncode == 0
+    finally:
+        os.unlink(path)
 
 
 class FuzzGeneratorTests(unittest.TestCase):
@@ -45,6 +63,28 @@ class FuzzGeneratorTests(unittest.TestCase):
             self.assertTrue(invalid.category)
             self.assertGreater(len(invalid.source), 0)
             self.assertNotEqual(invalid.source, valid.source)
+
+    def test_scoped_names_are_unique_and_compile(self):
+        generator = fuzz_generator.ProgramGenerator(20261222)
+        for index, category in enumerate(
+                ("arithmetic", "conversions", "control_flow", "functions")):
+            case = generator.valid_case(index, category)
+            self.assertIn("int main(void)", case.source)
+            self.assertTrue(case.tags)
+            self.assertTrue(gcc_syntax_ok(case.source), case.source)
+
+    def test_shadowed_scopes_and_deterministic_reset(self):
+        generator = fuzz_generator.ProgramGenerator(20261222)
+        first = generator.valid_case(3, "scopes")
+        other = generator.valid_case(8, "arithmetic")
+        second = generator.valid_case(3, "scopes")
+        self.assertEqual(first.source, second.source)
+        self.assertEqual(first.tags, second.tags)
+        self.assertIn("scopes", first.tags)
+        self.assertIn("{", first.source)
+        self.assertNotEqual(first.source, other.source)
+        control = generator.valid_case(2, "control_flow")
+        self.assertIn("scopes", control.tags)
 
 
 if __name__ == "__main__":
