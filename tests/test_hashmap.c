@@ -1,6 +1,5 @@
 #include <stdlib.h>
-#include <fcntl.h>
-#include <unistd.h>
+#include <stdio.h>
 #include <assert.h>
 #include "qcc/hashmap.h"
 
@@ -22,14 +21,29 @@ static const char* test_cases[HASHMAP_DEFAULT] = {
   "flvxGkMFJN5NBeCt",
   "FdClUZ6ZV7fQf6h9",
   "TqWMrThaHthoVbUA",
-  "hYPR5pSGxIPmPJDy"
+  "hYPR5pSGxIPmPJDy",
+  "q3r8Wm2ZcV7xN1kP",
+  "L9sT4bY6hJ0dF5gA",
+  "wE1uI8oR2pM7nC3v",
+  "K6zX0aQ4jS9fB2mD",
+  "c7VpL3tH8yW1qN5r",
+  "G2hF9sK4xJ6vR0bM",
+  "m5NcD8qW3pT7zL1u",
+  "A0yE6kU9rB4gH2jS",
+  "Z8vI1pM6nX3tC9wQ",
+  "d4JfR7bK2sY5aL0e",
+  "P9xT2gN8hW6mV1qC",
+  "u3MqH5cD0zF7rB8k",
+  "S6nY4wL9tJ2pX0aV",
+  "e1KvB8sP5mR3hG7d",
+  "C0tU7jF2qW9nZ4xH"
 };
 
 int main(void) {
-  int fd = open("/dev/urandom", O_RDONLY);
-  char test_cases[HASHMAP_DEFAULT][TEST_STRLEN + 1] = {0};
+  /* Deterministic, distinct keys keep the test independent of random bytes. */
+  char keys[HASHMAP_DEFAULT][TEST_STRLEN + 1] = {0};
   for (int i = 0; i < HASHMAP_DEFAULT; ++i)
-    read(fd, test_cases[i], 32);
+    snprintf(keys[i], sizeof keys[i], "%s", test_cases[i]);
 
   Hashmap* hashmap = hashmap_create();
   assert(hashmap != NULL);
@@ -38,7 +52,7 @@ int main(void) {
   for (size_t i = 0; i < HASHMAP_DEFAULT; ++i) {
     assert(
       hashmap_insert(hashmap, & (Entry) {
-        .key = test_cases[i],
+        .key = keys[i],
         .value = (void *)i
       }) != -1
     );
@@ -48,7 +62,7 @@ int main(void) {
 
   // test hashmap_retrieve
   for (size_t i = 0; i < HASHMAP_DEFAULT; ++i)
-    assert((size_t) hashmap_retrieve(hashmap, test_cases[i])->value == i);
+    assert((size_t) hashmap_retrieve(hashmap, keys[i])->value == i);
 
   // test enumerate
   List* entry_list = hashmap_enumerate(hashmap);
@@ -57,7 +71,7 @@ int main(void) {
 
   // test remove
   for (size_t i = 0; i < HASHMAP_DEFAULT; ++i)
-    assert(hashmap_remove(hashmap, test_cases[i]) != -1);
+    assert(hashmap_remove(hashmap, keys[i]) != -1);
 
   // test grow and operation on resized hashmap
   // hashmap should dynamically scale implicitly

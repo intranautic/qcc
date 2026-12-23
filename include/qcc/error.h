@@ -9,16 +9,18 @@
 /*
  * Shared located-diagnostic helpers.
  *
- * Every helper writes exactly one line of the form
+ * Every helper writes a first line of the form
  *
  *     path:line:column: error: message
  *
  * to stderr, matching `source_error`, and returns 1 so that a caller can
- * propagate a positive status with `return qcc_error_...(...)`.
+ * propagate a positive status with `return qcc_error_...(...)`.  When
+ * rendering is enabled, source line and caret context follow that line.
  *
- * Positions are 1-based.  `qcc_error_token` uses the physical line and column
+ * Positions are 1-based.  `qcc_error_token` uses the logical line and column
  * recorded on a preprocessing token, so a diagnostic reported after macro
- * expansion still points at the use site.
+ * expansion or a `#line` directive still points at its use site.  Rendering
+ * maps the logical line back to the physical source line.
  */
 
 /* located diagnostic with an explicit path */
@@ -45,8 +47,19 @@ int qcc_error_eof(Source* source, const char* fmt, ...);
  * a position that cannot be rendered degrades to the unchanged single
  * line.
  */
+/* diagnostic rendering: source line, caret and optional color */
 void qcc_error_render(bool enable);
 
 /* whether source-context rendering is enabled (off by default) */
 bool qcc_error_render_enabled(void);
+
+/* how source-context rendering uses color (auto is the default) */
+typedef enum qcc_error_color {
+  QCC_ERROR_COLOR_AUTO = 0, /* terminal detection, NO_COLOR and TERM=dumb */
+  QCC_ERROR_COLOR_ALWAYS,   /* color whenever rendering is enabled */
+  QCC_ERROR_COLOR_NEVER     /* never emit color escapes */
+} QccErrorColor;
+
+void qcc_error_set_color_mode(QccErrorColor mode);
+QccErrorColor qcc_error_color_mode(void);
 #endif // ERROR_H_

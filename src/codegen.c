@@ -1138,11 +1138,27 @@ int qbe_trunc(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
     return -1;
   if (define_temp(m, f, res, base(QBE_W)) != 0)
     return -1;
-  i = instr_new(m, f, QBE_I_COPY);
+  if (a.kind == QBE_VAL_IMM) {
+    QbeVal norm = a;
+    norm.type = base(QBE_W);
+    norm.imm = (int64_t)(int32_t)(uint32_t)a.imm;
+    i = instr_new(m, f, QBE_I_COPY);
+    if (i == NULL)
+      return -1;
+    i->res = mkres(res, base(QBE_W));
+    i->a = dupval(norm);
+    return 0;
+  }
+  /* QBE 1.2's amd64 backend prints a wide constant in a `w copy` as
+     `movl $<64-bit value>`, which triggers assembler truncation warnings.
+     Use a word `and` so constant folding also truncates to 32 bits. */
+  i = instr_new(m, f, QBE_I_BINOP);
   if (i == NULL)
     return -1;
+  i->op = QBE_AND;
   i->res = mkres(res, base(QBE_W));
   i->a = dupval(a);
+  i->b = qbe_imm_w(-1);
   return 0;
 }
 

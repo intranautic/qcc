@@ -1,22 +1,51 @@
 # Documentation
 
-These documents provide a high-level overview of the architecture of the compiler
-as well as the process of compilation. Each component has its respective
-documentation linked below as well.
+The compiler is a pipeline of small components that share a translation unit,
+a target profile and a typed low-level IR. Each component has its own page:
 
-The compiler is composed of the following components.
+## Overview
 
-* Lexical Analysis
-* Preprocessor Phase
-* Syntax Parsing
-* Type Checking
-* Intermediate Code Generation
-* Control Flow Analysis
-* Dataflow Analysis
-* Machine Independent Optimizations
-* Machine Code Generation and Optimization
-* Assembler and Linking Phase
+* [Architecture](architecture.md) — end-to-end pipeline, ownership, component
+  contracts and the current structure.
+* [Driver](driver.md) — command-line modes, include search, toolchain
+  contract and the supported end-to-end C subset.
+* [Target profile](target.md) — the x86-64 Linux LP64 type table used by the
+  frontend and lowering.
+* [Symbols and AST](symbol.md) — declaration/binding representation and
+  semantics annotations.
+* [Testing](testing.md) — unit probes, frontend/diagnostic suites, end-to-end,
+  self-hosting, sanitizers and the grammar-driven fuzz suite.
+* [Todo](todo.md) — open compiler-wide work.
 
-See [driver.md](driver.md) for the command-line modes, include search order,
-toolchain contract and supported end-to-end subset.
+## Components in compile order
 
+1. [Lexical analysis](lexer.md) — preprocessing token scan, token
+   classification, include splicing and phase-7 literal conversion.
+2. [Preprocessor](preprocessor.md) — directives, includes, macro expansion,
+   conditional evaluation and `#if` expressions.
+3. [Local literals and constant evaluation](literal.md) — the shared
+   `literal.c` module for character/string decoding, integer/float spellings,
+   literal validation and typed scalar constant folding.
+4. [Syntax parsing](parser.md) — recursive-descent parser, AST construction
+   and parser-time constant evaluation.
+5. [Semantics and type checking](semantics.md) — bindings, target-based type
+   checking, conversion annotations, initializers, atomic builtins and the
+   post-check validator.
+6. [AST lowering and the low-level IR](lowering.md) — translation of the
+   checked AST into typed LLIR, data initializers, atomics, variadics and TLS.
+7. [CFG, SSA construction and verification](ssa.md) — control-flow graphs,
+   dominators, dominance-frontier phi placement, renaming and SSA invariants.
+8. [Machine-independent optimization](optimization.md) — pass registry,
+   default pipeline, scalar/CFG passes, mem2reg delegation to SSA,
+   loop vectorization/unrolling and global DCE.
+9. [Virtual-register placement](regalloc.md) — type-class coloring, copy
+   coalescing, finalized placement and copy erasure.
+10. [Code generation](codegen.md) — QBE IL builder, LLIR-to-QBE emission,
+    placement-based naming and assembler/linker handoff.
+
+Lexical analysis, preprocessing and classification run together in one pass
+over the token stream because directives change lexer state and expansion is
+intentional during scanning. Semantics and lowering communicate through
+explicit conversion annotations on AST nodes; lowering never re-derives C
+conversion rules. SSA construction is shared by mem2reg and the verifier is
+run before and after optimization.

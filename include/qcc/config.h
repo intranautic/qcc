@@ -27,10 +27,19 @@ typedef enum config_mode {
   CONFIG_MODE_DUMP_IR      /* --dump-ir */
 } ConfigMode;
 
+typedef enum config_diag_color {
+  CONFIG_DIAG_COLOR_AUTO = 0,
+  CONFIG_DIAG_COLOR_ALWAYS,
+  CONFIG_DIAG_COLOR_NEVER
+} ConfigDiagColor;
+
 typedef struct config Config;
 struct config {
   ConfigStatus status;
   ConfigMode mode;
+  /* -fdiagnostics-show-caret / -fdiagnostics-color */
+  int diagnostics_show_caret;
+  ConfigDiagColor diagnostics_color;
   /* owned copies of the input file names, in command line order */
   char** inputs;
   size_t input_count;

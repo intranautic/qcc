@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "qcc/semantics.h"
-#include "qcc/charlit.h"
+#include "qcc/literal.h"
 #include "qcc/target.h"
 #include "qcc/error.h"
 
@@ -432,63 +432,6 @@ static Type* pred_for(TargetTypeId id) {
   }
 }
 
-static int digit_char(char c) { return c >= '0' && c <= '9'; }
-static int hex_char(char c) {
-  return digit_char(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-}
-
-/* Returns 1 for a floating constant, 0 for an integer spelling, -1 when
- * malformed.  *is_float receives the f/F suffix flag and *is_long the l/L
- * suffix flag. */
-static int classify_float_spelling(const char* s, int* is_float, int* is_long) {
-  size_t i = 0;
-  int is_hex;
-  int dot = 0, exp = 0;
-  if (!s || !*s)
-    return -1;
-  is_hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-  if (is_hex) {
-    i = 2;
-    while (hex_char(s[i])) i++;
-    if (s[i] == '.') {
-      dot = 1;
-      i++;
-      while (hex_char(s[i])) i++;
-    }
-    if (s[i] == 'p' || s[i] == 'P') {
-      exp = 1;
-      i++;
-      if (s[i] == '+' || s[i] == '-') i++;
-      while (digit_char(s[i])) i++;
-    }
-  } else {
-    while (digit_char(s[i])) i++;
-    if (s[i] == '.') {
-      dot = 1;
-      i++;
-      while (digit_char(s[i])) i++;
-    }
-    if (s[i] == 'e' || s[i] == 'E') {
-      exp = 1;
-      i++;
-      if (s[i] == '+' || s[i] == '-') i++;
-      while (digit_char(s[i])) i++;
-    }
-  }
-  if (!dot && !exp)
-    return 0;
-  if (is_float) *is_float = 0;
-  if (is_long) *is_long = 0;
-  if (s[i] == 'f' || s[i] == 'F') {
-    if (is_float) *is_float = 1;
-    i++;
-  } else if (s[i] == 'l' || s[i] == 'L') {
-    if (is_long) *is_long = 1;
-    i++;
-  }
-  return s[i] == '\0' ? 1 : -1;
-}
-
 static int value_fits(const TargetTypeInfo* info, unsigned long long value) {
   if (!info || !info->is_integer)
     return 0;
@@ -502,9 +445,7 @@ static int value_fits(const TargetTypeInfo* info, unsigned long long value) {
 static Type* check_constant(Checker* checker, Node* node) {
   const Token* token = node->v.value;
   const char* spelling = (token && token->spelling) ? token->spelling : "";
-  const char* end = NULL;
   unsigned long long value;
-  int is_hex;
   int longs = 0;
   int unsigned_suffix = 0;
   Type* type = NULL;
@@ -517,7 +458,7 @@ static Type* check_constant(Checker* checker, Node* node) {
 
   if (token->cclass == TOKEN_CLASS_CHAR) {
     int64_t value;
-    if (char_literal_eval(spelling, &value) != 0) {
+    if (literal_decode_char(spelling, &value) != LITERAL_OK) {
       fail_token(checker, token, "invalid character constant '%s'", spelling);
       return NULL;
     }
@@ -528,7 +469,7 @@ static Type* check_constant(Checker* checker, Node* node) {
 
   {
     int isf = 0, islong = 0;
-    int kind = classify_float_spelling(spelling, &isf, &islong);
+    int kind = literal_classify_float_spelling(spelling, &isf, &islong);
     if (kind != 0) {
       if (kind < 0) {
         fail_token(checker, token, "malformed floating constant '%s'",
@@ -545,56 +486,21 @@ static Type* check_constant(Checker* checker, Node* node) {
     }
   }
 
-  is_hex = (spelling[0] == '0' && (spelling[1] == 'x' || spelling[1] == 'X'));
-
-  errno = 0;
-  value = strtoull(spelling, (char**)&end, 0);
-  if (errno == ERANGE) {
-    fail_token(checker, token,
-      "integer constant '%s' is too large for its type", spelling);
-    return NULL;
-  }
-  if (end == spelling) {
-    fail_token(checker, token, "malformed integer constant '%s'", spelling);
-    return NULL;
-  }
-
-  /* 6.4.4.1p5: the suffix is one of u, l, ll, ul, lu, ull or llu; each
-     letter is case-insensitive on its own, but a doubled `l` must stay in
-     one case (`ll` or `LL`, never a mix); anything else is malformed */
   {
-    const char* p = end;
-    int lcount = 0;
-    int ucount = 0;
-    char lcase = 0;
-
-    while (*p == 'u' || *p == 'U') {
-      ucount++;
-      p++;
+    LiteralIntInfo info;
+    int status = literal_parse_int(spelling, &info);
+    if (status == LITERAL_INT_TOO_LARGE) {
+      fail_token(checker, token,
+        "integer constant '%s' is too large for its type", spelling);
+      return NULL;
     }
-    while (*p == 'l' || *p == 'L') {
-      if (lcase == 0)
-        lcase = *p;
-      else if (*p != lcase) {
-        fail_token(checker, token, "malformed integer constant '%s'", spelling);
-        return NULL;
-      }
-      lcount++;
-      p++;
-    }
-    if (ucount == 0) {
-      /* l-first form: a single trailing u is also allowed */
-      while (*p == 'u' || *p == 'U') {
-        ucount++;
-        p++;
-      }
-    }
-    if (ucount > 1 || lcount > 2 || *p != '\0') {
+    if (status != LITERAL_INT_OK) {
       fail_token(checker, token, "malformed integer constant '%s'", spelling);
       return NULL;
     }
-    longs = lcount;
-    unsigned_suffix = ucount;
+    value = info.value;
+    longs = info.longs;
+    unsigned_suffix = info.unsigned_suffix;
   }
 
   {
@@ -720,11 +626,39 @@ static Type* decay_array_type(Checker* checker, Type* type) {
   return ptr;
 }
 
+static int is_aggregate_sem(const Type* t) {
+  return t && (t->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ARRAY));
+}
+
+static void annotate_value(Node* n, Type* target) {
+  if (!n)
+    return;
+  n->conv_kind = SEM_CONV_VALUE;
+  n->conv_type = target;
+}
+
+static void annotate_truth(Node* n) {
+  if (!n)
+    return;
+  n->conv_kind = SEM_CONV_TRUTH;
+  n->conv_type = pred_int;
+}
+
+static Type* promote_for_op(Type* t) {
+  if (!t)
+    return t;
+  if (TYPE_IS_INTEGER(t))
+    return promote_integer(t);
+  return t;
+}
+
 static Type* check_binary(Checker* checker, Node* node) {
   const char* op = (node->e.op && node->e.op->spelling) ? node->e.op->spelling : "?";
   Type* lhs = check_expr(checker, node->e.lhs);
   Type* rhs;
   Type* result;
+  int lptr;
+  int rptr;
 
   if (checker->failed)
     return NULL;
@@ -753,8 +687,11 @@ static Type* check_binary(Checker* checker, Node* node) {
   if (strcmp(op, ",") == 0) {
     node->sem_op = "comma";
     node->type = rhs;
+    annotate_value(node->e.rhs, rhs);
     return rhs;
   }
+  lptr = (lhs->kind & TYPE_POINTER) != 0;
+  rptr = (rhs->kind & TYPE_POINTER) != 0;
   /* 6.5.9p2: pointers compare for equality only when both operands have
    * compatible types (identical pointees or the void-compatible rule, the
    * same shape as type_assignable) or one side is a null pointer constant;
@@ -762,24 +699,31 @@ static Type* check_binary(Checker* checker, Node* node) {
   if (!((TYPE_IS_INTEGER(lhs) || TYPE_IS_FLOATING(lhs)) &&
         (TYPE_IS_INTEGER(rhs) || TYPE_IS_FLOATING(rhs)))) {
     int pointer_eq = 0;
-    int lptr = (lhs->kind & TYPE_POINTER) != 0;
-    int rptr = (rhs->kind & TYPE_POINTER) != 0;
 
     if ((strcmp(op, "+") == 0 || strcmp(op, "-") == 0) && lptr &&
         TYPE_IS_INTEGER(rhs)) {
       node->sem_op = binary_opname(op);
       node->type = lhs;
+      annotate_value(node->e.lhs, lhs);
+      annotate_value(node->e.rhs, pred_long);
+      node->op_type = pred_long;
       return lhs;
     }
     if (strcmp(op, "+") == 0 && rptr && TYPE_IS_INTEGER(lhs)) {
       node->sem_op = "add";
       node->type = rhs;
+      annotate_value(node->e.lhs, pred_long);
+      annotate_value(node->e.rhs, rhs);
+      node->op_type = pred_long;
       return rhs;
     }
     if (strcmp(op, "-") == 0 && lptr && rptr &&
         type_iseq(lhs, rhs)) {
       node->sem_op = "sub";
       node->type = pred_long;
+      annotate_value(node->e.lhs, lhs);
+      annotate_value(node->e.rhs, rhs);
+      node->op_type = pred_long;
       return pred_long;
     }
     if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0) {
@@ -802,12 +746,36 @@ static Type* check_binary(Checker* checker, Node* node) {
     }
   }
 
+  if (is_logical(op)) {
+    annotate_truth(node->e.lhs);
+    annotate_truth(node->e.rhs);
+    node->op_type = NULL;
+  } else if (lptr || rptr) {
+    Type* common = lptr ? lhs : rhs;
+    annotate_value(node->e.lhs, common);
+    annotate_value(node->e.rhs, common);
+    node->op_type = common;
+  } else if (is_comparison(op)) {
+    Type* common = type_conv(lhs, rhs);
+    annotate_value(node->e.lhs, common);
+    annotate_value(node->e.rhs, common);
+    node->op_type = common;
+  } else if (strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0) {
+    Type* common = promote_integer(lhs);
+    annotate_value(node->e.lhs, common);
+    annotate_value(node->e.rhs, common);
+    node->op_type = common;
+  } else {
+    Type* common = type_conv(lhs, rhs);
+    annotate_value(node->e.lhs, common);
+    annotate_value(node->e.rhs, common);
+    node->op_type = common;
+  }
+
   node->sem_op = binary_opname(op);
 
   if (is_comparison(op) || is_logical(op))
     result = pred_int;
-  else if (strcmp(op, ",") == 0)
-    result = rhs;
   else if (strcmp(op, "<<") == 0 || strcmp(op, ">>") == 0)
     /* 6.5.7p3: both operands need integer type (checked above), but the
        result has the promoted type of the left operand alone */
@@ -868,6 +836,7 @@ static Type* check_unary(Checker* checker, Node* node) {
     node->sem_op = "deref";
     node->type = pointee;
     node->sem_flags |= SEM_LVALUE;
+    annotate_value(node->e.lhs, operand);
     return pointee;
   }
 
@@ -892,6 +861,8 @@ static Type* check_unary(Checker* checker, Node* node) {
     }
     node->sem_op = unary_opname(op);
     node->type = operand;
+    node->op_type = TYPE_IS_INTEGER(operand)
+      ? promote_integer(operand) : operand;
     return operand;
   }
 
@@ -904,12 +875,16 @@ static Type* check_unary(Checker* checker, Node* node) {
   }
 
   node->sem_op = unary_opname(op);
-  if (strcmp(op, "!") == 0)
+  if (strcmp(op, "!") == 0) {
     node->type = pred_int;
-  else if (TYPE_IS_FLOATING(operand))
+    annotate_truth(node->e.lhs);
+  } else if (TYPE_IS_FLOATING(operand)) {
     node->type = operand;
-  else
+    annotate_value(node->e.lhs, node->type);
+  } else {
     node->type = type_conv(operand, pred_int);
+    annotate_value(node->e.lhs, node->type);
+  }
   return node->type;
 }
 
@@ -990,6 +965,8 @@ static Type* check_postfix(Checker* checker, Node* node) {
 
   node->sem_op = unary_opname(op);
   node->type = operand;
+  node->op_type = TYPE_IS_INTEGER(operand)
+    ? promote_integer(operand) : operand;
   return operand;
 }
 
@@ -1050,6 +1027,26 @@ static Type* check_assign(Checker* checker, Node* node) {
 
   node->sem_op = assign_opname(op);
   node->type = ltype;
+  if (strcmp(op, "=") == 0) {
+    if (!same_aggregate)
+      annotate_value(node->e.rhs, ltype);
+    node->op_type = ltype;
+  } else if (ptr_add_assign) {
+    annotate_value(node->e.rhs, pred_long);
+    node->op_type = pred_long;
+  } else if (same_aggregate) {
+    node->op_type = ltype;
+  } else {
+    Type* lprom = promote_for_op(ltype);
+    Type* rprom = promote_for_op(rtype);
+    Type* op_type;
+    if (strcmp(op, "<<=") == 0 || strcmp(op, ">>=") == 0)
+      op_type = lprom;
+    else
+      op_type = type_conv(lprom, rprom);
+    annotate_value(node->e.rhs, op_type);
+    node->op_type = op_type;
+  }
   return ltype;
 }
 
@@ -1089,20 +1086,27 @@ static Type* check_ternary(Checker* checker, Node* node) {
       "checks int expressions only (unsupported is not invalid C)");
     return NULL;
   }
+  annotate_truth(node->c.cond);
   if ((TYPE_IS_INTEGER(then_type) || TYPE_IS_FLOATING(then_type)) &&
       (TYPE_IS_INTEGER(else_type) || TYPE_IS_FLOATING(else_type))) {
     node->type = type_conv(then_type, else_type);
+    annotate_value(node->c.ifnode, node->type);
+    annotate_value(node->c.elnode, node->type);
     return node->type;
   }
   if ((then_type->kind & TYPE_POINTER) &&
       ((else_type->kind & TYPE_POINTER) ||
        is_null_ptr_const(node->c.elnode))) {
     node->type = then_type;
+    annotate_value(node->c.ifnode, node->type);
+    annotate_value(node->c.elnode, node->type);
     return node->type;
   }
   if ((else_type->kind & TYPE_POINTER) &&
       is_null_ptr_const(node->c.ifnode)) {
     node->type = else_type;
+    annotate_value(node->c.ifnode, node->type);
+    annotate_value(node->c.elnode, node->type);
     return node->type;
   }
   if ((then_type->kind & (TYPE_STRUCT | TYPE_UNION)) &&
@@ -1186,6 +1190,18 @@ static Type* check_call(Checker* checker, Node* node) {
         type_name(at));
       return NULL;
     }
+    if (callee->ty_func.has_prototype && count < callee->param_count) {
+      Type* pt = callee->param_types[count];
+      if (!is_aggregate_sem(pt))
+        annotate_value(arg, pt);
+    } else {
+      Type* target = at;
+      if (TYPE_IS_FLOATING(at))
+        target = at->size <= 4 ? pred_double : at;
+      else if (TYPE_IS_INTEGER(at))
+        target = promote_integer(at);
+      annotate_value(arg, target);
+    }
     count++;
   }
   if (callee->ty_func.has_prototype &&
@@ -1218,51 +1234,138 @@ static Field* find_aggregate_field(Type* comp, const Token* member) {
   return NULL;
 }
 
+static Type* apply_initializer_designators(Checker* checker, Node* des,
+  Type* elem_type) {
+  while (des) {
+    if (des->kind == NODE_ACCESS) {
+      Type* agg = elem_type;
+      while (agg && (agg->kind & TYPE_ARRAY) && agg->ty_array.atype)
+        agg = agg->ty_array.atype;
+      if (agg && (agg->kind & (TYPE_STRUCT | TYPE_UNION))) {
+        Field* found = find_aggregate_field(agg, des->access.member);
+        if (!found) {
+          fail_token(checker, des->access.member,
+            "no member named '%s' in initializer",
+            token_text(des->access.member));
+          return NULL;
+        }
+        elem_type = found->type;
+      } else {
+        fail_node(checker, des,
+          "member designator in non-aggregate initializer");
+        return NULL;
+      }
+    } else if (des->kind == NODE_SUBSCRIPT) {
+      Type* idx = check_expr(checker, des->e.lhs);
+      if (checker->failed)
+        return NULL;
+      if (!idx || !TYPE_IS_INTEGER(idx)) {
+        fail_node(checker, des, "array designator is not an integer");
+        return NULL;
+      }
+      if (elem_type && (elem_type->kind & TYPE_ARRAY))
+        elem_type = elem_type->ty_array.atype;
+      else if (elem_type && (elem_type->kind & TYPE_POINTER))
+        elem_type = elem_type->ty_ptr;
+      else {
+        fail_node(checker, des,
+          "array designator in non-array initializer");
+        return NULL;
+      }
+    }
+    des = des->next;
+  }
+  return elem_type;
+}
+
+static Type* initializer_scalar_type(Type* type) {
+  while (type && is_aggregate_sem(type)) {
+    if (type->kind & TYPE_ARRAY) {
+      type = type->ty_array.atype;
+    } else if (type->kind & (TYPE_STRUCT | TYPE_UNION)) {
+      Field* first = type->ty_comp.fields;
+      if (!first)
+        return NULL;
+      type = first->type;
+    } else {
+      return NULL;
+    }
+  }
+  return type;
+}
+
+static void annotate_initializer_value(Node* value, Type* target) {
+  if (!target)
+    return;
+  if ((target->kind & TYPE_ARRAY) && value->kind == NODE_STRING)
+    return;
+  if (is_aggregate_sem(target)) {
+    Type* vt = value->type;
+    if (vt && (vt->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION)))
+      return;
+    {
+      Type* scalar = initializer_scalar_type(target);
+      if (scalar)
+        annotate_value(value, scalar);
+    }
+    return;
+  }
+  annotate_value(value, target);
+}
+
 static Type* check_initializer(Checker* checker, Node* node, Type* target) {
   Node* elt;
+  Field* field_cursor = NULL;
 
   if (!node || node->kind != NODE_INITIALIZER)
     return target;
+  if (target && (target->kind & (TYPE_STRUCT | TYPE_UNION)))
+    field_cursor = target->ty_comp.fields;
   for (elt = node->init.elements; elt; elt = elt->next) {
     Type* elem_type = target;
-    Node* des;
-    for (des = elt->init.designators; des; des = des->next) {
-      if (des->kind == NODE_ACCESS) {
-        Type* agg = elem_type;
-        while (agg && (agg->kind & TYPE_ARRAY) && agg->ty_array.atype)
-          agg = agg->ty_array.atype;
-        if (agg && (agg->kind & (TYPE_STRUCT | TYPE_UNION))) {
-          Field* found = find_aggregate_field(agg, des->access.member);
-          if (!found) {
-            fail_token(checker, des->access.member,
-              "no member named '%s' in initializer",
-              token_text(des->access.member));
+    Node* des = elt->init.designators;
+    if (target && (target->kind & TYPE_ARRAY)) {
+      Type* elem = target->ty_array.atype;
+      elem_type = elem;
+      if (des) {
+        if (des->kind == NODE_SUBSCRIPT) {
+          Type* idx = check_expr(checker, des->e.lhs);
+          if (checker->failed)
+            return NULL;
+          if (!idx || !TYPE_IS_INTEGER(idx)) {
+            fail_node(checker, des, "array designator is not an integer");
             return NULL;
           }
-          elem_type = found->type;
+          if (des->next) {
+            elem_type = apply_initializer_designators(checker, des->next,
+              elem);
+            if (!elem_type)
+              return NULL;
+          }
         } else {
-          fail_node(checker, des,
-            "member designator in non-aggregate initializer");
-          return NULL;
-        }
-      } else if (des->kind == NODE_SUBSCRIPT) {
-        Type* idx = check_expr(checker, des->e.lhs);
-        if (checker->failed)
-          return NULL;
-        if (!idx || !TYPE_IS_INTEGER(idx)) {
-          fail_node(checker, des, "array designator is not an integer");
-          return NULL;
-        }
-        if (elem_type && (elem_type->kind & TYPE_ARRAY))
-          elem_type = elem_type->ty_array.atype;
-        else if (elem_type && (elem_type->kind & TYPE_POINTER))
-          elem_type = elem_type->ty_ptr;
-        else {
-          fail_node(checker, des,
-            "array designator in non-array initializer");
-          return NULL;
+          elem_type = apply_initializer_designators(checker, des, target);
+          if (!elem_type)
+            return NULL;
         }
       }
+    } else if (target && (target->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      if (des) {
+        elem_type = apply_initializer_designators(checker, des, target);
+        if (!elem_type)
+          return NULL;
+      } else {
+        Field* f = field_cursor;
+        if (f) {
+          elem_type = f->type;
+          field_cursor = (target->kind & TYPE_UNION) ? NULL : f->next;
+        } else {
+          elem_type = NULL;
+        }
+      }
+    } else if (des) {
+      elem_type = apply_initializer_designators(checker, des, elem_type);
+      if (!elem_type)
+        return NULL;
     }
     if (!elt->init.value)
       continue;
@@ -1275,6 +1378,7 @@ static Type* check_initializer(Checker* checker, Node* node, Type* target) {
       if (checker->failed)
         return NULL;
       (void)vt;
+      annotate_initializer_value(elt->init.value, elem_type);
     }
   }
   return target;
@@ -1288,8 +1392,11 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
   Type* argt;
   Type* vt;
   Node* arg;
+  Node* args[16];
   int count = 0;
 
+  for (size_t k = 0; k < sizeof args / sizeof args[0]; k++)
+    args[k] = NULL;
   for (arg = node->f.args; arg; arg = arg->next) {
     argt = check_expr(checker, arg);
     if (checker->failed)
@@ -1301,6 +1408,8 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
       fail_node(checker, node, "out of memory");
       return NULL;
     }
+    if (count < (int)(sizeof args / sizeof args[0]))
+      args[count] = arg;
     if (count == 0) first = argt;
     else if (count == 1) second = argt;
     else if (count == 2) third = argt;
@@ -1313,6 +1422,8 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
       fail_node(checker, node, "atomic fence takes at most one operand");
       return NULL;
     }
+    if (count == 1)
+      annotate_value(args[0], pred_int);
     node->type = pred_void;
     node->sem_op = "qcc_atomic";
     return node->type;
@@ -1358,6 +1469,24 @@ static Type* check_atomic_builtin(Checker* checker, Node* node,
   } else {
     fail_node(checker, node, "unknown atomic builtin");
     return NULL;
+  }
+  if (!strcmp(op, "load") || !strcmp(op, "flag_test_and_set") ||
+      !strcmp(op, "flag_clear")) {
+    if (count == 2)
+      annotate_value(args[1], pred_int);
+  } else if (!strcmp(op, "store")) {
+    annotate_value(args[1], vt);
+    if (count == 3)
+      annotate_value(args[2], pred_int);
+  } else if (!strcmp(op, "exchange") || !strncmp(op, "fetch_", 6)) {
+    annotate_value(args[1], vt);
+    if (count == 3)
+      annotate_value(args[2], pred_int);
+  } else if (!strcmp(op, "compare_exchange")) {
+    annotate_value(args[2], vt);
+    annotate_value(args[3], pred_int);
+    if (count == 5)
+      annotate_value(args[4], pred_int);
   }
   if (!strcmp(op, "load") || !strcmp(op, "exchange") ||
       !strncmp(op, "fetch_", 6)) {
@@ -1507,6 +1636,7 @@ static Type* check_expr(Checker* checker, Node* node) {
       node->sem_op = "subscript";
       node->type = elem;
       node->sem_flags |= SEM_LVALUE;
+      annotate_value(node->e.rhs, promote_integer(idx));
       return elem;
     }
     case NODE_INITIALIZER: {
@@ -1616,6 +1746,7 @@ static Type* check_expr(Checker* checker, Node* node) {
       }
       node->type = target;
       node->sem_op = "cast";
+      annotate_value(node->e.lhs, target);
       return target;
     }
     default:
@@ -2034,6 +2165,8 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
           "incompatible initializer type '%s' for '%s'",
           type_name(init), token_text(name));
       }
+      if (!checker->failed && type && !is_aggregate_sem(type))
+        annotate_value(node->decl.init, type);
     }
   }
 }
@@ -2054,146 +2187,12 @@ static int eval_const_not(Checker* checker, const Node* node) {
  */
 static int eval_const_expr(Checker* checker, const Node* node,
                            long long* out) {
-  const char* spelling;
-  long long lhs;
-  long long rhs;
-
-  if (!node)
-    return eval_const_not(checker, node);
-
-  switch (node->kind) {
-    case NODE_CONST: {
-      const Token* token = node->v.value;
-      int64_t cv;
-
-      /* the checker has already validated the literal (6.4.4.1) */
-      if (token && token->spelling) {
-        if (token->spelling[0] == '\'' ||
-            (token->spelling[0] == 'L' && token->spelling[1] == '\'')) {
-          if (char_literal_eval(token->spelling, &cv) != 0)
-            return eval_const_not(checker, node);
-          *out = (long long)cv;
-          return 1;
-        }
-        *out = (long long)strtoull(token->spelling, NULL, 0);
-        return 1;
-      }
-      return eval_const_not(checker, node);
-    }
-    case NODE_IDENT:
-      if (node->symbol && node->symbol->is_enum_const) {
-        *out = (long long)node->symbol->enum_value;
-        return 1;
-      }
-      return eval_const_not(checker, node);
-    case NODE_UNARY:
-      if (!node->e.lhs)
-        return eval_const_not(checker, node);
-      if (!eval_const_expr(checker, node->e.lhs, &lhs))
-        return 0;
-      spelling = node->e.op ? node->e.op->spelling : NULL;
-      if (spelling && strcmp(spelling, "-") == 0)
-        *out = -lhs;
-      else if (spelling && strcmp(spelling, "+") == 0)
-        *out = lhs;
-      else if (spelling && strcmp(spelling, "~") == 0)
-        *out = ~lhs;
-      else if (spelling && strcmp(spelling, "!") == 0)
-        *out = !lhs;
-      else
-        return eval_const_not(checker, node);
-      return 1;
-    case NODE_BINARY:
-      if (!node->e.lhs || !node->e.rhs)
-        return eval_const_not(checker, node);
-      if (!eval_const_expr(checker, node->e.lhs, &lhs))
-        return 0;
-      if (!eval_const_expr(checker, node->e.rhs, &rhs))
-        return 0;
-      spelling = node->e.op ? node->e.op->spelling : NULL;
-      if (!spelling)
-        return eval_const_not(checker, node);
-      if (strcmp(spelling, "+") == 0)
-        *out = lhs + rhs;
-      else if (strcmp(spelling, "-") == 0)
-        *out = lhs - rhs;
-      else if (strcmp(spelling, "*") == 0)
-        *out = lhs * rhs;
-      else if (strcmp(spelling, "/") == 0) {
-        if (rhs == 0)
-          return eval_const_not(checker, node);
-        *out = lhs / rhs;
-      } else if (strcmp(spelling, "%") == 0) {
-        if (rhs == 0)
-          return eval_const_not(checker, node);
-        *out = lhs % rhs;
-      } else if (strcmp(spelling, "<<") == 0) {
-        /* 6.5.7p3: the shift count must be non-negative and below the
-           width of the promoted left operand, which the checker records
-           as the node's own type; 6.5.7p4: a signed left operand must
-           be non-negative with a representable result. Folding anything
-           else is undefined and not a constant expression */
-        int width = node->type ? (int)node->type->size * 8 : 64;
-        int lunsigned = node->type ? (int)type_isunsign(node->type) : 0;
-        long long maxval = width >= 64 ? 0x7fffffffffffffffLL
-                                       : ((1LL << (width - 1)) - 1);
-        if (rhs < 0 || rhs >= width ||
-            (!lunsigned && (lhs < 0 || lhs > (maxval >> rhs))))
-          return eval_const_not(checker, node);
-        *out = (long long)((unsigned long long)lhs << rhs);
-      } else if (strcmp(spelling, ">>") == 0) {
-        /* 6.5.7p3: the count is guarded by the promoted width; shifting
-           a signed negative left operand is implementation-defined
-           (6.5.7p5), not undefined, and still folds */
-        int width = node->type ? (int)node->type->size * 8 : 64;
-        if (rhs < 0 || rhs >= width)
-          return eval_const_not(checker, node);
-        *out = lhs >> rhs;
-      } else if (strcmp(spelling, "&") == 0)
-        *out = lhs & rhs;
-      else if (strcmp(spelling, "^") == 0)
-        *out = lhs ^ rhs;
-      else if (strcmp(spelling, "|") == 0)
-        *out = lhs | rhs;
-      else if (strcmp(spelling, "&&") == 0)
-        *out = lhs && rhs;
-      else if (strcmp(spelling, "||") == 0)
-        *out = lhs || rhs;
-      else if (strcmp(spelling, "<") == 0)
-        *out = lhs < rhs;
-      else if (strcmp(spelling, ">") == 0)
-        *out = lhs > rhs;
-      else if (strcmp(spelling, "<=") == 0)
-        *out = lhs <= rhs;
-      else if (strcmp(spelling, ">=") == 0)
-        *out = lhs >= rhs;
-      else if (strcmp(spelling, "==") == 0)
-        *out = lhs == rhs;
-      else if (strcmp(spelling, "!=") == 0)
-        *out = lhs != rhs;
-      else
-        /* the comma operator is no part of a constant expression (6.6p3) */
-        return eval_const_not(checker, node);
-      return 1;
-    case NODE_TERNARY: {
-      long long then_value = 0;
-      long long else_value = 0;
-
-      if (!node->c.cond || !node->c.ifnode || !node->c.elnode)
-        return eval_const_not(checker, node);
-      if (!eval_const_expr(checker, node->c.cond, &lhs))
-        return 0;
-      /* both arms must fold: only the taken one supplies the value */
-      if (!eval_const_expr(checker, node->c.ifnode, &then_value))
-        return 0;
-      if (!eval_const_expr(checker, node->c.elnode, &else_value))
-        return 0;
-      *out = lhs ? then_value : else_value;
-      return 1;
-    }
-    default:
-      return eval_const_not(checker, node);
-  }
+  int64_t value;
+  const Node* bad = NULL;
+  if (!const_eval_int(node, NULL, CONST_STRICT_SHIFTS, &value, &bad))
+    return eval_const_not(checker, bad ? bad : node);
+  *out = (long long)value;
+  return 1;
 }
 
 static void check_statement(Checker* checker, Node* node) {
@@ -2248,6 +2247,9 @@ static void check_statement(Checker* checker, Node* node) {
             type_name(type), type_name(checker->return_type));
           return;
         }
+        if (checker->return_type &&
+            !is_aggregate_sem(checker->return_type))
+          annotate_value(value, checker->return_type);
         return;
       }
 
@@ -2283,6 +2285,12 @@ static void check_statement(Checker* checker, Node* node) {
       }
 
       node->type = type;
+      if (node->kind == NODE_SWITCH) {
+        node->op_type = promote_integer(type);
+        annotate_value(node->c.cond, node->op_type);
+      } else {
+        annotate_truth(node->c.cond);
+      }
       /* a switch body sees its own case bookkeeping; the body of an
          iteration statement satisfies `break` and `continue` (6.8.6) */
       if (node->kind == NODE_SWITCH) {
@@ -2322,8 +2330,10 @@ static void check_statement(Checker* checker, Node* node) {
       }
       if (!checker->failed && node->loop.cond) {
         Type* type = check_expr(checker, node->loop.cond);
-        if (!checker->failed)
+        if (!checker->failed) {
           node->type = type;
+          annotate_truth(node->loop.cond);
+        }
       }
       if (!checker->failed && node->loop.step)
         check_expr(checker, node->loop.step);
@@ -2642,6 +2652,309 @@ static void free_function_labels(Checker* checker) {
   checker->functions = NULL;
 }
 
+static int require_conversion(Checker* checker, Node* node,
+  unsigned char kind) {
+  if (!node || node->conv_kind != kind || !node->conv_type) {
+    fail_node(checker, node,
+      "internal error: missing or inconsistent conversion annotation");
+    return 0;
+  }
+  return 1;
+}
+
+static int validate_expr_tree(Checker* checker, Node* node);
+static int validate_initializer_tree(Checker* checker, Node* node);
+
+static int validate_initializer_tree(Checker* checker, Node* node) {
+  Node* elt;
+  if (!node || checker->failed)
+    return 1;
+  if (node->kind != NODE_INITIALIZER)
+    return validate_expr_tree(checker, node);
+  for (elt = node->init.elements; elt; elt = elt->next) {
+    Node* des;
+    for (des = elt->init.designators; des; des = des->next) {
+      if (des->kind == NODE_SUBSCRIPT && des->e.lhs)
+        if (!validate_expr_tree(checker, des->e.lhs))
+          return 0;
+    }
+    if (!elt->init.value)
+      continue;
+    if (elt->init.value->kind == NODE_INITIALIZER &&
+        elt->init.value->type == NULL) {
+      if (!validate_initializer_tree(checker, elt->init.value))
+        return 0;
+    } else if (!validate_expr_tree(checker, elt->init.value)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int validate_expr_tree(Checker* checker, Node* node) {
+  Node* arg;
+  if (!node || checker->failed)
+    return 1;
+  if (node->conv_kind != SEM_CONV_NONE &&
+      node->conv_kind != SEM_CONV_VALUE &&
+      node->conv_kind != SEM_CONV_TRUTH) {
+    fail_node(checker, node,
+      "internal error: invalid conversion annotation in checked tree");
+    return 0;
+  }
+  if (node->conv_kind != SEM_CONV_NONE && !node->conv_type) {
+    fail_node(checker, node,
+      "internal error: conversion annotation has no target type");
+    return 0;
+  }
+  switch (node->kind) {
+  case NODE_BINARY: {
+    const char* op = node->sem_op;
+    if (op && (!strcmp(op, "logand") || !strcmp(op, "logor"))) {
+      if (!require_conversion(checker, node->e.lhs, SEM_CONV_TRUTH) ||
+          !require_conversion(checker, node->e.rhs, SEM_CONV_TRUTH))
+        return 0;
+    } else if (op && !strcmp(op, "comma")) {
+      if (!require_conversion(checker, node->e.rhs, SEM_CONV_VALUE))
+        return 0;
+    } else {
+      if (!node->op_type || !node->op_type->kind) {
+        fail_node(checker, node,
+          "internal error: missing binary operation type");
+        return 0;
+      }
+      if (!require_conversion(checker, node->e.lhs, SEM_CONV_VALUE) ||
+          !require_conversion(checker, node->e.rhs, SEM_CONV_VALUE))
+        return 0;
+    }
+    return validate_expr_tree(checker, node->e.lhs) &&
+      validate_expr_tree(checker, node->e.rhs);
+  }
+  case NODE_UNARY: {
+    const char* op = node->sem_op;
+    if (op && !strcmp(op, "lognot")) {
+      if (!require_conversion(checker, node->e.lhs, SEM_CONV_TRUTH))
+        return 0;
+    } else if (op && (!strcmp(op, "deref") || !strcmp(op, "pos") ||
+               !strcmp(op, "neg") || !strcmp(op, "bitnot"))) {
+      if (!require_conversion(checker, node->e.lhs, SEM_CONV_VALUE))
+        return 0;
+    } else if (op && (!strcmp(op, "inc") || !strcmp(op, "dec"))) {
+      if (!node->op_type || !node->op_type->kind) {
+        fail_node(checker, node,
+          "internal error: missing increment operation type");
+        return 0;
+      }
+    }
+    return validate_expr_tree(checker, node->e.lhs);
+  }
+  case NODE_POSTFIX:
+    if (!node->op_type || !node->op_type->kind) {
+      fail_node(checker, node,
+        "internal error: missing postfix operation type");
+      return 0;
+    }
+    return validate_expr_tree(checker, node->e.lhs);
+  case NODE_ASSIGN: {
+    if (!node->op_type || !node->op_type->kind) {
+      fail_node(checker, node,
+        "internal error: missing assignment operation type");
+      return 0;
+    }
+    if (!is_aggregate_sem(node->e.rhs ? node->e.rhs->type : NULL) &&
+        !require_conversion(checker, node->e.rhs, SEM_CONV_VALUE))
+      return 0;
+    return validate_expr_tree(checker, node->e.lhs) &&
+      validate_expr_tree(checker, node->e.rhs);
+  }
+  case NODE_TERNARY:
+    if (!require_conversion(checker, node->c.cond, SEM_CONV_TRUTH))
+      return 0;
+    if (!is_aggregate_sem(node->type)) {
+      if (!require_conversion(checker, node->c.ifnode, SEM_CONV_VALUE) ||
+          !require_conversion(checker, node->c.elnode, SEM_CONV_VALUE))
+        return 0;
+    }
+    return validate_expr_tree(checker, node->c.cond) &&
+      validate_expr_tree(checker, node->c.ifnode) &&
+      validate_expr_tree(checker, node->c.elnode);
+  case NODE_CALL:
+    if (node->sem_op && (!strcmp(node->sem_op, "qcc_atomic") ||
+        !strcmp(node->sem_op, "va_arg")))
+      break;
+    if (node->sem_op && !strcmp(node->sem_op, "call")) {
+      for (arg = node->f.args; arg; arg = arg->next) {
+        if (!is_aggregate_sem(arg->type) &&
+            !require_conversion(checker, arg, SEM_CONV_VALUE))
+          return 0;
+      }
+    }
+    if (!validate_expr_tree(checker, node->f.name))
+      return 0;
+    for (arg = node->f.args; arg; arg = arg->next)
+      if (!validate_expr_tree(checker, arg))
+        return 0;
+    break;
+  case NODE_SUBSCRIPT:
+    if (!require_conversion(checker, node->e.rhs, SEM_CONV_VALUE))
+      return 0;
+    return validate_expr_tree(checker, node->e.lhs) &&
+      validate_expr_tree(checker, node->e.rhs);
+  case NODE_TYPECAST:
+    if (!require_conversion(checker, node->e.lhs, SEM_CONV_VALUE))
+      return 0;
+    return validate_expr_tree(checker, node->e.lhs);
+  case NODE_INITIALIZER:
+    return validate_initializer_tree(checker, node);
+  case NODE_ACCESS:
+    return validate_expr_tree(checker, node->access.object);
+  case NODE_SIZEOF:
+    if (node->e.lhs)
+      return validate_expr_tree(checker, node->e.lhs);
+    break;
+  case NODE_IDENT:
+  case NODE_CONST:
+  case NODE_STRING:
+    break;
+  default:
+    break;
+  }
+  return 1;
+}
+
+static int validate_object_node(Checker* checker, Node* n) {
+  if (!n || n->kind != NODE_OBJECT || !n->decl.init)
+    return 1;
+  if (n->decl.init->kind == NODE_INITIALIZER &&
+      n->decl.init->type == NULL)
+    return validate_initializer_tree(checker, n->decl.init);
+  if (n->type && !is_aggregate_sem(n->type) &&
+      !require_conversion(checker, n->decl.init, SEM_CONV_VALUE))
+    return 0;
+  return validate_expr_tree(checker, n->decl.init);
+}
+
+static int validate_decl_tree(Checker* checker, Node* node);
+
+static int validate_stmt_tree(Checker* checker, Node* node) {
+  Node* n;
+  for (n = node; n && !checker->failed; n = n->next) {
+    switch (n->kind) {
+    case NODE_NULL:
+    case NODE_PROTOTYPE:
+      break;
+    case NODE_BLOCK:
+      if (!validate_stmt_tree(checker, n->c.ifnode))
+        return 0;
+      break;
+    case NODE_EXPR:
+      if (!validate_expr_tree(checker, n->c.cond))
+        return 0;
+      break;
+    case NODE_RETURN:
+      if (n->c.cond) {
+        if (n->type && !is_aggregate_sem(n->type) &&
+            !require_conversion(checker, n->c.cond, SEM_CONV_VALUE))
+          return 0;
+        if (!validate_expr_tree(checker, n->c.cond))
+          return 0;
+      }
+      break;
+    case NODE_IF:
+      if (!require_conversion(checker, n->c.cond, SEM_CONV_TRUTH) ||
+          !validate_expr_tree(checker, n->c.cond) ||
+          !validate_stmt_tree(checker, n->c.ifnode) ||
+          !validate_stmt_tree(checker, n->c.elnode))
+        return 0;
+      break;
+    case NODE_WHILE:
+    case NODE_DO:
+      if (!require_conversion(checker, n->c.cond, SEM_CONV_TRUTH) ||
+          !validate_expr_tree(checker, n->c.cond) ||
+          !validate_stmt_tree(checker, n->c.ifnode))
+        return 0;
+      break;
+    case NODE_SWITCH:
+      if (!n->op_type || !n->op_type->kind ||
+          !require_conversion(checker, n->c.cond, SEM_CONV_VALUE) ||
+          !validate_expr_tree(checker, n->c.cond) ||
+          !validate_stmt_tree(checker, n->c.ifnode))
+        return 0;
+      break;
+    case NODE_FOR:
+      if (n->loop.init) {
+        Node* init = n->loop.init;
+        if (init->kind == NODE_OBJECT || init->kind == NODE_PROTOTYPE ||
+            init->kind == NODE_FUNCTION) {
+          Node* d;
+          for (d = init; d && !checker->failed; d = d->next) {
+            if (d->kind != NODE_OBJECT)
+              break;
+            if (!validate_object_node(checker, d))
+              return 0;
+          }
+        } else if (!validate_expr_tree(checker, init)) {
+          return 0;
+        }
+      }
+      if (n->loop.cond &&
+          (!require_conversion(checker, n->loop.cond, SEM_CONV_TRUTH) ||
+           !validate_expr_tree(checker, n->loop.cond)))
+        return 0;
+      if (n->loop.step && !validate_expr_tree(checker, n->loop.step))
+        return 0;
+      if (!validate_stmt_tree(checker, n->loop.body))
+        return 0;
+      break;
+    case NODE_CASE:
+      if (n->c.cond && !validate_expr_tree(checker, n->c.cond))
+        return 0;
+      if (!validate_stmt_tree(checker, n->c.ifnode))
+        return 0;
+      break;
+    case NODE_DEFAULT:
+    case NODE_LABEL:
+      if (!validate_stmt_tree(checker, n->c.ifnode))
+        return 0;
+      break;
+    case NODE_BREAK:
+    case NODE_CONTINUE:
+    case NODE_GOTO:
+      break;
+    case NODE_OBJECT:
+      if (!validate_object_node(checker, n))
+        return 0;
+      break;
+    case NODE_TRANSLATION_UNIT:
+      if (!validate_decl_tree(checker, n->decl.body))
+        return 0;
+      break;
+    default:
+      break;
+    }
+  }
+  return 1;
+}
+
+static int validate_decl_tree(Checker* checker, Node* node) {
+  Node* n;
+  for (n = node; n && !checker->failed; n = n->next) {
+    if (n->kind == NODE_FUNCTION) {
+      if (n->decl.body && !validate_stmt_tree(checker, n->decl.body))
+        return 0;
+    } else if (n->kind == NODE_OBJECT) {
+      if (!validate_object_node(checker, n))
+        return 0;
+    } else if (n->kind == NODE_TRANSLATION_UNIT) {
+      if (!validate_decl_tree(checker, n->decl.body))
+        return 0;
+    } else if (!validate_stmt_tree(checker, n)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 int semantics_check(Unit* unit) {
   Checker checker;
   Node* items;
@@ -2713,6 +3026,8 @@ int semantics_check(Unit* unit) {
     : unit->tree;
 
   check_items(&checker, items);
+  if (!checker.failed && !validate_decl_tree(&checker, items))
+    return 1;
 
   /* labels resolve at the end of the unit: every body is known by then */
   if (!checker.failed)

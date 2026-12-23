@@ -5,7 +5,7 @@
 
 #include "qcc/parser.h"
 #include "qcc/error.h"
-#include "qcc/charlit.h"
+#include "qcc/literal.h"
 
 /*
  * Recursive descent over the classified preprocessing token sequence held by
@@ -655,60 +655,15 @@ static Node* parse_block(Parser* parser);
 static int parser_eval_const(Parser* parser, Node* node, int64_t* out);
 
 static int parser_string_init_count(const Token* tok) {
-  const char* p;
-  size_t len;
-  size_t i;
-  size_t end;
-  size_t out = 0;
+  DecodedString decoded;
+  int count;
   if (!tok || !tok->spelling)
     return -1;
-  p = tok->spelling;
-  len = strlen(p);
-  if (len > 0 && (p[0] == 'L' || p[0] == 'u' || p[0] == 'U')) {
-    p++;
-    len--;
-  }
-  if (len == 0 || p[0] != '"')
+  if (literal_decode_string(tok->spelling, &decoded) != LITERAL_OK)
     return -1;
-  i = 1;
-  end = len;
-  while (end > i && p[end - 1] != '"')
-    end--;
-  if (end <= i)
-    return -1;
-  end--; /* closing quote position */
-  while (i < end) {
-    if (p[i] == '\\' && i + 1 < end) {
-      if (p[i + 1] == 'u' && i + 5 < end) {
-        i += 6;
-        out++;
-        continue;
-      }
-      if (p[i + 1] == 'U' && i + 9 < end) {
-        i += 10;
-        out++;
-        continue;
-      }
-      i++;
-      if (p[i] >= '0' && p[i] <= '7') {
-        i++;
-        if (i < end && p[i] >= '0' && p[i] <= '7') i++;
-        if (i < end && p[i] >= '0' && p[i] <= '7') i++;
-      } else if (p[i] == 'x') {
-        i++;
-        while (i < end && ((p[i] >= '0' && p[i] <= '9') ||
-                           (p[i] >= 'a' && p[i] <= 'f') ||
-                           (p[i] >= 'A' && p[i] <= 'F')))
-          i++;
-      } else {
-        i++;
-      }
-    } else {
-      i++;
-    }
-    out++;
-  }
-  return (int)out + 1;
+  count = (int)decoded.units + 1;
+  literal_decoded_string_free(&decoded);
+  return count;
 }
 
 static Type* parser_infer_array_length(Parser* parser, Type* type, Node* init) {
@@ -843,104 +798,36 @@ static Type* parser_expr_type(Parser* parser, Node* node) {
   }
 }
 
-static int parser_eval_const(Parser* parser, Node* node, int64_t* out) {
-  if (!node || !out)
+static int parser_const_ident(void *ctx, const Node *node, int64_t *out) {
+  Parser *parser = (Parser *)ctx;
+  const Token *name = node ? node->ident.name : NULL;
+  Symbol *sym;
+  if (!parser || !name || !name->spelling)
     return -1;
-  switch (node->kind) {
-  case NODE_CONST: {
-    const Token* tok = node->v.value;
-    if (!tok || !tok->spelling)
-      return -1;
-    if (tok->cclass == TOKEN_CLASS_CHAR) {
-      return char_literal_eval(tok->spelling, out) == 0 ? 0 : -1;
-    }
-    if (tok->cclass != TOKEN_CLASS_NUMBER)
-      return -1;
-    const char* s = tok->spelling;
-    char* end = NULL;
-    unsigned long long u = strtoull(s, &end, 0);
-    if (end == s)
-      return -1;
-    while (*end == 'u' || *end == 'U' || *end == 'l' || *end == 'L')
-      end++;
-    if (*end)
-      return -1;
-    *out = (int64_t)u;
+  sym = scope_lookup(parser->tabref->current, (Token *)name);
+  if (sym && sym->is_enum_const) {
+    *out = (int64_t)sym->enum_value;
     return 0;
   }
-  case NODE_IDENT: {
-    const Token* name = node->ident.name;
-    Symbol* sym;
-    if (!parser || !name || !name->spelling)
-      return -1;
-    sym = scope_lookup(parser->tabref->current, (Token*)name);
-    if (sym && sym->is_enum_const) {
-      *out = (int64_t)sym->enum_value;
-      return 0;
-    }
+  return -1;
+}
+
+static const Type *parser_const_sizeof_type(void *ctx, const Node *node) {
+  Parser *parser = (Parser *)ctx;
+  if (!parser || !node || !node->e.lhs)
+    return NULL;
+  return parser_expr_type(parser, node->e.lhs);
+}
+
+static int parser_eval_const(Parser* parser, Node* node, int64_t* out) {
+  ConstResolver resolver;
+  if (!node || !out)
     return -1;
-  }
-  case NODE_SIZEOF:
-    if (node->operand_type) {
-      *out = node->operand_type->size;
-      return 0;
-    }
-    {
-      Type* type = parser_expr_type(parser, node->e.lhs);
-      if (type && type->size > 0) {
-        *out = type->size;
-        return 0;
-      }
-    }
-    return -1;
-  case NODE_UNARY: {
-    int64_t v;
-    const char* op = node->e.op ? node->e.op->spelling : NULL;
-    if (!op || parser_eval_const(parser, node->e.lhs, &v) != 0)
-      return -1;
-    if (!strcmp(op, "+")) { *out = v; return 0; }
-    if (!strcmp(op, "-")) { *out = -v; return 0; }
-    if (!strcmp(op, "~")) { *out = ~v; return 0; }
-    if (!strcmp(op, "!")) { *out = !v; return 0; }
-    return -1;
-  }
-  case NODE_TYPECAST:
-    return parser_eval_const(parser, node->e.lhs, out);
-  case NODE_BINARY: {
-    int64_t a, b;
-    const char* op = node->e.op ? node->e.op->spelling : NULL;
-    if (!op || parser_eval_const(parser, node->e.lhs, &a) != 0 ||
-        parser_eval_const(parser, node->e.rhs, &b) != 0)
-      return -1;
-    if (!strcmp(op, "+")) { *out = a + b; return 0; }
-    if (!strcmp(op, "-")) { *out = a - b; return 0; }
-    if (!strcmp(op, "*")) { *out = a * b; return 0; }
-    if (!strcmp(op, "/")) { if (!b) return -1; *out = a / b; return 0; }
-    if (!strcmp(op, "%")) { if (!b) return -1; *out = a % b; return 0; }
-    if (!strcmp(op, "&")) { *out = a & b; return 0; }
-    if (!strcmp(op, "|")) { *out = a | b; return 0; }
-    if (!strcmp(op, "^")) { *out = a ^ b; return 0; }
-    if (!strcmp(op, "<<")) { *out = a << (b & 63); return 0; }
-    if (!strcmp(op, ">>")) { *out = a >> (b & 63); return 0; }
-    if (!strcmp(op, "==")) { *out = a == b; return 0; }
-    if (!strcmp(op, "!=")) { *out = a != b; return 0; }
-    if (!strcmp(op, "<")) { *out = a < b; return 0; }
-    if (!strcmp(op, "<=")) { *out = a <= b; return 0; }
-    if (!strcmp(op, ">")) { *out = a > b; return 0; }
-    if (!strcmp(op, ">=")) { *out = a >= b; return 0; }
-    if (!strcmp(op, "&&")) { *out = a && b; return 0; }
-    if (!strcmp(op, "||")) { *out = a || b; return 0; }
-    return -1;
-  }
-  case NODE_TERNARY: {
-    int64_t c;
-    if (parser_eval_const(parser, node->c.cond, &c) != 0)
-      return -1;
-    return parser_eval_const(parser, c ? node->c.ifnode : node->c.elnode, out);
-  }
-  default:
-    return -1;
-  }
+  resolver.ctx = parser;
+  resolver.ident = parser_const_ident;
+  resolver.sizeof_type = parser_const_sizeof_type;
+  return const_eval_int(node, &resolver,
+    CONST_ALLOW_CASTS | CONST_TERNARY_SHORT, out, NULL) ? 0 : -1;
 }
 
 static int parse_declarator_ops(Parser* parser, int allow_abstract,

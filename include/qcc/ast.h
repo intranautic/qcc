@@ -167,7 +167,20 @@ struct node {
   int binding_id;        /* stable binding id, 0 when the node binds nothing */
   unsigned sem_flags;    /* SEM_* */
   const char* sem_op;    /* operator name, e.g. "add"; NULL when unused */
+  /* conversion trailers resolved by semantics: the value produced by this
+     node is converted to conv_type (or tested as a boolean).  op_type is
+     the C computation/common type for binary, compound assignment and
+     increment nodes.  All are borrowed type references. */
+  Type* conv_type;
+  Type* op_type;
+  unsigned char conv_kind; /* SEM_CONV_* */
 };
+
+typedef enum {
+  SEM_CONV_NONE = 0,
+  SEM_CONV_VALUE = 1, /* convert value to conv_type */
+  SEM_CONV_TRUTH = 2  /* convert value to 0/1 truth value */
+} SemConv;
 
 /* sem_flags bits */
 #define SEM_LVALUE     (1u << 0)  /* identifier designates an object */

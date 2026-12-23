@@ -1,16 +1,35 @@
 # Driver modes and toolchain
 
-`qcc` compiles a checked C translation unit through the low-level IR and SSA
-passes into QBE IL, then delegates assembly and linking to `qbe` and `cc`.
+`qcc` compiles each checked C translation unit through lower-level IR, SSA
+construction/verification, optimization and register placement into QBE IL,
+then delegates assembly and linking to `qbe` and `cc`.
+
+The native pipeline is:
+
+```
+scan -> preprocess -> classify/literal conversion -> parse -> semantics
+     -> AST lowering -> CFG + SSA verify -> optimize
+     -> CFG sort + SSA verify -> register placement + copy erasure
+     -> QBE IL -> qbe (amd64_sysv) -> cc
+```
 
 ## Modes
 
-* no mode flag and no `-o`: print the AST dump (unchanged default)
-* `-o FILE`: link an executable at `FILE`
-* `-S`: write assembly (`-o FILE` or `<basename>.s`)
-* `-c`: write an object file (`-o FILE` or `<basename>.o`)
-* `-E`: print the preprocessed token stream (`-o FILE` redirects it)
-* `--dump-ir`: print lowered IR (`-o FILE` redirects it)
+* default (no `-c`, `-S`, `-E`, dump or syntax-only flag): compile inputs and
+  link an executable (default `a.out`; `-o FILE` chooses the output). Multiple
+  source inputs are compiled independently to objects and linked once in
+  input order.
+* `-c`: write an object file (`-o FILE` or `<basename>.o`).
+* `-S`: write assembly (`-o FILE` or `<basename>.s`).
+* `-E`: print the preprocessed token stream (`-o FILE` redirects it).
+* `-fsyntax-only`: run through parsing and semantics checking without lowering
+  or emitting code.
+* `--dump-ast`: print the checked syntax tree after semantics (no lowering).
+* `--dump-ir`: print the lowered and optimized IR after `unit_lower()`
+  (`-o FILE` redirects it); register placement and QBE emission have not run.
+* `--keep-temps` / `-save-temps`: keep and report temporary directories;
+  `-v` traces external commands, `-###` prints the command plan without
+  building.
 
 `-I DIR` is repeatable and is searched before the default system directories
 (`/usr/local/include`, `/usr/include`, the multiarch include directory when
@@ -26,27 +45,52 @@ command-line order). `-include FILE` and `-imacros FILE` force-include a file
 or process only its macro definitions. Header lookup follows GCC order:
 quoted include directory, `-iquote`, `-I`, `-isystem`, standard system
 directories (unless `-nostdinc`), then `-idirafter`. `-l`/`-L`, `-pthread`,
-`-static`, `-shared`, `-pie`, `-rdynamic`, `-nostdlib`, `-nostartfiles`, and
-`-nodefaultlibs` are forwarded to the link command in input order.
+`-static`, `-shared`, `-pie`, `-rdynamic`, `-nostdlib`, `-nostartfiles`,
+`-nodefaultlibs`, `-Wl,...` and `-Xlinker` are forwarded to the link command
+in input order. `-Wa,...`/`-Xassembler` pass assembler arguments through
+`cc`; `-B DIR` selects QBE/prefix search paths; `-time` and
+`-pass-exit-codes` control timing output and exit status aggregation.
+
+GCC-specific frontend or pipeline options (C++/assembly inputs, other
+standards, `-Wp`, `-Xpreprocessor`, `-pipe`, `-specs=`, `--sysroot=`,
+`-g`/`-f`/`-m`/`-O`/`-W` families, etc.) select the installed `gcc` for the
+whole command; QCC AST/IR dumps require native mode. Run `qcc --help` for the
+full option list.
 
 ## Toolchain and temporary files
 
-The driver writes IL and assembly under a private `mkdtemp` directory beneath
-`$TMPDIR` (falling back to `/tmp`). It runs `qbe -t amd64_sysv -o <asm> <il>`,
-then `cc -c <asm> -o <obj>` for `-c` or `cc <asm> -o <exe>` for linking, using
-`fork` + `execvp` without a shell. `--keep-temps` keeps the temporary directory;
-otherwise it is removed on completion. A missing tool is reported as
+The driver writes IL as `<stem>.ssa` and assembly as `<stem>.s` under a
+private `mkdtemp` directory beneath `$TMPDIR` (falling back to `/tmp`). It
+runs `qbe -t amd64_sysv -o <asm> <il>`, then `cc -c <asm> -o <obj>` for `-c`
+or `cc <asm> -o <exe>` for linking, using `fork` + `execvp` without a shell.
+Register placement is finalized before emitting the IL; the placement is freed
+after emission. `--keep-temps` keeps the temporary directory; otherwise it is
+removed on completion. A missing tool is reported as
 `qcc: error: cannot run '<tool>': <reason>` and failed runs leave no output
 artifact.
 
 ## Supported subset
 
-The end-to-end path currently supports prototyped functions and calls, scalar
-integer types including `long long` and unsigned variants, pointers and
-address-of/deref, global and automatic/static storage, casts, blocks, `if`,
-`while`, `for`, `do`, `switch`/`case`/`default`, labels and `goto`, `break`,
-`continue`, `return` and expression statements. String literals and calls to
-declared external functions such as `puts` are supported. Floating point,
-aggregates, arrays, typedefs, variadics, VLA and inline assembly remain in the
-frontend/backend gap list. Resolved system headers still fail in the checker
-when they use constructs outside the supported subset.
+The native end-to-end path currently supports:
+
+* prototyped functions, calls, recursion, function pointers and variadic
+  functions/`stdarg` (`va_start`, `va_arg`, `va_end`);
+* scalar integer types including `long long`, (`un`)signed and `_Bool`,
+  enums, and `float`/`double` arithmetic and literals;
+* pointers, address-of/deref, pointer arithmetic, arrays and multidimensional
+  arrays, string and wide-string literals, structs/unions, bitfields,
+  designated initializers and aggregate assignment/pass/return;
+* typedefs, global and automatic/static storage, `_Thread_local`/`__thread`
+  TLS, casts and usual arithmetic/compound-assignment/inc-dec conversion
+  semantics;
+* blocks, `if`, `while`, `for`, `do`, `switch`/`case`/`default`, labels and
+  `goto`, `break`, `continue`, `return` and expression statements;
+* C11 atomics (`stdatomic.h`, `_Atomic`, atomic builtins) lowered to direct
+  operations/CAS loops or libatomic calls (the driver adds `-latomic` when
+  linking), plus pthread usage when `-pthread` is supplied.
+
+GNU inline `asm` statements are parsed and discarded as no-ops for header
+compatibility rather than emitted. Variable-length arrays, `long double`
+constants/conversions beyond the target profile, and other construct outside
+the subset produce frontend/lowering diagnostics; resolved system headers can
+still fail in the checker when they use unsupported constructs.

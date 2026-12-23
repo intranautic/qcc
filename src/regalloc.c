@@ -649,3 +649,86 @@ cleanup:
     regalloc_free(ra);
   return rc;
 }
+
+struct RegAllocPlacement {
+  size_t count;
+  IrFunction **functions;
+  RegAllocResult **results;
+};
+
+void regalloc_placement_free(RegAllocPlacement *placement) {
+  if (!placement)
+    return;
+  for (size_t i = 0; i < placement->count; i++)
+    regalloc_free(placement->results[i]);
+  free(placement->functions);
+  free(placement->results);
+  free(placement);
+}
+
+const RegAllocResult *regalloc_placement_for(const RegAllocPlacement *placement,
+                                             const IrFunction *function) {
+  if (!placement || !function)
+    return NULL;
+  for (size_t i = 0; i < placement->count; i++)
+    if (placement->functions[i] == function)
+      return placement->results[i];
+  return NULL;
+}
+
+int regalloc_finalize(IrModule *module, RegAllocPlacement **out) {
+  RegAllocPlacement *placement;
+  size_t count = 0;
+
+  if (!module || !out)
+    return -1;
+  *out = NULL;
+  for (IrFunction *f = module->first; f; f = f->next)
+    count++;
+  placement = qcc_calloc_array(1, sizeof(*placement));
+  if (!placement)
+    return -1;
+  placement->functions = qcc_calloc_array(count ? count : 1,
+    sizeof(*placement->functions));
+  placement->results = qcc_calloc_array(count ? count : 1,
+    sizeof(*placement->results));
+  if (!placement->functions || !placement->results) {
+    regalloc_placement_free(placement);
+    return -1;
+  }
+  for (IrFunction *f = module->first; f; f = f->next) {
+    RegAllocResult *ra = NULL;
+    if (regalloc_compute(f, 0, &ra) != 0 || !ra) {
+      regalloc_free(ra);
+      regalloc_placement_free(placement);
+      return -1;
+    }
+    for (IrBlock *b = f->first; b; b = b->next) {
+      IrInst *in = b->first;
+      while (in) {
+        IrInst *next = in->next;
+        if (in->op == IR_COPY && in->dest.temp && in->a.temp &&
+            ir_temp_type(in->dest.temp) == ir_temp_type(in->a.temp)) {
+          size_t d = ir_temp_id(in->dest.temp);
+          size_t s = ir_temp_id(in->a.temp);
+          if (d < ra->ntemps && s < ra->ntemps && d != s &&
+              ra->roots[d] == ra->roots[s]) {
+            IrValue src = { ir_temp_type(in->a.temp), in->a.temp, 0, NULL };
+            if (ir_replace_uses(f, in->dest.temp, src) != 0 ||
+                ir_erase_inst(b, in) != 0) {
+              regalloc_free(ra);
+              regalloc_placement_free(placement);
+              return -1;
+            }
+          }
+        }
+        in = next;
+      }
+    }
+    placement->functions[placement->count] = f;
+    placement->results[placement->count] = ra;
+    placement->count++;
+  }
+  *out = placement;
+  return 0;
+}

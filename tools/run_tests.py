@@ -85,13 +85,71 @@ class Frontend(unittest.TestCase):
         self.assertEqual(run("-h").stdout, help_result.stdout)
         for flag in ("-h, --help", "--version", "--dump-ast", "-fsyntax-only",
                      "-v", "-save-temps", "--dump-ir", "--keep-temps",
-                     "-c", "-S", "-E", "-I DIR", "-o FILE", "--"):
+                     "-c", "-S", "-E", "-I DIR", "-o FILE",
+                     "-fdiagnostics-show-caret", "-fno-diagnostics-show-caret",
+                     "-fdiagnostics-color[=WHEN]", "-fno-diagnostics-color",
+                     "--"):
             self.assertRegex(help_result.stdout, r"(?m)^  " + re.escape(flag) + r" +\S")
 
         invalid = run("--help=x")
         self.assertNotEqual(invalid.returncode, 0)
         self.assertEqual(invalid.stdout, "")
         self.assertEqual(invalid.stderr, help_result.stdout.splitlines(True)[0])
+
+    def test_diagnostics(self):
+        """Driver diagnostics show rendered source context by default."""
+        def run(src, *flags):
+            with tempfile.TemporaryDirectory() as tmp:
+                with open(os.path.join(tmp, CASE), "w", newline="") as handle:
+                    handle.write(src)
+                proc = subprocess.run(
+                    [QCC, *flags, CASE], cwd=tmp, capture_output=True,
+                    text=True, timeout=TIMEOUT,
+                )
+            return proc
+
+        # #line changes the reported path and line, while the caret points
+        # at the physical source line.
+        renamed = '#line 41 "renamed.c"\nint x = ;\n'
+        proc = run(renamed, "--dump-ast")
+        self.assertGreater(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(
+            proc.stderr,
+            "renamed.c:41:9: error: expected expression\n"
+            "int x = ;\n"
+            "        ^\n")
+
+        proc = run(renamed, "--dump-ast", "-fno-diagnostics-show-caret")
+        self.assertGreater(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(
+            proc.stderr, "renamed.c:41:9: error: expected expression\n")
+
+        proc = run(renamed, "--dump-ast", "-fdiagnostics-color=always")
+        self.assertGreater(proc.returncode, 0)
+        self.assertIn("\x1b[1;31m", proc.stderr)
+        self.assertIn("\x1b[0m", proc.stderr)
+        self.assertTrue(proc.stderr.endswith("\x1b[0m\n"))
+
+        proc = run(renamed, "--dump-ast", "-fdiagnostics-color=never")
+        self.assertGreater(proc.returncode, 0)
+        self.assertNotIn("\x1b[", proc.stderr)
+
+        # Preprocessor diagnostics share the same central rendering path.
+        proc = run("#error stop here\n", "--dump-ast")
+        self.assertGreater(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        lines = proc.stderr.splitlines()
+        self.assertEqual(lines[0],
+                         "case.c:1:2: error: stop here")
+        self.assertIn("#error stop here", lines)
+        self.assertIn(" ^", lines)
+
+        proc = run("int x;\n", "-fdiagnostics-color=sometimes")
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("usage: qcc", proc.stderr)
 
     def test_llir(self):
         if "QCC_BUILD_DIR" not in os.environ:

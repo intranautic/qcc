@@ -108,7 +108,6 @@ int lexer_classify(Lexer* lexer);
  * thing changed.  Returns 0 on success, a positive status for the first
  * located diagnostic and -1 on a programming error.
  */
-int literal_convert(Token** toks, size_t count, Source* source);
 
 /*
  * Check whether `text[0..n)` spells exactly one preprocessing token

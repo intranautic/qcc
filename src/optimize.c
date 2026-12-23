@@ -3,7 +3,6 @@
 #include "qcc/alloc.h"
 #include "qcc/cfg.h"
 #include "qcc/ssa.h"
-#include "qcc/regalloc.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -14,15 +13,6 @@
 /* ------------------------------------------------------------------ */
 /* Pass registry                                                       */
 /* ------------------------------------------------------------------ */
-
-struct OptContext {
-  IrModule *module;
-  IrFunction *function;
-  Cfg *cfg;
-  size_t *idom;
-  size_t mutations;
-  char error[256];
-};
 
 int opt_registry_init(Optreg *r) {
   if (!r)
@@ -42,9 +32,8 @@ void opt_registry_release(Optreg *r) {
   r->count = r->cap = 0;
 }
 
-static int registry_add_pass(Optreg *r, const char *name, optpass_t run,
-                             optpass_ctx_t run_ctx, unsigned flags) {
-  if (!r || !name || !*name || (!run && !run_ctx))
+static int registry_add_pass(Optreg *r, const char *name, optpass_t run) {
+  if (!r || !name || !*name || !run)
     return -1;
   if (opt_registry_find(r, name))
     return -1;
@@ -63,19 +52,12 @@ static int registry_add_pass(Optreg *r, const char *name, optpass_t run,
   if (!r->passes[r->count].name)
     return -1;
   r->passes[r->count].run = run;
-  r->passes[r->count].run_ctx = run_ctx;
-  r->passes[r->count].flags = flags;
   r->count++;
   return 0;
 }
 
 int opt_registry_add(Optreg *r, const char *name, optpass_t run) {
-  return registry_add_pass(r, name, run, NULL, 0);
-}
-
-int opt_registry_add_ctx(Optreg *r, const char *name, optpass_ctx_t run,
-                         unsigned flags) {
-  return registry_add_pass(r, name, NULL, run, flags);
+  return registry_add_pass(r, name, run);
 }
 
 const OptPass *opt_registry_find(const Optreg *r, const char *name) {
@@ -87,37 +69,25 @@ const OptPass *opt_registry_find(const Optreg *r, const char *name) {
   return NULL;
 }
 
-static int run_pass_entry(const OptPass *p, IrModule *m, size_t *mutations) {
-  OptContext *ctx;
+static int run_pass_entry(const OptPass *p, IrModule *m) {
   int status;
   if (!p || !m)
     return -1;
-  ctx = opt_context_create(m);
-  if (!ctx)
-    return -1;
-  status = p->run_ctx ? p->run_ctx(ctx) : p->run(m);
-  if (mutations)
-    *mutations += opt_context_mutations(ctx);
-  opt_context_destroy(ctx);
+  status = p->run(m);
   return status == 0 ? 0 : -1;
 }
 
 int opt_registry_run_pass_with(Optreg *r, IrModule *m, const char *name,
                                OptRunStats *stats) {
   const OptPass *p = opt_registry_find(r, name);
-  size_t mutations = 0;
   int status;
-  if (stats) {
+  if (stats)
     stats->executed = 0;
-    stats->mutations = 0;
-  }
   if (!p)
     return -1;
-  status = run_pass_entry(p, m, &mutations);
-  if (stats) {
+  status = run_pass_entry(p, m);
+  if (stats)
     stats->executed = 1;
-    stats->mutations = mutations;
-  }
   return status;
 }
 
@@ -128,73 +98,32 @@ int opt_registry_run_pass(Optreg *r, IrModule *m, const char *name) {
 int opt_registry_run_pipeline_with(Optreg *r, IrModule *m,
                                    const char *const *names, size_t count,
                                    OptRunStats *stats) {
-  size_t mutations = 0, executed = 0;
-  if (stats) {
+  size_t executed = 0;
+  if (stats)
     stats->executed = 0;
-    stats->mutations = 0;
-  }
   if (!r || !m || (count && !names))
     return -1;
   for (size_t i = 0; i < count; i++) {
     const OptPass *p = opt_registry_find(r, names[i]);
-    size_t mut = 0;
     int status;
     if (!p)
       return -1;
-    status = run_pass_entry(p, m, &mut);
+    status = run_pass_entry(p, m);
     executed++;
-    mutations += mut;
     if (status != 0) {
-      if (stats) {
+      if (stats)
         stats->executed = executed;
-        stats->mutations = mutations;
-      }
       return -1;
     }
   }
-  if (stats) {
+  if (stats)
     stats->executed = executed;
-    stats->mutations = mutations;
-  }
   return 0;
 }
 
 int opt_registry_run_pipeline(Optreg *r, IrModule *m,
                               const char *const *names, size_t count) {
   return opt_registry_run_pipeline_with(r, m, names, count, NULL);
-}
-
-int opt_pass_regalloc(IrModule *m) {
-  if (!m)
-    return -1;
-  for (IrFunction *f = m->first; f; f = f->next) {
-    RegAllocResult *ra = NULL;
-    if (regalloc_compute(f, 0, &ra) != 0 || !ra)
-      return -1;
-    for (IrBlock *b = f->first; b; b = b->next) {
-      IrInst *in = b->first;
-      while (in) {
-        IrInst *next = in->next;
-        if (in->op == IR_COPY && in->dest.temp && in->a.temp &&
-            ir_temp_type(in->dest.temp) == ir_temp_type(in->a.temp)) {
-          size_t d = ir_temp_id(in->dest.temp);
-          size_t s = ir_temp_id(in->a.temp);
-          if (d < ra->ntemps && s < ra->ntemps && d != s &&
-              ra->roots[d] == ra->roots[s]) {
-            IrValue src = { ir_temp_type(in->a.temp), in->a.temp, 0, NULL };
-            if (ir_replace_uses(f, in->dest.temp, src) != 0 ||
-                ir_erase_inst(b, in) != 0) {
-              regalloc_free(ra);
-              return -1;
-            }
-          }
-        }
-        in = next;
-      }
-    }
-    regalloc_free(ra);
-  }
-  return 0;
 }
 
 int opt_register_defaults(Optreg *r) {
@@ -207,7 +136,6 @@ int opt_register_defaults(Optreg *r) {
       opt_registry_add(r, "copyprop", opt_pass_copyprop) != 0 ||
       opt_registry_add(r, "loop-vectorize", opt_pass_loop_vectorize) != 0 ||
       opt_registry_add(r, "loop-unroll", opt_pass_loop_unroll) != 0 ||
-      opt_registry_add(r, "regalloc", opt_pass_regalloc) != 0 ||
       opt_registry_add(r, "dce", opt_pass_dce) != 0 ||
       opt_registry_add(r, "global-dce", opt_pass_global_dce) != 0)
     return -1;
@@ -219,7 +147,7 @@ int opt_run_default(IrModule *m) {
     "cfg-simplify", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "mem2reg", "constfold", "instcombine", "copyprop",
     "cfg-simplify", "constfold", "instcombine", "copyprop",
-    "dce", "loop-vectorize", "loop-unroll", "regalloc", "dce", "global-dce"
+    "dce", "loop-vectorize", "loop-unroll", "dce", "global-dce"
   };
   Optreg r;
   int status;
@@ -233,186 +161,6 @@ int opt_run_default(IrModule *m) {
     sizeof(pipeline) / sizeof(pipeline[0]));
   opt_registry_release(&r);
   return status;
-}
-
-/* ------------------------------------------------------------------ */
-/* Context-aware pass helpers                                          */
-/* ------------------------------------------------------------------ */
-
-OptContext *opt_context_create(IrModule *module) {
-  OptContext *ctx;
-  if (!module)
-    return NULL;
-  ctx = qcc_calloc_array(1, sizeof(*ctx));
-  if (!ctx)
-    return NULL;
-  ctx->module = module;
-  ctx->function = module->first;
-  return ctx;
-}
-
-void opt_context_invalidate_cfg(OptContext *ctx) {
-  if (!ctx)
-    return;
-  cfg_destroy(ctx->cfg);
-  ctx->cfg = NULL;
-  free(ctx->idom);
-  ctx->idom = NULL;
-}
-
-void opt_context_destroy(OptContext *ctx) {
-  if (!ctx)
-    return;
-  opt_context_invalidate_cfg(ctx);
-  free(ctx);
-}
-
-IrModule *opt_context_module(OptContext *ctx) {
-  return ctx ? ctx->module : NULL;
-}
-
-IrFunction *opt_context_function(OptContext *ctx) {
-  return ctx ? ctx->function : NULL;
-}
-
-int opt_context_set_function(OptContext *ctx, IrFunction *function) {
-  int found = 0;
-  if (!ctx || !function)
-    return -1;
-  for (IrFunction *f = ctx->module ? ctx->module->first : NULL; f;
-       f = f->next)
-    if (f == function) {
-      found = 1;
-      break;
-    }
-  if (!found)
-    return -1;
-  ctx->function = function;
-  opt_context_invalidate_cfg(ctx);
-  return 0;
-}
-
-int opt_context_cfg(OptContext *ctx, Cfg **cfg_out) {
-  if (!ctx || !cfg_out)
-    return -1;
-  *cfg_out = NULL;
-  if (!ctx->function)
-    return -1;
-  if (!ctx->cfg) {
-    if (cfg_create(ctx->function, &ctx->cfg) != 0)
-      return -1;
-  }
-  *cfg_out = ctx->cfg;
-  return 0;
-}
-
-int opt_context_idom(OptContext *ctx, const size_t **idom_out) {
-  Cfg *cfg = NULL;
-  if (!ctx || !idom_out)
-    return -1;
-  *idom_out = NULL;
-  if (opt_context_cfg(ctx, &cfg) != 0)
-    return -1;
-  if (!ctx->idom) {
-    if (cfg_dominators(cfg, &ctx->idom) != 0)
-      return -1;
-  }
-  *idom_out = ctx->idom;
-  return 0;
-}
-
-size_t opt_context_mutations(const OptContext *ctx) {
-  return ctx ? ctx->mutations : 0;
-}
-
-int opt_context_mark_changed(OptContext *ctx) {
-  if (!ctx)
-    return -1;
-  ctx->mutations++;
-  opt_context_invalidate_cfg(ctx);
-  return 0;
-}
-
-int opt_context_fail(OptContext *ctx, const char *message) {
-  if (ctx) {
-    if (message)
-      snprintf(ctx->error, sizeof(ctx->error), "%s", message);
-    else
-      ctx->error[0] = '\0';
-  }
-  return -1;
-}
-
-const char *opt_context_error(const OptContext *ctx) {
-  return ctx ? ctx->error : NULL;
-}
-
-static int ctx_mutated(OptContext *ctx) {
-  if (!ctx)
-    return -1;
-  ctx->mutations++;
-  opt_context_invalidate_cfg(ctx);
-  return 0;
-}
-
-int opt_ctx_split_block(OptContext *ctx, IrBlock *block, IrInst *at,
-                        IrBlock **out) {
-  if (ir_split_block(block, at, out) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_split_edge(OptContext *ctx, IrBlock *from, IrBlock *to,
-                       IrBlock **out) {
-  if (ir_split_edge(from, to, out) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_merge_blocks(OptContext *ctx, IrBlock *first, IrBlock *second) {
-  if (ir_merge_blocks(first, second) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_fold_jnz(OptContext *ctx, IrBlock *block, int condition) {
-  if (ir_fold_jnz(block, condition) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_erase_inst(OptContext *ctx, IrBlock *block, IrInst *inst) {
-  if (ir_erase_inst(block, inst) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_replace_inst(OptContext *ctx, IrBlock *block, IrInst *inst,
-                         IrValue value) {
-  if (ir_replace_inst(block, inst, value) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_block_remove(OptContext *ctx, IrFunction *function,
-                         IrBlock *block) {
-  if (ir_block_remove(function, block) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_phi_add_arg(OptContext *ctx, IrBlock *block, IrInst *phi,
-                        IrBlock *pred, IrValue value) {
-  if (ir_phi_add_arg(block, phi, pred, value) != 0)
-    return -1;
-  return ctx_mutated(ctx);
-}
-
-int opt_ctx_phi_remove_arg(OptContext *ctx, IrBlock *block, IrInst *phi,
-                           IrBlock *pred) {
-  if (ir_phi_remove_arg(block, phi, pred) != 0)
-    return -1;
-  return ctx_mutated(ctx);
 }
 
 /* ------------------------------------------------------------------ */
@@ -944,31 +692,7 @@ typedef struct MemSlot {
   IrType type;
   int used;
   int promotable;
-  int promote;
-  int remove_alloc;
-  IrInst **phi; /* indexed by CFG node index */
-  IrValue *stack;
-  size_t top, cap;
 } MemSlot;
-
-typedef struct BlockSet {
-  size_t *items;
-  size_t count;
-  size_t cap;
-} BlockSet;
-
-typedef struct MemCtx {
-  IrFunction *f;
-  Cfg *cfg;
-  size_t *idom;
-  BlockSet *df; /* sparse dominance frontier per block */
-  unsigned char *has_def;
-  unsigned char *in_work;
-  size_t *queue;
-  MemSlot *slots;
-  size_t nslots;
-  size_t nblocks;
-} MemCtx;
 
 static int slot_record_type(MemSlot *s, IrType type) {
   if (type != IR_W && type != IR_L && type != IR_PTR) {
@@ -1050,319 +774,54 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
   }
 }
 
-static int slot_push(MemSlot *s, IrValue v) {
-  if (s->top == s->cap) {
-    size_t cap = s->cap ? s->cap * 2 : 16;
-    IrValue *grown;
-    if (cap <= s->cap)
-      return -1;
-    grown = qcc_realloc_array(s->stack, cap, sizeof(*grown));
-    if (!grown)
-      return -1;
-    s->stack = grown;
-    s->cap = cap;
-  }
-  s->stack[s->top++] = v;
-  return 0;
-}
-
-static MemSlot *find_slot(MemCtx *ctx, const IrTemp *addr) {
-  if (!addr)
-    return NULL;
-  for (size_t i = 0; i < ctx->nslots; i++) {
-    if (ctx->slots[i].promote &&
-        ctx->slots[i].addr.temp == addr)
-      return &ctx->slots[i];
-  }
-  return NULL;
-}
-
-static int blockset_add(BlockSet *set, size_t value) {
-  for (size_t i = 0; i < set->count; i++)
-    if (set->items[i] == value)
-      return 0;
-  if (set->count == set->cap) {
-    size_t cap = set->cap ? set->cap * 2 : 4;
-    size_t *grown;
-    if (cap <= set->cap)
-      return -1;
-    grown = qcc_realloc_array(set->items, cap, sizeof(*grown));
-    if (!grown)
-      return -1;
-    set->items = grown;
-    set->cap = cap;
-  }
-  set->items[set->count++] = value;
-  return 0;
-}
-
-static int build_dominance_frontiers(MemCtx *ctx) {
-  size_t n = ctx->nblocks;
-  if (!n)
-    return -1;
-  ctx->df = qcc_calloc_array(n, sizeof(*ctx->df));
-  if (!ctx->df)
-    return -1;
-  for (size_t bi = 0; bi < n; bi++) {
-    const CfgNode *node = &ctx->cfg->nodes[bi];
-    size_t dom = ctx->idom[bi];
-    if (!node->reachable || dom == (size_t)-1)
-      continue;
-    for (size_t pi = 0; pi < node->npreds; pi++) {
-      size_t p = cfg_node_index(ctx->cfg, node->pred_list[pi]);
-      if (p == (size_t)-1 || !ctx->cfg->nodes[p].reachable)
-        continue;
-      size_t runner = p;
-      while (runner != dom) {
-        if (blockset_add(&ctx->df[runner], bi) != 0)
-          return -1;
-        if (runner == ctx->idom[runner] || ctx->idom[runner] == (size_t)-1)
-          break;
-        runner = ctx->idom[runner];
-      }
-    }
-  }
-  return 0;
-}
-
-static int insert_phis(MemCtx *ctx, MemSlot *slot) {
-  size_t n = ctx->nblocks;
-  unsigned char *has_def = ctx->has_def;
-  unsigned char *in_work = ctx->in_work;
-  size_t *queue = ctx->queue;
-  size_t head = 0, tail = 0;
-  if (!has_def || !in_work || !queue)
-    return -1;
-  memset(has_def, 0, n);
-  memset(in_work, 0, n);
-  slot->phi = qcc_calloc_array(n, sizeof(*slot->phi));
-  if (!slot->phi)
-    return -1;
-  for (size_t bi = 0; bi < n; bi++) {
-    IrBlock *b = ctx->cfg->nodes[bi].block;
-    if (!ctx->cfg->nodes[bi].reachable)
-      continue;
-    for (IrInst *in = b->first; in; in = in->next) {
-      if (in->op == IR_STORE && in->b.temp == slot->addr.temp) {
-        has_def[bi] = 1;
-        break;
-      }
-    }
-    if (has_def[bi] && !in_work[bi]) {
-      in_work[bi] = 1;
-      queue[tail++] = bi;
-    }
-  }
-  while (head < tail) {
-    size_t b = queue[head++];
-    BlockSet *set = &ctx->df[b];
-    for (size_t k = 0; k < set->count; k++) {
-      size_t y = set->items[k];
-      if (slot->phi[y])
-        continue;
-      IrValue dest = ir_temp(ctx->f, slot->type);
-      if (dest.type == IR_INVALID)
-        return -1;
-      slot->phi[y] = ir_phi_front(ctx->cfg->nodes[y].block, dest, 0, NULL);
-      if (!slot->phi[y])
-        return -1;
-      if (!in_work[y]) {
-        in_work[y] = 1;
-        queue[tail++] = y;
-      }
-    }
-  }
-  return 0;
-}
-
-static int rename_block(MemCtx *ctx, size_t bi, size_t **children,
-                        size_t *child_count) {
-  IrBlock *b = ctx->cfg->nodes[bi].block;
-  size_t nslots = ctx->nslots;
-  size_t *saved = qcc_malloc_array(nslots, sizeof(*saved));
-  if (!saved)
-    return -1;
-  for (size_t si = 0; si < nslots; si++) {
-    MemSlot *s = &ctx->slots[si];
-    if (!s->promote)
-      continue;
-    saved[si] = s->top;
-    if (s->phi[bi]) {
-      IrValue pv = {s->type, s->phi[bi]->dest.temp, 0, NULL};
-      if (slot_push(s, pv) != 0) { free(saved); return -1; }
-    }
-  }
-  IrInst *in = b->first;
-  while (in) {
-    IrInst *next = in->next;
-    if (in->op == IR_LOAD) {
-      MemSlot *s = find_slot(ctx, in->a.temp);
-      if (s) {
-        IrValue val = s->top ? s->stack[s->top - 1] : zero_of(s->type);
-        if (ir_replace_uses(ctx->f, in->dest.temp, val) != 0 ||
-            ir_erase_inst(b, in) != 0) {
-          free(saved);
-          return -1;
-        }
-      }
-    } else if (in->op == IR_STORE) {
-      MemSlot *s = find_slot(ctx, in->b.temp);
-      if (s) {
-        if (slot_push(s, in->a) != 0 ||
-            ir_erase_inst(b, in) != 0) {
-          free(saved);
-          return -1;
-        }
-      }
-    }
-    in = next;
-  }
-  for (CfgEdge *e = ctx->cfg->nodes[bi].succs; e; e = e->next) {
-    size_t si_idx = cfg_node_index(ctx->cfg, e->block);
-    if (si_idx == (size_t)-1)
-      continue;
-    for (size_t si = 0; si < nslots; si++) {
-      MemSlot *s = &ctx->slots[si];
-      if (!s->promote || !s->phi[si_idx])
-        continue;
-      IrValue val = s->top ? s->stack[s->top - 1] : zero_of(s->type);
-      if (ir_phi_add_arg(e->block, s->phi[si_idx], b, val) != 0) {
-        free(saved);
-        return -1;
-      }
-    }
-  }
-  for (size_t k = 0; k < child_count[bi]; k++) {
-    if (rename_block(ctx, children[bi][k], children, child_count) != 0) {
-      free(saved);
-      return -1;
-    }
-  }
-  for (size_t si = 0; si < nslots; si++)
-    if (ctx->slots[si].promote)
-      ctx->slots[si].top = saved[si];
-  free(saved);
-  return 0;
-}
-
 static int mem2reg_function(IrFunction *f) {
-  MemCtx ctx;
-  Cfg *cfg = NULL;
-  size_t nslots = 0;
+  size_t nslots = 0, nlist = 0, i = 0;
+  MemSlot *slots = NULL;
+  SsaSlot *list = NULL;
   int rc = -1;
 
-  memset(&ctx, 0, sizeof ctx);
-  if (cfg_create(f, &cfg) != 0)
-    return -1;
-  /* Promotion requires a fully reachable CFG; cfg-simplify runs first. */
-  if (cfg->reachable != cfg->count) {
-    cfg_destroy(cfg);
-    return 0;
-  }
-  ctx.f = f;
-  ctx.cfg = cfg;
-  ctx.nblocks = cfg->count;
-  if (cfg_dominators(cfg, &ctx.idom) != 0)
-    goto done;
   for (IrInst *in = f->first->first; in; in = in->next)
-    if (in->op == IR_ALLOC && in->dest.temp &&
-        in->dest.type == IR_PTR)
+    if (in->op == IR_ALLOC && in->dest.temp && in->dest.type == IR_PTR)
       nslots++;
-  if (!nslots) {
-    rc = 0;
-    goto done;
-  }
-  ctx.slots = qcc_calloc_array(nslots, sizeof(*ctx.slots));
-  if (!ctx.slots)
-    goto done;
-  size_t si = 0;
+  if (!nslots)
+    return 0;
+  slots = qcc_calloc_array(nslots, sizeof(*slots));
+  if (!slots)
+    return -1;
   for (IrInst *in = f->first->first; in; in = in->next) {
-    if (in->op == IR_ALLOC && in->dest.temp &&
-        in->dest.type == IR_PTR) {
-      ctx.slots[si].addr = in->dest;
-      ctx.slots[si].alloc = in;
-      si++;
+    if (in->op == IR_ALLOC && in->dest.temp && in->dest.type == IR_PTR) {
+      slots[i].addr = in->dest;
+      slots[i].alloc = in;
+      i++;
     }
   }
-  ctx.nslots = nslots;
-  for (si = 0; si < nslots; si++) {
-    MemSlot *s = &ctx.slots[si];
-    scan_slot(s, f);
-    if (s->promotable) {
-      if (!s->used)
-        s->remove_alloc = 1;
-      else if (s->type != IR_INVALID)
-        s->promote = 1;
-    }
-  }
-  if (build_dominance_frontiers(&ctx) != 0)
+  for (i = 0; i < nslots; i++)
+    scan_slot(&slots[i], f);
+  list = qcc_calloc_array(nslots, sizeof(*list));
+  if (!list)
     goto done;
-  ctx.has_def = qcc_calloc_array(ctx.nblocks, sizeof(*ctx.has_def));
-  ctx.in_work = qcc_calloc_array(ctx.nblocks, sizeof(*ctx.in_work));
-  ctx.queue = qcc_malloc_array(ctx.nblocks, sizeof(*ctx.queue));
-  if (!ctx.has_def || !ctx.in_work || !ctx.queue)
+  for (i = 0; i < nslots; i++) {
+    MemSlot *s = &slots[i];
+    if (!s->promotable)
+      continue;
+    if (!s->used) {
+      list[nlist].alloc = s->alloc;
+      list[nlist].type = IR_INVALID;
+      nlist++;
+    } else if (s->type != IR_INVALID) {
+      list[nlist].alloc = s->alloc;
+      list[nlist].type = s->type;
+      nlist++;
+    }
+  }
+  if (nlist &&
+      ssa_construct_function(f, list, nlist) != 0)
     goto done;
-  for (si = 0; si < nslots; si++) {
-    MemSlot *s = &ctx.slots[si];
-    if (s->promote && insert_phis(&ctx, s) != 0)
-      goto done;
-  }
-  {
-    size_t n = ctx.nblocks;
-    size_t **children = qcc_calloc_array(n, sizeof(*children));
-    size_t *child_count = qcc_calloc_array(n, sizeof(*child_count));
-    if (!children || !child_count) {
-      free(children); free(child_count);
-      goto done;
-    }
-    size_t entry = cfg_node_index(cfg, f->first);
-    int ok = 1;
-    for (size_t i = 0; i < n; i++) {
-      size_t p = ctx.idom[i];
-      if (i == entry || p == (size_t)-1 || p == i)
-        continue;
-      size_t new_count = child_count[p] + 1;
-      size_t *grown;
-      if (new_count <= child_count[p]) { ok = 0; break; }
-      grown = qcc_realloc_array(children[p], new_count, sizeof(*grown));
-      if (!grown) { ok = 0; break; }
-      children[p] = grown;
-      children[p][child_count[p]++] = i;
-    }
-    if (ok && rename_block(&ctx, entry, children, child_count) != 0)
-      ok = 0;
-    for (size_t i = 0; i < n; i++)
-      free(children[i]);
-    free(children);
-    free(child_count);
-    if (!ok)
-      goto done;
-  }
-  for (si = 0; si < nslots; si++) {
-    MemSlot *s = &ctx.slots[si];
-    if ((s->promote || s->remove_alloc) && s->alloc) {
-      if (ir_erase_inst(f->first, s->alloc) != 0)
-        goto done;
-      s->alloc = NULL;
-    }
-  }
   rc = 0;
+
 done:
-  for (size_t i = 0; i < ctx.nslots; i++) {
-    free(ctx.slots[i].phi);
-    free(ctx.slots[i].stack);
-  }
-  free(ctx.slots);
-  if (ctx.df) {
-    for (size_t i = 0; i < ctx.nblocks; i++)
-      free(ctx.df[i].items);
-  }
-  free(ctx.df);
-  free(ctx.has_def);
-  free(ctx.in_work);
-  free(ctx.queue);
-  free(ctx.idom);
-  cfg_destroy(cfg);
+  free(list);
+  free(slots);
   return rc;
 }
 

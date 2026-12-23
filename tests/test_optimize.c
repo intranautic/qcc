@@ -604,143 +604,35 @@ static void test_cfg_mutations(void) {
   ir_module_destroy(m);
 }
 
-static void test_opt_context_api(void) {
+
+static void test_execution_stats(void) {
   IrModule *m = ir_module_new();
-  IrFunction *f1 = ir_function(m, "f1", IR_W);
-  IrBlock *e1 = ir_block(f1, "e1");
-  IrFunction *f2 = ir_function(m, "f2", IR_W);
-  IrBlock *e2 = ir_block(f2, "e2");
-  IrFunction *work = ir_function(m, "work", IR_W);
-  IrBlock *e = ir_block(work, "e"), *a = ir_block(work, "a");
-  IrBlock *b = ir_block(work, "b"), *join = ir_block(work, "join");
-  IrValue t = ir_temp(work, IR_W), pv = ir_temp(work, IR_W);
-  assert(ir_ret(e1, ir_imm(IR_W, 0)) == 0);
-  assert(ir_ret(e2, ir_imm(IR_W, 1)) == 0);
-  assert(ir_jnz(e, ir_imm(IR_W, 1), a, b) == 0);
-  assert(ir_append(a, IR_COPY, t, ir_imm(IR_W, 1), ir_none()) == 0);
-  assert(ir_jmp(a, join) == 0);
-  assert(ir_jmp(b, join) == 0);
-  IrInst *phi = ir_phi_front(join, pv, 0, NULL);
-  assert(phi != NULL);
-  assert(ir_ret(join, ir_imm(IR_W, 0)) == 0);
-
-  OptContext *ctx = opt_context_create(m);
-  assert(ctx != NULL);
-  assert(opt_context_module(ctx) == m);
-  assert(opt_context_function(ctx) == f1);
-  Cfg *cfg = NULL;
-  const size_t *idom = NULL;
-  assert(opt_context_cfg(ctx, &cfg) == 0);
-  assert(cfg && cfg->function == f1);
-  assert(opt_context_idom(ctx, &idom) == 0);
-  assert(idom != NULL);
-  assert(opt_context_set_function(ctx, f2) == 0);
-  assert(opt_context_function(ctx) == f2);
-  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->function == f2);
-  IrModule *other = ir_module_new();
-  IrFunction *foreign = ir_function(other, "foreign", IR_W);
-  assert(opt_context_set_function(ctx, foreign) < 0);
-  assert(opt_context_function(ctx) == f2);
-  ir_module_destroy(other);
-  assert(opt_context_set_function(ctx, work) == 0);
-
-  assert(opt_context_mutations(ctx) == 0);
-  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->count == 4);
-  IrBlock *sp = NULL;
-  assert(opt_ctx_split_edge(ctx, a, join, &sp) == 0);
-  assert(opt_context_mutations(ctx) == 1);
-  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->count == 5);
-  assert(opt_ctx_merge_blocks(ctx, a, sp) == 0);
-  assert(opt_context_mutations(ctx) == 2);
-  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->count == 4);
-  assert(opt_ctx_phi_add_arg(ctx, join, phi, a, ir_imm(IR_W, 2)) == 0);
-  assert(opt_context_mutations(ctx) == 3);
-  assert(opt_ctx_phi_remove_arg(ctx, join, phi, a) == 0);
-  assert(opt_context_mutations(ctx) == 4);
-  assert(opt_ctx_erase_inst(ctx, a, a->first) == 0);
-  assert(opt_context_mutations(ctx) == 5);
-  assert(a->first == NULL);
-  IrBlock *scratch = ir_block(work, "scratch");
-  IrValue u = ir_temp(work, IR_W);
-  assert(ir_append(scratch, IR_COPY, u, ir_imm(IR_W, 3), ir_none()) == 0);
-  assert(opt_ctx_replace_inst(ctx, scratch, scratch->first,
-           ir_imm(IR_W, 7)) == 0);
-  assert(opt_context_mutations(ctx) == 6);
-  assert(scratch->first == NULL);
-  assert(opt_ctx_block_remove(ctx, work, scratch) == 0);
-  assert(opt_context_mutations(ctx) == 7);
-  assert(opt_ctx_fold_jnz(ctx, e, 1) == 0);
-  assert(opt_context_mutations(ctx) == 8);
-  assert(e->term == IR_JMP && e->target == a);
-  assert(opt_ctx_block_remove(ctx, work, b) == 0);
-  assert(opt_context_mutations(ctx) == 9);
-  IrBlock *sp2 = NULL;
-  assert(opt_ctx_split_block(ctx, a, NULL, &sp2) == 0);
-  assert(opt_context_mutations(ctx) == 10);
-  assert(a->term == IR_JMP && a->target == sp2);
-  assert(sp2 && sp2->term == IR_JMP && sp2->target == join);
-  assert(opt_context_mark_changed(ctx) == 0);
-  assert(opt_context_mutations(ctx) == 11);
-  assert(opt_context_cfg(ctx, &cfg) == 0 && cfg->function == work);
-  assert(opt_context_fail(ctx, "boom") == -1);
-  assert(strcmp(opt_context_error(ctx), "boom") == 0);
-  opt_context_destroy(ctx);
-  ir_module_destroy(m);
-}
-
-static int ctx_count;
-static int ctx_analysis(OptContext *ctx) {
-  assert(opt_context_module(ctx) != NULL);
-  ctx_count++;
-  return 0;
-}
-static int ctx_mutate(OptContext *ctx) {
-  ctx_count++;
-  return opt_context_mark_changed(ctx);
-}
-static int ctx_fail(OptContext *ctx) {
-  ctx_count++;
-  return opt_context_fail(ctx, "ctx failed");
-}
-
-static void test_ctx_pass_registry(void) {
-  IrModule *m = ir_module_new();
-  IrFunction *f = ir_function(m, "f", IR_W);
+  IrFunction *f = ir_function(m, "stats", IR_W);
   IrBlock *entry = ir_block(f, "entry");
   Optreg r;
   OptRunStats stats;
-  const char *names[] = { "analysis", "mutate", "legacy" };
-  const char *fail_names[] = { "analysis", "fail", "analysis" };
+  const char *pipe[] = { "a", "b" };
+  const char *fail_pipe[] = { "a", "bad", "b" };
   assert(ir_ret(entry, ir_imm(IR_W, 0)) == 0);
   assert(opt_registry_init(&r) == 0);
-  assert(opt_registry_add_ctx(&r, "analysis", ctx_analysis,
-    OPT_PASS_ANALYSIS) == 0);
-  assert(opt_registry_add_ctx(&r, "mutate", ctx_mutate,
-    OPT_PASS_MUTATES_CFG) == 0);
-  assert(opt_registry_add(&r, "legacy", pass_a) == 0);
-  assert(opt_registry_add_ctx(&r, "fail", ctx_fail, 0) == 0);
-  const OptPass *p = opt_registry_find(&r, "mutate");
-  assert(p && p->run_ctx == ctx_mutate && p->flags == OPT_PASS_MUTATES_CFG);
-  assert(opt_registry_add_ctx(&r, "mutate", ctx_analysis, 0) < 0);
-  assert(opt_registry_add_ctx(&r, "bad", NULL, 0) < 0);
+  assert(opt_registry_add(&r, "a", pass_a) == 0);
+  assert(opt_registry_add(&r, "b", pass_b) == 0);
+  assert(opt_registry_add(&r, "bad", pass_fail) == 0);
 
-  ctx_count = 0;
-  assert(opt_registry_run_pass_with(&r, m, "analysis", &stats) == 0);
-  assert(stats.executed == 1 && stats.mutations == 0 && ctx_count == 1);
-  assert(opt_registry_run_pass_with(&r, m, "mutate", &stats) == 0);
-  assert(stats.executed == 1 && stats.mutations == 1 && ctx_count == 2);
+  stats.executed = 99;
+  log_count = 0;
+  assert(opt_registry_run_pass_with(&r, m, "a", &stats) == 0);
+  assert(stats.executed == 1 && log_count == 1 && log_calls[0] == 1);
   assert(opt_registry_run_pass_with(&r, m, "missing", &stats) < 0);
-  assert(stats.executed == 0 && stats.mutations == 0);
+  assert(stats.executed == 0);
 
   log_count = 0;
-  ctx_count = 0;
-  assert(opt_registry_run_pipeline_with(&r, m, names, 3, &stats) == 0);
-  assert(stats.executed == 3 && stats.mutations == 1);
-  assert(ctx_count == 2 && log_count == 1);
-  assert(opt_registry_run_pipeline_with(&r, m, fail_names, 3, &stats) < 0);
-  assert(stats.executed == 2 && stats.mutations == 0);
+  assert(opt_registry_run_pipeline_with(&r, m, pipe, 2, &stats) == 0);
+  assert(stats.executed == 2 && log_count == 2);
+  assert(log_calls[0] == 1 && log_calls[1] == 2);
+  assert(opt_registry_run_pipeline_with(&r, m, fail_pipe, 3, &stats) < 0);
+  assert(stats.executed == 2 && log_count == 3);
   opt_registry_release(&r);
-  assert(r.passes == NULL && r.count == 0);
   ir_module_destroy(m);
 }
 
@@ -873,6 +765,7 @@ static void test_regalloc_pass_and_emitter(void) {
   IrBlock *entry = ir_block(f, "entry");
   IrValue p, t1, copyv, t2;
   RegAllocResult *ra = NULL;
+  RegAllocPlacement *placement = NULL;
   char *buf = NULL;
   size_t len = 0;
   FILE *out;
@@ -888,19 +781,48 @@ static void test_regalloc_pass_and_emitter(void) {
   assert(ra->roots[ir_temp_id(copyv.temp)] == ra->roots[ir_temp_id(t1.temp)]);
   regalloc_free(ra);
 
-  out = open_memstream(&buf, &len);
-  assert(out != NULL);
-  assert(ir_emit_qbe(m, out) == 0);
-  assert(fclose(out) == 0);
-  /* The emitter uses class-tagged virtual register names. */
-  assert(strstr(buf, "rw0") != NULL || strstr(buf, "rw1") != NULL);
-  free(buf);
-
-  assert(opt_pass_regalloc(m) == 0);
+  assert(regalloc_finalize(m, &placement) == 0);
+  assert(placement != NULL);
+  assert(regalloc_placement_for(placement, f) != NULL);
+  assert(regalloc_placement_for(placement, NULL) == NULL);
   assert(ssa_verify(m) == 0);
   buf = dump_module(m);
   assert(strstr(buf, "copy") == NULL);
   free(buf);
+
+  out = open_memstream(&buf, &len);
+  assert(out != NULL);
+  assert(ir_emit_qbe(m, placement, out) == 0);
+  assert(fclose(out) == 0);
+  /* The emitter uses class-tagged virtual register names. */
+  assert(strstr(buf, "rw0") != NULL || strstr(buf, "rw1") != NULL);
+  free(buf);
+  regalloc_placement_free(placement);
+  ir_module_destroy(m);
+}
+
+static void test_ssa_construct_refuses_unreachable(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "cold", IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  IrBlock *dead = ir_block(f, "dead");
+  IrValue slot = ir_temp(f, IR_PTR);
+  IrValue value = ir_imm(IR_W, 7);
+  IrValue loaded = ir_temp(f, IR_W);
+  IrInst *alloc;
+  SsaSlot promote;
+
+  assert(ir_alloc(entry, slot, 4) == 0);
+  assert(ir_store(entry, value, slot) == 0);
+  assert(ir_load(entry, loaded, slot) == 0);
+  assert(ir_ret(entry, loaded) == 0);
+  assert(ir_ret(dead, ir_imm(IR_W, 0)) == 0);
+  alloc = entry->first;
+  assert(alloc && alloc->op == IR_ALLOC);
+  promote.alloc = alloc;
+  promote.type = IR_W;
+  assert(ssa_construct_function(f, &promote, 1) == 0);
+  assert(entry->first == alloc);
   ir_module_destroy(m);
 }
 
@@ -914,12 +836,12 @@ int main(void) {
   test_cfg_simplify();
   test_mem2reg();
   test_mem2reg_escape();
+  test_ssa_construct_refuses_unreachable();
   test_ssa_dominance();
   test_mutation_helpers();
   test_cfg_queries_and_critical_edges();
   test_cfg_mutations();
-  test_opt_context_api();
-  test_ctx_pass_registry();
+  test_execution_stats();
   test_checked_allocations();
   test_large_cfg_and_sparse_frontiers();
   test_regalloc_classes_and_interference();

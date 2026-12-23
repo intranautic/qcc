@@ -3,6 +3,7 @@
 #include <ctype.h>
 
 #include "qcc/lexer.h"
+#include "qcc/literal.h"
 #include "qcc/logger.h"
 #include "qcc/keyword.h"
 #include "qcc/unicode.h"
@@ -262,56 +263,6 @@ static Token* lexer_identifier(Source* source) {
     .line = source->line,
     .value.ident = strndup(origin, source->cursor-origin)
   });
-}
-
-static Token* lexer_charconst(Source* source, encoding_t encoding) {
-  char* origin = source->cursor;
-  source->cursor++; // skip opening quote
-  
-  Token* tok = INIT_ALLOC(Token, {
-    .kind = TOKEN_LCHAR,
-    .loc = origin,
-    .line = source->line,
-    .value.i = 0
-  });
-
-  if (*source->cursor == '\'') {
-    logger_fatal(-1, "Empty character constant %s:%d\n", 
-      source->path, source->line);
-  }
-
-  if (*source->cursor == '\\') {
-    source->cursor++;
-    switch (*source->cursor) {
-      case 'n': tok->value.i = '\n'; break;
-      case 't': tok->value.i = '\t'; break;
-      case 'v': tok->value.i = '\v'; break;
-      case 'b': tok->value.i = '\b'; break;
-      case 'r': tok->value.i = '\r'; break;
-      case 'f': tok->value.i = '\f'; break;
-      case 'a': tok->value.i = '\a'; break;
-      case '\\': tok->value.i = '\\'; break;
-      case '?': tok->value.i = '\?'; break;
-      case '\'': tok->value.i = '\''; break;
-      case '\"': tok->value.i = '\"'; break;
-      case '0': tok->value.i = '\0'; break;
-      default:
-        logger_fatal(-1, "Invalid escape sequence %s:%d\n",
-          source->path, source->line);
-    }
-    source->cursor++;
-  } else {
-    tok->value.i = *source->cursor++;
-  }
-
-  if (*source->cursor != '\'') {
-    logger_fatal(-1, "Unterminated character constant %s:%d\n",
-      source->path, source->line);
-  }
-  
-  source->cursor++; // skip closing quote
-  tok->length = source->cursor - origin;
-  return tok;
 }
 
 static Token* lexer_strconst(Source* source, encoding_t encoding) {

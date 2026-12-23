@@ -332,27 +332,26 @@ static int emit_terminator(QbeModule *qm, QbeFunc *qf, Emit *e, IrBlock *b) {
   return -1;
 }
 
-static int finish_function(Emit *e, RegAllocResult *ra, int status) {
-  regalloc_free(ra);
+static int finish_function(Emit *e, int status) {
   free(e->names);
   e->names = NULL;
   e->ntemps = 0;
   return status;
 }
 
-static int emit_function(QbeModule *qm, IrFunction *f, Emit *e) {
+static int emit_function(QbeModule *qm, IrFunction *f,
+                         const RegAllocPlacement *placement, Emit *e) {
   static const char *const prefixes[4] = { "rw", "rl", "rs", "rd" };
   QbeFunc *qf;
   IrBlock *b;
   IrParam *p;
   size_t nt = ir_temp_id_limit(f);
-  RegAllocResult *ra = NULL;
-  int have_ra = regalloc_compute(f, 0, &ra) == 0 && ra != NULL;
+  const RegAllocResult *ra = regalloc_placement_for(placement, f);
+  int have_ra = ra != NULL;
 
   e->ntemps = nt;
   e->names = nt ? (char (*)[32])qcc_calloc_array(nt, sizeof *e->names) : NULL;
   if (nt && !e->names) {
-    regalloc_free(ra);
     e->ntemps = 0;
     return -1;
   }
@@ -368,22 +367,22 @@ static int emit_function(QbeModule *qm, IrFunction *f, Emit *e) {
   qf = qbe_func(qm, f->name, f->result == IR_VOID ? NULL : qbe_of(f->result),
     f->exported);
   if (!qf)
-    return finish_function(e, ra, -1);
+    return finish_function(e, -1);
   for (p = f->params; p; p = p->next)
     if (qbe_func_param(qm, qf, qbe_of(p->type), temp_name(e, p->value)) != 0)
-      return finish_function(e, ra, -1);
+      return finish_function(e, -1);
   if (f->variadic && qbe_func_variadic(qm, qf) != 0)
-    return finish_function(e, ra, -1);
+    return finish_function(e, -1);
   for (b = f->first; b; b = b->next) {
     if (!qbe_block(qm, qf, b->name))
-      return finish_function(e, ra, -1);
+      return finish_function(e, -1);
     for (IrInst *i = b->first; i; i = i->next)
       if (emit_inst(qm, qf, e, i) != 0)
-        return finish_function(e, ra, -1);
+        return finish_function(e, -1);
     if (emit_terminator(qm, qf, e, b) != 0)
-      return finish_function(e, ra, -1);
+      return finish_function(e, -1);
   }
-  return finish_function(e, ra, 0);
+  return finish_function(e, 0);
 }
 
 static int emit_data(QbeModule *qm, IrData *d) {
@@ -444,7 +443,8 @@ static int emit_data(QbeModule *qm, IrData *d) {
   return 0;
 }
 
-int ir_emit_qbe(const IrModule *m, FILE *out) {
+int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
+                FILE *out) {
   QbeModule *qm;
   Emit e = { NULL, 0, 0 };
 
@@ -462,7 +462,7 @@ int ir_emit_qbe(const IrModule *m, FILE *out) {
     }
   }
   for (IrFunction *f = m->first; f; f = f->next) {
-    if (emit_function(qm, f, &e) != 0) {
+    if (emit_function(qm, f, placement, &e) != 0) {
       if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
       free(e.aux_names);
       qbe_module_destroy(qm);

@@ -23,4 +23,13 @@ int regalloc_compute(const IrFunction *f, size_t max_regs,
                      RegAllocResult **out);
 void regalloc_free(RegAllocResult *result);
 
+/* Opaque placement for every function in a module.  Finalization computes
+ * register placement and erases copies whose endpoints share a root, so the
+ * emitter consumes the exact IR it was computed for. */
+typedef struct RegAllocPlacement RegAllocPlacement;
+int regalloc_finalize(IrModule *module, RegAllocPlacement **out);
+void regalloc_placement_free(RegAllocPlacement *placement);
+const RegAllocResult *regalloc_placement_for(const RegAllocPlacement *placement,
+                                             const IrFunction *function);
+
 #endif /* QCC_REGALLOC_H */

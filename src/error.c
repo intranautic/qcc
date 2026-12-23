@@ -23,6 +23,9 @@ static const char* source_report_path(const Source* source) {
 /* opt-in source-context rendering, off by default */
 static bool g_render = false;
 
+/* auto: color only on a terminal; overrides let the driver select */
+static QccErrorColor g_color_mode = QCC_ERROR_COLOR_AUTO;
+
 void qcc_error_render(bool enable) {
   g_render = enable;
 }
@@ -31,19 +34,31 @@ bool qcc_error_render_enabled(void) {
   return g_render;
 }
 
+void qcc_error_set_color_mode(QccErrorColor mode) {
+  g_color_mode = mode;
+}
+
+QccErrorColor qcc_error_color_mode(void) {
+  return g_color_mode;
+}
+
 /* tab stop width used when measuring and echoing source lines */
 #define RENDER_TAB_WIDTH 8
 
 /*
- * Color reaches only the caret line of the opt-in rendering, and only on
- * a terminal: NO_COLOR of any value disables it and a dumb TERM has no
- * escape sequences.  An unset TERM keeps color available, like gcc.
+ * Color reaches only the caret line of the opt-in rendering.  In auto
+ * mode it is limited to a terminal: NO_COLOR of any value disables it and
+ * a dumb TERM has no escape sequences.  An unset TERM keeps color
+ * available, like gcc.  Explicit always/never modes from the driver
+ * override the environment and terminal detection.
  */
 static bool render_color(void) {
   const char* term;
 
-  if (!g_render)
+  if (!g_render || g_color_mode == QCC_ERROR_COLOR_NEVER)
     return false;
+  if (g_color_mode == QCC_ERROR_COLOR_ALWAYS)
+    return true;
   if (getenv("NO_COLOR"))
     return false;
   term = getenv("TERM");
@@ -159,12 +174,13 @@ static char* render_read_file(const char* path, size_t* size) {
 
 /*
  * Length of `token`'s physical span when it lies on `line`, else 0.  A
- * #line rename shifts the reported line but not the physical span; refuse
- * to underline anything they no longer agree on.
+ * #line rename shifts the reported line but not the physical span; accept
+ * the token only when its physical line maps back to the reported line.
  */
 static int render_token_span(Source* source, const Token* token, int line) {
   int span_line = 1;
   int span_column = 1;
+  long long expected;
   size_t span;
 
   if (!source || !token || token->origin != source || !source->contents)
@@ -172,7 +188,8 @@ static int render_token_span(Source* source, const Token* token, int line) {
   if (token->phys_end <= token->phys_start || token->phys_start >= source->size)
     return 0;
   source_position(source, token->phys_start, &span_line, &span_column);
-  if (span_line != line || span_column != token->column)
+  expected = (long long)span_line + source->line_delta;
+  if (expected != (long long)line || span_column != token->column)
     return 0;
   span = token->phys_end - token->phys_start;
   if (token->phys_end > source->size)
@@ -193,6 +210,7 @@ static void render_context(Source* source, const char* path, int line,
   size_t size = 0;
   long length = -1;
   bool color;
+  int physical_line = line;
   int pad;
   int width;
   int i;
@@ -200,15 +218,17 @@ static void render_context(Source* source, const char* path, int line,
   if (line < 1 || column < 1)
     return;
   if (source) {
-    if (source->line_name || source->line_delta != 0)
-      return; /* a #line rename: the reported line is not a physical one */
+    long long mapped = (long long)line - source->line_delta;
+    if (mapped < 1 || mapped > INT_MAX)
+      return; /* a #line directive mapped this outside the file */
+    physical_line = (int)mapped;
     if (source->contents) {
-      length = render_find_line(source->contents, source->size, line,
+      length = render_find_line(source->contents, source->size, physical_line,
                                 &line_text);
     } else if (source->path) {
       heap = render_read_file(source->path, &size);
       if (heap)
-        length = render_find_line(heap, size, line, &line_text);
+        length = render_find_line(heap, size, physical_line, &line_text);
     }
   } else if (path && strcmp(path, "<unknown>") != 0) {
     heap = render_read_file(path, &size);
@@ -281,6 +301,31 @@ int qcc_error_source(Source* source, int line, int column,
   return status;
 }
 
+/* map a physical source line through any active #line adjustment */
+static int source_logical_line(const Source* source, int physical_line) {
+  long long line = (long long)physical_line +
+                   (source ? source->line_delta : 0);
+  if (line < INT_MIN || line > INT_MAX)
+    return physical_line;
+  return (int)line;
+}
+
+/*
+ * Legacy entry point used by the preprocessor, lexer and lowering.  Its
+ * position is physical, so report it through any #line mapping before
+ * sharing the central located-diagnostic path (and its rendering).
+ */
+int source_error(Source* source, int line, int column, const char* fmt, ...) {
+  va_list args;
+  int status;
+
+  va_start(args, fmt);
+  status = error_emit(source, QCC_ERROR_PATH(source),
+                      source_logical_line(source, line), column, 0, fmt, args);
+  va_end(args);
+  return status;
+}
+
 int qcc_error_token(Source* source, const Token* token, const char* fmt, ...) {
   va_list args;
   int status;
@@ -325,6 +370,7 @@ int qcc_error_eof(Source* source, const char* fmt, ...) {
   int column = 1;
 
   qcc_error_eof_position(source, &line, &column);
+  line = source_logical_line(source, line);
 
   va_start(args, fmt);
   status = error_emit(source, QCC_ERROR_PATH(source), line, column, 0, fmt,

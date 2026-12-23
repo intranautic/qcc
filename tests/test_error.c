@@ -287,6 +287,74 @@ int main(void) {
   assert(strcmp(text, expected) == 0);
   free(text);
 
+  /* an explicit always mode colors even off a terminal and over NO_COLOR */
+  assert(setenv("NO_COLOR", "1", 1) == 0);
+  qcc_error_set_color_mode(QCC_ERROR_COLOR_ALWAYS);
+  capture_begin();
+  status = qcc_error_source(source, 2, 10, "forced");
+  text = capture_end();
+  assert(status == 1);
+  snprintf(expected, sizeof(expected),
+           "%s:2:10: error: forced\n  return x;\n%s         ^%s\n",
+           main_path, BRED, COLOR_RESET);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+
+  /* explicit never mode disables color even on a terminal */
+  assert(unsetenv("NO_COLOR") == 0);
+  assert(setenv("TERM", "xterm-256color", 1) == 0);
+  qcc_error_set_color_mode(QCC_ERROR_COLOR_NEVER);
+  text = run_on_pty(pty_body);
+  snprintf(expected, sizeof(expected),
+           "%s:2:10: error: color me\n  return x;\n         ^\n", main_path);
+  assert(strcmp(text, expected) == 0);
+  free(text);
+  qcc_error_set_color_mode(QCC_ERROR_COLOR_AUTO);
+
+  /* #line renames and shifts the reported line, but rendering still maps
+     back to the physical source line and token span */
+  source->line_name = strdup("renamed.c");
+  assert(source->line_name);
+  source->line_delta = 98;
+  memset(&token, 0, sizeof(token));
+  token.kind = TOKEN_PP_IDENTIFIER;
+  token.line = 100;
+  token.column = 3;
+  token.phys_start = 19;
+  token.phys_end = 25;
+  token.origin = source;
+  capture_begin();
+  status = qcc_error_token(NULL, &token, "renamed token");
+  text = capture_end();
+  assert(status == 1);
+  assert(strcmp(text,
+                "renamed.c:100:3: error: renamed token\n"
+                "  return x;\n  ^~~~~~\n") == 0);
+  free(text);
+
+  capture_begin();
+  status = qcc_error_source(source, 100, 10, "renamed source");
+  text = capture_end();
+  assert(status == 1);
+  assert(strcmp(text,
+                "renamed.c:100:10: error: renamed source\n"
+                "  return x;\n         ^\n") == 0);
+  free(text);
+
+  /* source_error takes a physical position and applies the same mapping */
+  capture_begin();
+  status = source_error(source, 2, 10, "physical %d", 7);
+  text = capture_end();
+  assert(status == 1);
+  assert(strcmp(text,
+                "renamed.c:100:10: error: physical 7\n"
+                "  return x;\n         ^\n") == 0);
+  free(text);
+
+  free(source->line_name);
+  source->line_name = NULL;
+  source->line_delta = 0;
+
   /* malformed positions degrade to the unchanged single line */
   capture_begin();
   status = qcc_error_source(source, 2, 999, "wide");

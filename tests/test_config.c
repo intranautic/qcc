@@ -486,6 +486,49 @@ int main(void) {
     config_release(config);
   }
 
+  /* diagnostic rendering defaults and command-line control */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"a.c"};
+    Config* config = parse(argv, 2);
+    assert(config->status == CONFIG_OK);
+    assert(config->diagnostics_show_caret == 1);
+    assert(config->diagnostics_color == CONFIG_DIAG_COLOR_AUTO);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fno-diagnostics-show-caret",
+                    (char*)"-fdiagnostics-color=always", (char*)"a.c"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->diagnostics_show_caret == 0);
+    assert(config->diagnostics_color == CONFIG_DIAG_COLOR_ALWAYS);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fdiagnostics-color=never",
+                    (char*)"-fdiagnostics-show-caret", (char*)"-fcolor-diagnostics",
+                    (char*)"a.c"};
+    Config* config = parse(argv, 5);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->diagnostics_show_caret == 1);
+    assert(config->diagnostics_color == CONFIG_DIAG_COLOR_ALWAYS);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fno-diagnostics-color", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->diagnostics_color == CONFIG_DIAG_COLOR_NEVER);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fdiagnostics-color=sometimes",
+                    (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+
   /* releasing NULL is allowed */
   config_release(NULL);
 

@@ -221,6 +221,63 @@ int main(void) {
     qbe_module_destroy(m);
   }
 
+  /* ---- Truncation: immediates and folded wide constants --------- */
+
+  {
+    /* qbe_trunc must narrow a wide immediate itself and must not emit
+       a `w copy` of a wide temporary (QBE 1.2 then prints an invalid
+       movl immediate for folded constants). */
+    QbeModule* m = qbe_module_new();
+    QbeFunc* f = qbe_func(m, "truncs", tw, 0);
+    char* buf = NULL;
+    size_t len = 0;
+    FILE* ms;
+    assert(f != NULL);
+    assert(qbe_block(m, f, "entry") != NULL);
+    assert(qbe_local(m, f, tl, "wide") == 0);
+    assert(qbe_trunc(m, f, "imm", qbe_imm_l(-9000000000LL)) == 0);
+    assert(qbe_trunc(m, f, "tmp", qbe_temp(tl, "wide")) == 0);
+    assert(qbe_binop(m, f, QBE_ADD, "sum", qbe_temp(tw, "imm"),
+                     qbe_temp(tw, "tmp")) == 0);
+    assert(qbe_ret_val(m, f, qbe_temp(tw, "sum")) == 0);
+    ms = open_memstream(&buf, &len);
+    assert(ms != NULL);
+    assert(qbe_print(m, ms) == 0);
+    fclose(ms);
+    assert(strcmp(buf,
+                  "function w $truncs() {\n"
+                  "@entry\n"
+                  "\t%imm =w copy -410065408\n"
+                  "\t%tmp =w and %wide, -1\n"
+                  "\t%sum =w add %imm, %tmp\n"
+                  "\tret %sum\n"
+                  "}\n"
+                  "\n") == 0);
+    free(buf);
+    qbe_module_destroy(m);
+  }
+
+  {
+    /* Folded storel/loadl constant truncated to w, assembled with
+       fatal warnings so the old QBE movl truncation warning fails. */
+    QbeModule* m = qbe_module_new();
+    QbeFunc* f = qbe_func(m, "main", tw, 1);
+    assert(f != NULL);
+    assert(qbe_block(m, f, "entry") != NULL);
+    assert(qbe_alloc(m, f, QBE_ALLOC8, qbe_imm_w(8), "slot") == 0);
+    assert(qbe_store(m, f, QBE_STOREL, qbe_imm_l(4294967297LL),
+                     qbe_temp(tl, "slot")) == 0);
+    assert(qbe_load(m, f, QBE_LOADL, "wide", qbe_temp(tl, "slot")) == 0);
+    assert(qbe_trunc(m, f, "low", qbe_temp(tl, "wide")) == 0);
+    assert(qbe_ret_val(m, f, qbe_temp(tw, "low")) == 0);
+    write_module(m, "trunc_fold");
+    qbe_ok("trunc_fold");
+    run_ok("gcc -Wa,--fatal-warnings build/codegen-test/trunc_fold.s "
+           "-o build/codegen-test/trunc_fold.bin");
+    assert(run_status("build/codegen-test/trunc_fold.bin") == 1);
+    qbe_module_destroy(m);
+  }
+
   /* ---- Executable fixture A: globals and pointer arithmetic ----- */
 
   {

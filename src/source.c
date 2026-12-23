@@ -287,13 +287,4 @@ void source_position(Source* source, size_t offset, int* line, int* column) {
   return;
 }
 
-int source_error(Source* source, int line, int column, const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  fprintf(stderr, "%s:%d:%d: error: ",
-    (source && source->path) ? source->path : "<unknown>", line, column);
-  vfprintf(stderr, fmt, args);
-  fputc('\n', stderr);
-  va_end(args);
-  return 1;
-}
+

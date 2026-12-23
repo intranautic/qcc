@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "qcc/ir_emit.h"
+#include "qcc/regalloc.h"
 #include "qcc/unit.h"
 
 static char path[] = "/tmp/qcc_test_ir_emit_XXXXXX";
@@ -32,7 +33,11 @@ static char* emit_text(const char* text) {
 
   out = open_memstream(&buffer, &length);
   assert(out != NULL);
-  assert(ir_emit_qbe(unit->ir, out) == 0);
+  RegAllocPlacement *placement = NULL;
+  assert(regalloc_finalize(unit->ir, &placement) == 0);
+  assert(placement != NULL);
+  assert(ir_emit_qbe(unit->ir, placement, out) == 0);
+  regalloc_placement_free(placement);
   assert(fclose(out) == 0);
   assert(buffer != NULL && length > 0);
   unit_destroy(unit);

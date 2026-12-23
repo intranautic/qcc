@@ -4,7 +4,8 @@ The Quick C Compiler (qcc) is a retargetable, optimizing and self-hosting
 C compiler for the ISO C99 standard written from scratch.
 
 For more information on the internal architecture and implementation of the
-compiler, please view the [documentation](/docs). The eventual goal of this
+compiler, see [docs/readme.md](docs/readme.md) and the end-to-end pipeline in
+[docs/architecture.md](docs/architecture.md). The eventual goal of this
 project is to be capable of compiling itself (self-hosting) as well as large
 scale and relevant code bases such as [sqlite](https://github.com/sqlite/sqlite)
 and [lua](https://github.com/lua/lua).
@@ -18,9 +19,13 @@ in mind that this project is likely riddled with bugs en masse.
 Current status of the project. Update once we have a fully working skeleton
 implemented and update this to keep track of progress + todo.
 
-* Currently working on implementing the incremental lexer, preprocessor and
-  the parser. These frontend components all execute in the same pass due to
-  the lexer and preprocessors incremental nature.
+* The native pipeline currently runs lexing/preprocessing, parsing, target
+  type checking, literal/constant handling, AST lowering into typed LLIR,
+  CFG/SSA construction and verification, machine-independent optimization
+  (including loop vectorization/unrolling), virtual-register placement and
+  QBE IL emission. A grammar-driven fuzz suite and self-host/sanitizer targets
+  exercise the compiler. See [docs/readme.md](docs/readme.md) for the component
+  documentation index.
 
 ## Driver
 
@@ -65,6 +70,8 @@ detection. The native driver supports these controls:
 | `-B DIR`, `-no-canonical-prefixes` | Search DIR for QBE and pass toolchain prefix controls to cc |
 | `-dumpversion`, `--version` | Report the QCC version |
 | `-P`, `-w` | Suppress `-E` line markers / suppress warnings |
+| `-fdiagnostics-show-caret`, `-fno-diagnostics-show-caret` | Enable or disable source-line and caret context after each diagnostic |
+| `-fdiagnostics-color[=auto\|always\|never]`, `-fno-diagnostics-color` | Select diagnostic color mode |
 
 **GCC compatibility mode** runs the entire command with the installed
 `gcc` when it requires GCC-specific frontend or pipeline behavior. This
@@ -191,7 +198,8 @@ Use `make check` to run the unit probes, frontend and negative diagnostic
 suites, and the end-to-end compile-and-run suite. `make selfhost` performs a
 two-stage self-hosting build, and `make sanitize-check` reruns the unit,
 frontend, negative and end-to-end suites under AddressSanitizer and
-UndefinedBehaviorSanitizer. `make check-all` combines all three. See
+UndefinedBehaviorSanitizer. `make check-all` combines all three, and
+`make fuzz` runs the bounded grammar-driven differential fuzzer. See
 [`docs/testing.md`](docs/testing.md) for the test layout and instructions on
 adding cases.
 
@@ -199,6 +207,7 @@ adding cases.
 make check
 make selfhost
 make sanitize-check
+make fuzz
 ```
 
 ## License

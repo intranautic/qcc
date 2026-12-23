@@ -58,8 +58,10 @@ void source_position(Source* source, size_t offset, int* line, int* column);
 char* source_resolve_quoted(const char* includer_path, const char* filename);
 
 /*
- * Located diagnostic: `path:line:column: error: message` on stderr.
- * Always returns 1 so callers can `return source_error(...)`.
+ * Legacy located diagnostic: `path:line:column: error: message` on stderr.
+ * `line` is a physical line; any active #line mapping is applied and the
+ * diagnostic shares the central rendering path.  Always returns 1 so
+ * callers can `return source_error(...)`.
  */
 int source_error(Source* source, int line, int column, const char* fmt, ...);
 #endif // SOURCE_H_

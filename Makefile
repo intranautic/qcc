@@ -19,8 +19,8 @@ OBJECTS := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 RELEASE_OBJECTS := $(patsubst src/%.c,$(RELEASE)/obj/%.o,$(SOURCES))
 UNIT_PROBES := build/test_config build/test_codegen build/test_error \
 	build/test_hashmap build/test_ir_emit build/test_llir \
-	build/test_optimize build/test_ast build/test_lexer build/test_logger build/test_parser \
-	build/test_source build/test_symbol build/test_token
+	build/test_optimize build/test_ast build/test_lexer build/test_literal build/test_logger build/test_parser \
+	build/test_semantics build/test_source build/test_symbol build/test_token
 PROBES := build/pp_dump $(UNIT_PROBES)
 COMMON := -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP
 TEST_LDLIBS ?= -latomic -pthread
@@ -31,7 +31,7 @@ BACKEND := $(if $(SYSTEM_QBE),system,bundled)
 endif
 
 .PHONY: all release debug check check-all unit tests e2e ir-check multi-check \
-	negative selfhost sanitize-check install uninstall clean distclean format
+	negative selfhost sanitize-check fuzz install uninstall clean distclean format
 all: qcc
 release: $(RELEASE)/qcc
 debug: DEBUG = -DQCC_DEBUG
@@ -130,6 +130,11 @@ selfhost: qcc
 
 sanitize-check:
 	$(PYTHON3) tools/run_sanitize.py
+
+fuzz: qcc
+	QCC_BUILD_DIR="$(CURDIR)" FUZZ_SEED="$(FUZZ_SEED)" \
+	FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
+	$(PYTHON3) tools/run_fuzz.py
 
 clean:
 	$(SHELL) scripts/clean-build.sh

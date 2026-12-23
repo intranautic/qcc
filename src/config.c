@@ -365,6 +365,46 @@ static const struct driver_option *driver_option(const char *arg) {
   return NULL;
 }
 
+/*
+ * Native diagnostic-rendering options.  They are handled before the
+ * generic -f* fallback so qcc keeps them instead of handing the whole
+ * invocation to the host GCC.  Returns 1 when consumed, -1 for an invalid
+ * value, and 0 when the argument is not one of ours.
+ */
+static int apply_diagnostics_option(Config* config, const char* arg) {
+  if (!strcmp(arg, "-fdiagnostics-show-caret")) {
+    config->diagnostics_show_caret = 1;
+    return 1;
+  }
+  if (!strcmp(arg, "-fno-diagnostics-show-caret")) {
+    config->diagnostics_show_caret = 0;
+    return 1;
+  }
+  if (!strcmp(arg, "-fdiagnostics-color") ||
+      !strcmp(arg, "-fcolor-diagnostics")) {
+    config->diagnostics_color = CONFIG_DIAG_COLOR_ALWAYS;
+    return 1;
+  }
+  if (!strcmp(arg, "-fno-diagnostics-color") ||
+      !strcmp(arg, "-fno-color-diagnostics")) {
+    config->diagnostics_color = CONFIG_DIAG_COLOR_NEVER;
+    return 1;
+  }
+  if (!strncmp(arg, "-fdiagnostics-color=", 20)) {
+    const char* when = arg + 20;
+    if (!strcmp(when, "always"))
+      config->diagnostics_color = CONFIG_DIAG_COLOR_ALWAYS;
+    else if (!strcmp(when, "never"))
+      config->diagnostics_color = CONFIG_DIAG_COLOR_NEVER;
+    else if (!strcmp(when, "auto"))
+      config->diagnostics_color = CONFIG_DIAG_COLOR_AUTO;
+    else
+      return -1;
+    return 1;
+  }
+  return 0;
+}
+
 static int valid_help(const char *value) {
   static const char *classes[] = {
     "common", "optimizers", "params", "target", "warnings",
@@ -399,6 +439,8 @@ Config* config_parse(int argc, char** argv) {
   if (!config)
     return NULL;
   config->mode = CONFIG_MODE_LINK;
+  config->diagnostics_show_caret = 1;
+  config->diagnostics_color = CONFIG_DIAG_COLOR_AUTO;
   config->as_args = calloc(argc + 1, sizeof(char *));
   config->ld_args = calloc(argc + 1, sizeof *config->ld_args);
   config->force_c = calloc(argc + 1, sizeof(int));
@@ -442,6 +484,14 @@ Config* config_parse(int argc, char** argv) {
     if (strcmp(arg, "--") == 0) {
       no_more_options = 1;
       continue;
+    }
+
+    {
+      int diagnostics = apply_diagnostics_option(config, arg);
+      if (diagnostics < 0)
+        goto usage;
+      if (diagnostics > 0)
+        continue;
     }
 
     const struct driver_option *driver = driver_option(arg);
@@ -671,6 +721,10 @@ void config_help(FILE* out) {
     fprintf(out, "  %s%-*s %s%s\n", opt->name, 32 - (int)strlen(opt->name),
       arg, opt->description, opt->route == HOST ? " (GCC)" : "");
   }
+  fputs("  -fdiagnostics-show-caret        Show source line and caret for errors\n", out);
+  fputs("  -fno-diagnostics-show-caret     Disable source line and caret rendering\n", out);
+  fputs("  -fdiagnostics-color[=WHEN]      Color diagnostics: auto, always, never\n", out);
+  fputs("  -fno-diagnostics-color          Never color diagnostics\n", out);
   fputs("  GCC options select GCC for the entire invocation.\n", out);
   fputs("  -g*, -f*, -m*, -O*, -W*, --param  Use GCC for host-specific options\n", out);
   fputs("  --              Treat remaining arguments as input files\n", out);

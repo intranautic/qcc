@@ -185,7 +185,7 @@ int unit_lower(Unit* unit) {
   status = lower_unit(unit, &module);
   if (status != 0)
     return status > 0 ? status : 1;
-  if (cfg_build(module) != 0 || ssa_construct(module) != 0) {
+  if (cfg_build(module) != 0 || ssa_verify(module) != 0) {
     source_error(unit->source, 1, 1, "IR verification failed");
     ir_module_destroy(module);
     return 1;
@@ -199,7 +199,7 @@ int unit_lower(Unit* unit) {
   for (IrFunction *f = module->first; f; f = f->next)
     if (cfg_sort_blocks(f) != 0)
       break;
-  if (cfg_build(module) != 0 || ssa_construct(module) != 0) {
+  if (cfg_build(module) != 0 || ssa_verify(module) != 0) {
     source_error(unit->source, 1, 1, "IR optimization failed");
     ir_module_destroy(module);
     return 1;

@@ -8,9 +8,11 @@
 #include <unistd.h>
 #include <time.h>
 
+#include "qcc/error.h"
 #include "qcc/path.h"
 #include "qcc/qcc.h"
 #include "qcc/ir_emit.h"
+#include "qcc/regalloc.h"
 #include "qcc/toolchain.h"
 
 static char *append_suffix(const char *base, const char *suffix) {
@@ -438,6 +440,7 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
   char *stem = NULL, *target = NULL;
   FILE *il = NULL;
   const char *suffix = NULL;
+  RegAllocPlacement *placement = NULL;
   char *qbe_argv[8];
   char **cc_argv = NULL;
   int status = 1;
@@ -479,7 +482,11 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
       strerror(errno));
     goto done;
   }
-  if (ir_emit_qbe(unit->ir, il) != 0) {
+  if (regalloc_finalize(unit->ir, &placement) != 0) {
+    fprintf(stderr, "qcc: error: cannot place registers\n");
+    goto done;
+  }
+  if (ir_emit_qbe(unit->ir, placement, il) != 0) {
     fprintf(stderr, "qcc: error: cannot emit QBE IL\n");
     goto done;
   }
@@ -537,6 +544,7 @@ commands:
   }
   status = commit_tool_temp(target_tmp, target, 0666) != 0 ? 1 : 0;
 done:
+  regalloc_placement_free(placement);
   if (il)
     fclose(il);
   if (target_tmp && status != 0)
@@ -856,6 +864,19 @@ int main(int argc, char** argv) {
     status = 2;
     break;
   case CONFIG_OK:
+    qcc_error_render(config->diagnostics_show_caret != 0);
+    switch (config->diagnostics_color) {
+    case CONFIG_DIAG_COLOR_ALWAYS:
+      qcc_error_set_color_mode(QCC_ERROR_COLOR_ALWAYS);
+      break;
+    case CONFIG_DIAG_COLOR_NEVER:
+      qcc_error_set_color_mode(QCC_ERROR_COLOR_NEVER);
+      break;
+    case CONFIG_DIAG_COLOR_AUTO:
+    default:
+      qcc_error_set_color_mode(QCC_ERROR_COLOR_AUTO);
+      break;
+    }
     if (config->host_query || config->host) {
       status = host_driver(config, argv);
       break;

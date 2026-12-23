@@ -12,6 +12,7 @@
 #include <limits.h>
 #include <string.h>
 
+#include "qcc/literal.h"
 #include "qcc/preprocess.h"
 
 typedef struct {
@@ -48,73 +49,20 @@ static PpValue make_value(unsigned long u, bool is_unsigned) {
  * Returns 0 with *out set, a positive status otherwise.
  */
 static int parse_integer(PpEval* e, const Token* tok, PpValue* out) {
-  const char* s = tok->spelling;
-  size_t i = 0;
-  int hex = 0;
-  /* a lone "0" is a decimal constant written in octal form */
-  bool decimal = !(s[0] == '0' && s[1] != '\0');
-
-  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-    hex = 1;
-    i = 2;
-  } else if (s[0] == '0') {
-    i = 1;
-  }
-  unsigned base = hex ? 16u : (decimal ? 10u : 8u);
-
-  unsigned long value = 0;
-  size_t seen = 0;
-  for (; s[i]; ++i) {
-    char c = s[i];
-    unsigned long d;
-    if (c >= '0' && c <= '9')
-      d = (unsigned long)(c - '0');
-    else if (hex && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-      d = (unsigned long)((c | 32) - 'a') + 10;
-    else
-      break;
-    if (!hex && !decimal && d > 7)
-      goto invalid; /* 8 and 9 are not octal digits */
-    if (value > (ULONG_MAX - d) / base)
-      return pp_located_error(e->source, tok, "integer constant too large");
-    value = value * base + d;
-    ++seen;
-  }
-  if (!seen && hex)
-    goto invalid; /* "0x" with no digits; a leading 0 is itself a digit */
-
-  bool u_suffix = false;
-  int l_count = 0;
-  char l_case = 0;
-  for (; s[i]; ++i) {
-    char c = s[i];
-    if (c == 'u' || c == 'U') {
-      if (u_suffix)
-        goto invalid;
-      u_suffix = true;
-    } else if (c == 'l' || c == 'L') {
-      if (l_count == 0)
-        l_case = c;
-      else if (l_count >= 2 || c != l_case)
-        goto invalid; /* ll must repeat the same case */
-      ++l_count;
-    } else
-      goto invalid;
-  }
-
-  *out = make_value(value,
-    u_suffix || (!decimal && value > (unsigned long)LONG_MAX));
+  LiteralIntInfo info;
+  int status = literal_parse_int(tok->spelling, &info);
+  if (status == LITERAL_INT_TOO_LARGE)
+    return pp_located_error(e->source, tok, "integer constant too large");
+  if (status == LITERAL_INT_FLOAT)
+    return pp_located_error(e->source, tok,
+      "floating constant in controlling expression");
+  if (status != LITERAL_INT_OK)
+    return pp_located_error(e->source, tok,
+      "invalid integer constant in controlling expression");
+  *out = make_value((unsigned long)info.value,
+    info.unsigned_suffix ||
+      (!info.decimal && info.value > (unsigned long long)LONG_MAX));
   return 0;
-
-invalid:
-  /* anything with a floating shape earns the floating diagnostic */
-  for (const char* p = s; *p; ++p)
-    if (*p == '.' || *p == 'e' || *p == 'E' || *p == 'p' || *p == 'P'
-      || *p == 'f' || *p == 'F')
-      return pp_located_error(e->source, tok,
-        "floating constant in controlling expression");
-  return pp_located_error(e->source, tok,
-    "invalid integer constant in controlling expression");
 }
 
 /*
@@ -144,87 +92,22 @@ static int parse_defined(PpEval* e, const Token* at, PpValue* out) {
   return 0;
 }
 
-static int hex_digit(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-
 static int parse_character(PpEval* e, const Token* tok, PpValue* out) {
-  const char* s = tok->spelling;
-  size_t i = 0, n = strlen(s);
-  int wide = 0;
-  unsigned long value = 0;
-  size_t count = 0;
-  if (i < n && s[i] == 'L') { wide = 1; i++; }
-  if (i >= n || s[i] != '\'')
-    return pp_located_error(e->source, tok,
-      "invalid character constant in controlling expression");
-  i++;
-  if (i >= n || s[i] == '\'')
+  int64_t value;
+  int status = literal_decode_char(tok->spelling, &value);
+  if (status == LITERAL_ERR_EMPTY)
     return pp_located_error(e->source, tok,
       "empty character constant in controlling expression");
-  while (i < n && s[i] != '\'') {
-    unsigned long ch;
-    if (s[i] == '\\') {
-      i++;
-      if (i >= n)
-        return pp_located_error(e->source, tok,
-          "invalid escape in character constant");
-      char c = s[i++];
-      switch (c) {
-      case 'n': ch = '\n'; break;
-      case 't': ch = '\t'; break;
-      case 'r': ch = '\r'; break;
-      case 'v': ch = '\v'; break;
-      case 'f': ch = '\f'; break;
-      case 'a': ch = '\a'; break;
-      case 'b': ch = '\b'; break;
-      case '\\': ch = '\\'; break;
-      case '\'': ch = '\''; break;
-      case '"': ch = '"'; break;
-      case '?': ch = '?'; break;
-      case 'x': {
-        int d, any = 0;
-        ch = 0;
-        while (i < n && (d = hex_digit(s[i])) >= 0) {
-          ch = (ch << 4) | (unsigned long)d;
-          i++;
-          any = 1;
-        }
-        if (!any)
-          return pp_located_error(e->source, tok,
-            "invalid escape in character constant");
-        break;
-      }
-      default:
-        if (c >= '0' && c <= '7') {
-          int digits = 1;
-          ch = (unsigned long)(c - '0');
-          while (digits < 3 && i < n && s[i] >= '0' && s[i] <= '7') {
-            ch = (ch << 3) | (unsigned long)(s[i] - '0');
-            i++;
-            digits++;
-          }
-        } else {
-          return pp_located_error(e->source, tok,
-            "invalid escape in character constant");
-        }
-        break;
-      }
-    } else {
-      ch = (unsigned char)s[i++];
-    }
-    if (!wide && !count && ch > 127)
-      ch = (unsigned long)(long)(signed char)(unsigned char)ch;
-    value = (value << 8) | (ch & 0xffu);
-    count++;
-  }
-  if (i >= n || s[i] != '\'')
+  if (status == LITERAL_ERR_ESCAPE)
+    return pp_located_error(e->source, tok,
+      "invalid escape in character constant");
+  if (status == LITERAL_ERR_UNTERMINATED)
     return pp_located_error(e->source, tok,
       "unterminated character constant in controlling expression");
-  *out = make_value(value, false);
+  if (status != LITERAL_OK)
+    return pp_located_error(e->source, tok,
+      "invalid character constant in controlling expression");
+  *out = make_value((unsigned long)value, false);
   return 0;
 }
 
