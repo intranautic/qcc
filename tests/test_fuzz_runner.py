@@ -10,6 +10,8 @@ RUNNER = os.path.join(REPO, "tools", "run_fuzz.py")
 QCC = os.path.join(REPO, "qcc")
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
+import fuzz_generator
+import fuzz_mutations
 import run_fuzz
 
 
@@ -159,6 +161,294 @@ class FuzzRunnerTests(unittest.TestCase):
         self.assertEqual(
             one.signature,
             "valid:qcc-reject:expected ';' before '}' token")
+
+    def _passing_compiler(self, root, name, logging=False):
+        log_scan = ""
+        if logging:
+            log_scan = (
+                "mode=compile\n"
+                "src=''\n"
+                "for arg in \"$@\"; do\n"
+                "  if [ \"$arg\" = '-fsyntax-only' ]; then mode=syntax; fi\n"
+                "  case \"$arg\" in *.c) src=\"$arg\";; esac\n"
+                "done\n"
+                "if [ -n \"$FAKE_LOG\" ] && [ -n \"$src\" ]; then\n"
+                "  printf 'MODE=%s\\n' \"$mode\" >> \"$FAKE_LOG\"\n"
+                "  cat \"$src\" >> \"$FAKE_LOG\"\n"
+                "  printf '===END===\\n' >> \"$FAKE_LOG\"\n"
+                "fi\n")
+        body = (
+            log_scan +
+            "if [ \"$1\" = '-fsyntax-only' ]; then\n"
+            "  echo 'case.c:1: error: fake malformed' >&2\n"
+            "  exit 1\n"
+            "fi\n"
+            "out=''\n"
+            "prev=''\n"
+            "for arg in \"$@\"; do\n"
+            "  if [ \"$prev\" = '-o' ]; then out=\"$arg\"; fi\n"
+            "  prev=\"$arg\"\n"
+            "done\n"
+            "if [ -n \"$out\" ]; then\n"
+            "  cat > \"$out\" <<'SCRIPT'\n"
+            "#!/bin/sh\n"
+            "echo ok\n"
+            "SCRIPT\n"
+            "  chmod +x \"$out\"\n"
+            "fi\n"
+            "exit 0")
+        return self._script(root, name, body)
+
+    def _failing_compiler(self, root, name):
+        body = (
+            "echo 'case.c:1: error: fake boom' >&2\n"
+            "exit 1")
+        return self._script(root, name, body)
+
+    def _gcc_wrapper(self, root, name="gccwrap"):
+        return self._script(root, name, 'exec gcc "$@"')
+
+    def test_corpus_save_atomic_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            qcc = self._passing_compiler(root, "qcc")
+            corpus = os.path.join(root, "corpus")
+            proc = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "31",
+                "--iterations", "2", "--mutations", "0",
+                "--corpus", corpus)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            generated = fuzz_generator.ProgramGenerator(31)
+            expected = set()
+            for index in range(2):
+                category = fuzz_generator.CATEGORIES[
+                    index % len(fuzz_generator.CATEGORIES)]
+                case = generated.valid_case(index, category)
+                digest = run_fuzz.content_hash(case.source)
+                expected.add(digest + ".c")
+            files = sorted(os.listdir(corpus))
+            c_files = [name for name in files if name.endswith(".c")]
+            self.assertEqual(set(c_files), expected)
+            for name in c_files:
+                digest = name[:-2]
+                with open(os.path.join(corpus, name), "rb") as handle:
+                    raw = handle.read()
+                self.assertEqual(run_fuzz.content_hash(raw), digest)
+                meta = os.path.join(corpus, digest + ".json")
+                self.assertTrue(os.path.exists(meta))
+            before = {}
+            for name in files:
+                path = os.path.join(corpus, name)
+                with open(path, "rb") as handle:
+                    before[name] = (handle.read(), os.stat(path).st_mtime_ns)
+            again = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "31",
+                "--iterations", "2", "--mutations", "0",
+                "--corpus", corpus)
+            self.assertEqual(again.returncode, 0,
+                             again.stdout + again.stderr)
+            for name, (data, mtime) in before.items():
+                path = os.path.join(corpus, name)
+                with open(path, "rb") as handle:
+                    self.assertEqual(handle.read(), data)
+                self.assertEqual(os.stat(path).st_mtime_ns, mtime)
+
+    def test_corpus_is_mutation_base_not_valid_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            qcc = self._passing_compiler(root, "qcc", logging=True)
+            corpus = os.path.join(root, "corpus")
+            os.makedirs(corpus)
+            corpus_source = (
+                "/* corpus marker */\n"
+                "int corpus_helper(void) { return 7; }\n")
+            with open(os.path.join(corpus, "base.c"), "w") as handle:
+                handle.write(corpus_source)
+            log = os.path.join(root, "qcc.log")
+            proc = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "99",
+                "--iterations", "2", "--mutations", "1",
+                "--corpus", corpus, "--env", "FAKE_LOG=" + log)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            with open(log) as handle:
+                raw = handle.read()
+            entries = []
+            for block in raw.split("===END===\n"):
+                if not block.strip():
+                    continue
+                first, _, source = block.partition("\n")
+                entries.append((first, source))
+            compiles = [src for mode, src in entries
+                        if mode == "MODE=compile"]
+            self.assertTrue(compiles)
+            self.assertNotIn(corpus_source, compiles)
+            expected_mutation = fuzz_mutations.general_mutation(
+                corpus_source, 99, 1, ordinal=0).source
+            syntax = [src for mode, src in entries
+                      if mode == "MODE=syntax"]
+            self.assertIn(expected_mutation, syntax)
+            log2 = os.path.join(root, "qcc2.log")
+            proc2 = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "99",
+                "--iterations", "2", "--mutations", "0",
+                "--corpus", corpus, "--env", "FAKE_LOG=" + log2)
+            self.assertEqual(proc2.returncode, 0,
+                             proc2.stdout + proc2.stderr)
+            with open(log2) as handle:
+                raw2 = handle.read()
+            self.assertNotIn(expected_mutation, raw2)
+
+    def test_artifacts_metadata_and_signature_grouping(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            qcc = self._failing_compiler(root, "qcc")
+            artifacts = os.path.join(root, "artifacts")
+            args = [
+                "--qcc", qcc, "--cc", cc, "--seed", "13",
+                "--iterations", "3", "--mutations", "0",
+                "--max-failures", "0", "--artifacts", artifacts,
+                "--no-minimize",
+            ]
+            proc = self._run(*args)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("count=3", proc.stdout)
+            dirs = [name for name in os.listdir(artifacts)
+                    if os.path.isdir(os.path.join(artifacts, name))]
+            self.assertEqual(len(dirs), 1)
+            first_dir = os.path.join(artifacts, dirs[0])
+            metadata_path = os.path.join(first_dir, "metadata.json")
+            with open(metadata_path) as handle:
+                metadata = run_fuzz.json.load(handle)
+            self.assertIn("corpus", metadata)
+            self.assertIn("input", metadata)
+            self.assertIn("reproduce", metadata)
+            self.assertIn("--replay", metadata["reproduce"])
+            before = open(metadata_path, "rb").read()
+            case_before = open(os.path.join(first_dir, "case.c"), "rb").read()
+            again = self._run(*args)
+            self.assertEqual(again.returncode, 1)
+            dirs_after = [name for name in os.listdir(artifacts)
+                          if os.path.isdir(os.path.join(artifacts, name))]
+            self.assertEqual(len(dirs_after), 2)
+            self.assertIn(dirs[0], dirs_after)
+            self.assertEqual(open(metadata_path, "rb").read(), before)
+            self.assertEqual(
+                open(os.path.join(first_dir, "case.c"), "rb").read(),
+                case_before)
+
+    def test_auto_minimize_and_offline_minimize_case(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._gcc_wrapper(root)
+            qcc = self._failing_compiler(root, "qcc")
+            auto_art = os.path.join(root, "auto")
+            proc = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "5",
+                "--iterations", "1", "--mutations", "0",
+                "--artifacts", auto_art, "--minimize-time", "1")
+            self.assertEqual(proc.returncode, 1)
+            auto_dirs = [os.path.join(auto_art, name)
+                         for name in os.listdir(auto_art)
+                         if os.path.isdir(os.path.join(auto_art, name))]
+            self.assertEqual(len(auto_dirs), 1)
+            auto_dir = auto_dirs[0]
+            original = open(os.path.join(auto_dir, "case.c")).read()
+            minimized_path = os.path.join(auto_dir, "case.min.c")
+            self.assertTrue(os.path.exists(minimized_path))
+            minimized = open(minimized_path).read()
+            self.assertLess(len(minimized), len(original))
+            with open(os.path.join(auto_dir, "metadata.json")) as handle:
+                metadata = run_fuzz.json.load(handle)
+            self.assertIn("minimized", metadata)
+
+            offline_art = os.path.join(root, "offline")
+            proc2 = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "5",
+                "--iterations", "1", "--mutations", "0",
+                "--artifacts", offline_art, "--no-minimize")
+            self.assertEqual(proc2.returncode, 1)
+            off_dirs = [os.path.join(offline_art, name)
+                        for name in os.listdir(offline_art)
+                        if os.path.isdir(os.path.join(offline_art, name))]
+            off_dir = off_dirs[0]
+            case_path = os.path.join(off_dir, "case.c")
+            original_bytes = open(case_path, "rb").read()
+            self.assertFalse(os.path.exists(
+                os.path.join(off_dir, "case.min.c")))
+            proc3 = self._run(
+                "--minimize-case", off_dir, "--qcc", qcc, "--cc", cc,
+                "--minimize-time", "1")
+            self.assertEqual(proc3.returncode, 0,
+                             proc3.stdout + proc3.stderr)
+            self.assertEqual(open(case_path, "rb").read(), original_bytes)
+            self.assertTrue(os.path.exists(
+                os.path.join(off_dir, "case.min.c")))
+
+            bad = os.path.join(root, "bad.c")
+            bad_source = "int main(void) { @ }\n"
+            with open(bad, "w") as handle:
+                handle.write(bad_source)
+            accept_qcc = self._script(
+                root, "accept_qcc",
+                "if [ \"$1\" = '-fsyntax-only' ]; then exit 0; fi\n"
+                "exit 1")
+            proc4 = self._run(
+                "--minimize-case", bad, "--kind", "invalid",
+                "--qcc", accept_qcc, "--cc", cc, "--minimize-time", "1")
+            self.assertEqual(proc4.returncode, 0,
+                             proc4.stdout + proc4.stderr)
+            self.assertEqual(open(bad).read(), bad_source)
+            bad_min = os.path.join(root, "bad.min.c")
+            self.assertTrue(os.path.exists(bad_min))
+            self.assertLess(len(open(bad_min).read()), len(bad_source))
+
+    def test_replay_snapshot_mismatch(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            qcc = self._passing_compiler(root, "qcc")
+            corpus = os.path.join(root, "corpus")
+            artifacts = os.path.join(root, "artifacts")
+            os.makedirs(corpus)
+            with open(os.path.join(corpus, "one.c"), "w") as handle:
+                handle.write("int one(void) { return 1; }\n")
+            first = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "21",
+                "--iterations", "1", "--mutations", "0",
+                "--corpus", corpus, "--artifacts", artifacts)
+            self.assertEqual(first.returncode, 0,
+                             first.stdout + first.stderr)
+            self.assertTrue(os.path.exists(
+                os.path.join(artifacts, "campaign.json")))
+            with open(os.path.join(corpus, "two.c"), "w") as handle:
+                handle.write("int two(void) { return 2; }\n")
+            replay = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "21",
+                "--iterations", "1", "--mutations", "0",
+                "--corpus", corpus, "--artifacts", artifacts,
+                "--replay", "0")
+            self.assertNotEqual(replay.returncode, 0)
+            output = replay.stdout + replay.stderr
+            self.assertIn("corpus snapshot mismatch", output)
+
+    def test_cli_new_options_and_category_filter(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            qcc = self._passing_compiler(root, "qcc")
+            proc = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "3",
+                "--iterations", "2", "--mutations", "0",
+                "--category", "arithmetic", "--verbose")
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            cases = [line for line in proc.stdout.splitlines()
+                     if "category=" in line and "seed=3" in line
+                     and "case=" in line]
+            self.assertTrue(cases)
+            for line in cases:
+                self.assertIn("category=arithmetic", line)
+            self.assertIn("seed=3", proc.stdout)
+            self.assertIn("iterations=2", proc.stdout)
 
 
 if __name__ == "__main__":
