@@ -451,5 +451,160 @@ class FuzzRunnerTests(unittest.TestCase):
             self.assertIn("iterations=2", proc.stdout)
 
 
+    def _python_script(self, root, name, body):
+        path = os.path.join(root, name)
+        with open(path, "w") as handle:
+            handle.write("#!/usr/bin/env python3\n" + body + "\n")
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        return path
+
+    def test_parallel_equivalence_and_deterministic_reporting(self):
+        import hashlib
+        import re
+        import time
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._python_script(
+                root, "fakecc",
+                "import os, sys\n"
+                "args = sys.argv[1:]\n"
+                "if '-fsyntax-only' in args:\n"
+                "    sys.exit(1)\n"
+                "out = args[args.index('-o') + 1]\n"
+                "open(out, 'w').write('#!/bin/sh\\necho ok\\n')\n"
+                "os.chmod(out, 0o755)\n")
+            generator = fuzz_generator.ProgramGenerator(20261222)
+            sources = []
+            for index in range(6):
+                category = fuzz_generator.CATEGORIES[
+                    index % len(fuzz_generator.CATEGORIES)]
+                sources.append(generator.valid_case(index, category).source)
+            failing = set()
+            for index, source in enumerate(sources):
+                if index % 2 == 0:
+                    failing.add(hashlib.sha256(
+                        source.encode()).hexdigest())
+            qcc = self._python_script(
+                root, "fakeqcc",
+                "import hashlib, os, sys, time\n"
+                "args = sys.argv[1:]\n"
+                "if '-fsyntax-only' in args:\n"
+                "    sys.stderr.write('case.c:1: error: fake malformed\\n')\n"
+                "    sys.exit(1)\n"
+                "src = [a for a in args if a.endswith('.c')][0]\n"
+                "data = open(src, 'rb').read()\n"
+                "time.sleep(0.3)\n"
+                "if hashlib.sha256(data).hexdigest() in %r:\n"
+                "    sys.stderr.write('case.c:1: error: fake boom\\n')\n"
+                "    sys.exit(1)\n"
+                "out = args[args.index('-o') + 1]\n"
+                "open(out, 'w').write('#!/bin/sh\\necho ok\\n')\n"
+                "os.chmod(out, 0o755)\n" % (failing,))
+            base_args = [
+                "--qcc", qcc, "--cc", cc, "--seed", "20261222",
+                "--iterations", "6", "--mutations", "0",
+                "--max-failures", "0", "--no-minimize", "--verbose",
+            ]
+            start = time.monotonic()
+            one = self._run(*(base_args + ["--jobs", "1"]))
+            one_elapsed = time.monotonic() - start
+            start = time.monotonic()
+            four = self._run(*(base_args + ["--jobs", "4"]))
+            four_elapsed = time.monotonic() - start
+            self.assertEqual(one.returncode, four.returncode)
+            self.assertEqual(one.returncode, 1)
+            normalized_one = re.sub(
+                r"/tmp/qcc-fuzz-[^\s]+", "<workdir>", one.stdout)
+            normalized_four = re.sub(
+                r"/tmp/qcc-fuzz-[^\s]+", "<workdir>", four.stdout)
+            self.assertEqual(normalized_one, normalized_four)
+            self.assertLess(four_elapsed, one_elapsed - 0.5,
+                            "jobs=4 should run concurrently: "
+                            "one=%.2f four=%.2f" %
+                            (one_elapsed, four_elapsed))
+
+    def test_early_stop_cancels_later_inflight_processes(self):
+        import time
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            body = (
+                "mode=compile\n"
+                "src=''\n"
+                "for arg in \"$@\"; do\n"
+                "  if [ \"$arg\" = '-fsyntax-only' ]; then mode=syntax; fi\n"
+                "  case \"$arg\" in *.c) src=\"$arg\";; esac\n"
+                "done\n"
+                "if [ \"$mode\" = syntax ]; then\n"
+                "  echo 'case.c:1: error: fake malformed' >&2\n"
+                "  exit 1\n"
+                "fi\n"
+                "case \"$src\" in\n"
+                "  *valid-0-*) sleep 0.5; echo 'case.c:1: error: fake boom' >&2; exit 1;;\n"
+                "  *valid-*) touch \"$FAKE_START\" 2>/dev/null || true\n"
+                "    sleep \"${FAKE_SLEEP:-4}\"\n"
+                "    touch \"$FAKE_FINISH\" 2>/dev/null || true\n"
+                "    echo 'case.c:1: error: fake boom' >&2; exit 1;;\n"
+                "esac\n"
+                "echo 'case.c:1: error: fake boom' >&2\n"
+                "exit 1")
+            qcc = self._script(root, "qcc", body)
+            start_mark = os.path.join(root, "started")
+            finish_mark = os.path.join(root, "finished")
+            begin = time.monotonic()
+            proc = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "17",
+                "--iterations", "2", "--mutations", "0",
+                "--jobs", "4", "--max-failures", "1",
+                "--timeout", "6", "--no-minimize",
+                "--env", "FAKE_START=" + start_mark,
+                "--env", "FAKE_FINISH=" + finish_mark,
+                "--env", "FAKE_SLEEP=4")
+            elapsed = time.monotonic() - begin
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertLess(elapsed, 3.0)
+            self.assertTrue(os.path.exists(start_mark),
+                            "later case should have started concurrently")
+            self.assertFalse(os.path.exists(finish_mark),
+                             "cancelled child process must not finish")
+            self.assertEqual(proc.stdout.count("qcc fuzz: FAIL"), 1)
+            self.assertIn("count=1", proc.stdout)
+            time.sleep(0.15)
+            self.assertFalse(os.path.exists(finish_mark))
+            start2 = os.path.join(root, "started2")
+            finish2 = os.path.join(root, "finished2")
+            proc2 = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "17",
+                "--iterations", "2", "--mutations", "0",
+                "--jobs", "4", "--max-failures", "0",
+                "--timeout", "6", "--no-minimize",
+                "--env", "FAKE_START=" + start2,
+                "--env", "FAKE_FINISH=" + finish2,
+                "--env", "FAKE_SLEEP=0")
+            self.assertEqual(proc2.returncode, 1)
+            self.assertIn("count=2", proc2.stdout)
+            self.assertTrue(os.path.exists(finish2))
+
+    def test_parallel_artifacts_one_per_signature(self):
+        with tempfile.TemporaryDirectory() as root:
+            cc = self._passing_compiler(root, "cc")
+            qcc = self._failing_compiler(root, "qcc")
+            artifacts = os.path.join(root, "artifacts")
+            proc = self._run(
+                "--qcc", qcc, "--cc", cc, "--seed", "23",
+                "--iterations", "4", "--mutations", "0",
+                "--jobs", "4", "--max-failures", "0",
+                "--artifacts", artifacts, "--no-minimize")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("count=4", proc.stdout)
+            self.assertIn("representative_case=0", proc.stdout)
+            dirs = [name for name in os.listdir(artifacts)
+                    if os.path.isdir(os.path.join(artifacts, name))]
+            self.assertEqual(len(dirs), 1)
+            with open(os.path.join(
+                    artifacts, dirs[0], "metadata.json")) as handle:
+                metadata = run_fuzz.json.load(handle)
+            self.assertEqual(metadata["input"]["iteration"], 0)
+            self.assertEqual(metadata["input"]["kind"], "valid")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ handled gracefully (clean accept or clean reject).
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import json
 import os
@@ -16,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from fuzz_generator import CATEGORIES, ProgramGenerator
@@ -93,6 +95,64 @@ class RunResult:
     phase: str
 
 
+class WorkerCancellation:
+    """Thread-safe cancellation token tracking active child process groups."""
+
+    def __init__(self):
+        self._event = threading.Event()
+        self._lock = threading.Lock()
+        self._active = set()
+
+    @property
+    def cancelled(self):
+        return self._event.is_set()
+
+    def is_cancelled(self):
+        return self._event.is_set()
+
+    def register(self, proc):
+        with self._lock:
+            if self._event.is_set():
+                self._kill(proc)
+                return False
+            self._active.add(proc)
+            return True
+
+    def unregister(self, proc):
+        with self._lock:
+            self._active.discard(proc)
+
+    def cancel(self):
+        self._event.set()
+        with self._lock:
+            procs = list(self._active)
+        for proc in procs:
+            self._kill(proc)
+
+    def active_count(self):
+        with self._lock:
+            return len(self._active)
+
+    @staticmethod
+    def _kill(proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def _cancel_requested(cancel):
+    if cancel is None:
+        return False
+    if hasattr(cancel, "is_cancelled"):
+        return bool(cancel.is_cancelled())
+    if hasattr(cancel, "is_set"):
+        return bool(cancel.is_set())
+    if callable(cancel):
+        return bool(cancel())
+    return bool(cancel)
+
+
 def _collapse(text):
     return re.sub(r"\s+", " ", text.strip())
 
@@ -165,6 +225,8 @@ def make_failure(kind, failure_class, detail, message):
 
 
 def _run(cmd, timeout, cwd=None, env=None, cancel=None, phase="run"):
+    if _cancel_requested(cancel):
+        return RunResult(None, "", "", False, False, "cancelled")
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -174,35 +236,44 @@ def _run(cmd, timeout, cwd=None, env=None, cancel=None, phase="run"):
         text=True,
         start_new_session=True,
     )
+    registered = False
+    if cancel is not None and hasattr(cancel, "register"):
+        cancel.register(proc)
+        registered = True
 
     def _kill_and_drain():
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
         return proc.communicate()
 
-    if cancel is None:
-        try:
-            stdout, stderr = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            stdout, stderr = _kill_and_drain()
-            return RunResult(None, stdout, stderr, True, False, phase)
+    try:
+        if cancel is None:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                stdout, stderr = _kill_and_drain()
+                return RunResult(None, stdout, stderr, True, False, phase)
+            return RunResult(proc.returncode, stdout, stderr, False,
+                             proc.returncode < 0, phase)
+
+        deadline = time.monotonic() + timeout
+        while proc.poll() is None:
+            if _cancel_requested(cancel):
+                stdout, stderr = _kill_and_drain()
+                return RunResult(None, stdout, stderr, False, False,
+                                 "cancelled")
+            if time.monotonic() >= deadline:
+                stdout, stderr = _kill_and_drain()
+                return RunResult(None, stdout, stderr, True, False, phase)
+            time.sleep(0.01)
+        stdout, stderr = proc.communicate()
         return RunResult(proc.returncode, stdout, stderr, False,
                          proc.returncode < 0, phase)
-
-    deadline = time.monotonic() + timeout
-    while proc.poll() is None:
-        if cancel():
-            stdout, stderr = _kill_and_drain()
-            return RunResult(None, stdout, stderr, False, False, "cancelled")
-        if time.monotonic() >= deadline:
-            stdout, stderr = _kill_and_drain()
-            return RunResult(None, stdout, stderr, True, False, phase)
-        time.sleep(0.01)
-    stdout, stderr = proc.communicate()
-    return RunResult(proc.returncode, stdout, stderr, False,
-                     proc.returncode < 0, phase)
+    finally:
+        if registered:
+            cancel.unregister(proc)
 
 
 def _signal_name(returncode):
@@ -278,7 +349,7 @@ def _first_diff_line(first, second):
     return len(first_lines)
 
 
-def run_valid_case(case, workdir, qcc, cc, timeout, env=None):
+def run_valid_case(case, workdir, qcc, cc, timeout, env=None, cancel=None):
     case_dir = _new_case_dir(workdir, case)
     source = _write_case(case_dir, case.source)
     gbin = os.path.join(case_dir, "gcc-bin")
@@ -286,7 +357,7 @@ def run_valid_case(case, workdir, qcc, cc, timeout, env=None):
 
     gcc_compile = _run(
         [cc, "-std=c99", "-O0", source, "-o", gbin],
-        timeout, cwd=case_dir, env=env, phase="gcc-compile")
+        timeout, cwd=case_dir, env=env, phase="gcc-compile", cancel=cancel)
     failure = _process_failure(
         case, gcc_compile,
         "reference GCC compilation: %s", "gcc-reject", "gcc-reject")
@@ -304,7 +375,7 @@ def run_valid_case(case, workdir, qcc, cc, timeout, env=None):
 
     qcc_compile = _run(
         [qcc, source, "-o", qbin], timeout, cwd=case_dir, env=env,
-        phase="qcc-compile")
+        phase="qcc-compile", cancel=cancel)
     failure = _process_failure(
         case, qcc_compile, "qcc compilation: %s")
     if failure:
@@ -321,7 +392,8 @@ def run_valid_case(case, workdir, qcc, cc, timeout, env=None):
         return _outcome_fail(case, failure, case_dir)
 
     gcc_run = _run(
-        [gbin], timeout, cwd=case_dir, env=env, phase="gcc-run")
+        [gbin], timeout, cwd=case_dir, env=env, phase="gcc-run",
+        cancel=cancel)
     failure = _process_failure(
         case, gcc_run, "reference GCC execution: %s", "gcc-reject",
         "gcc-reject")
@@ -332,7 +404,8 @@ def run_valid_case(case, workdir, qcc, cc, timeout, env=None):
         return _outcome_fail(case, failure, case_dir)
 
     qcc_run = _run(
-        [qbin], timeout, cwd=case_dir, env=env, phase="qcc-run")
+        [qbin], timeout, cwd=case_dir, env=env, phase="qcc-run",
+        cancel=cancel)
     failure = _process_failure(
         case, qcc_run, "qcc binary execution: %s")
     if failure:
@@ -357,12 +430,12 @@ def run_valid_case(case, workdir, qcc, cc, timeout, env=None):
     return _outcome_pass(case, case_dir)
 
 
-def run_invalid_case(case, workdir, qcc, timeout, env=None):
+def run_invalid_case(case, workdir, qcc, timeout, env=None, cancel=None):
     case_dir = _new_case_dir(workdir, case)
     source = _write_case(case_dir, case.source)
     proc = _run(
         [qcc, "-fsyntax-only", source], timeout, cwd=case_dir, env=env,
-        phase="qcc-syntax")
+        phase="qcc-syntax", cancel=cancel)
     failure = _process_failure(
         case, proc, "qcc parser rejection: %s")
     if failure:
@@ -396,12 +469,12 @@ def run_invalid_case(case, workdir, qcc, timeout, env=None):
     return _outcome_pass(case, case_dir)
 
 
-def run_mutated_case(case, workdir, qcc, timeout, env=None):
+def run_mutated_case(case, workdir, qcc, timeout, env=None, cancel=None):
     case_dir = _new_case_dir(workdir, case)
     source = _write_case(case_dir, case.source)
     proc = _run(
         [qcc, "-fsyntax-only", source], timeout, cwd=case_dir, env=env,
-        phase="qcc-syntax")
+        phase="qcc-syntax", cancel=cancel)
     failure = _process_failure(
         case, proc, "qcc mutated input handling: %s")
     if failure:
@@ -721,10 +794,20 @@ def build_cases(generator, seed, iterations, categories, mutations, scheduler,
 
 def _run_oracle(case, workdir, qcc, cc, timeout, env=None, cancel=None):
     if case.kind == "valid":
-        return run_valid_case(case, workdir, qcc, cc, timeout, env)
+        return run_valid_case(case, workdir, qcc, cc, timeout, env,
+                              cancel=cancel)
     if case.kind == "invalid":
-        return run_invalid_case(case, workdir, qcc, timeout, env)
-    return run_mutated_case(case, workdir, qcc, timeout, env)
+        return run_invalid_case(case, workdir, qcc, timeout, env,
+                                cancel=cancel)
+    return run_mutated_case(case, workdir, qcc, timeout, env,
+                            cancel=cancel)
+
+
+def _execute_case_worker(case, workdir, qcc, cc, timeout, env, cancel):
+    if cancel is not None and cancel.is_cancelled():
+        return None
+    return _run_oracle(case, workdir, qcc, cc, timeout, env,
+                       cancel=cancel)
 
 
 def make_minimize_predicate(input_case, qcc, cc, timeout, env,
@@ -1235,50 +1318,83 @@ def main(argv=None):
     failure_occurrences = 0
     total_cases = 0
     failures_exist = False
+    cancel_token = WorkerCancellation()
+    executor = ThreadPoolExecutor(max_workers=args.jobs)
+    stopped = False
+    completed = False
     try:
-        for case in cases:
-            total_cases += 1
-            if args.verbose:
-                print("fuzz: seed=%d case=%d category=%s kind=%s" %
-                      (args.seed, case.iteration, case.category, case.kind))
-            outcome = _run_oracle(
-                case, workdir, qcc, args.cc, args.timeout, env)
-            if outcome.passed:
-                if case.kind == "valid" and case.origin == "generated":
-                    passing_generated.append(case)
-                continue
-            failure = outcome.failure or make_failure(
-                case.kind, "qcc-reject", "failed", "failed")
-            failure_occurrences += 1
-            group = group_by_signature.get(failure.signature)
-            if group is None:
-                group = {
-                    "failure": failure,
-                    "input": case,
-                    "count": 0,
-                    "artifact": None,
-                    "minimized": None,
-                }
-                groups.append(group)
-                group_by_signature[failure.signature] = group
-                print("qcc fuzz: FAIL seed=%d case=%d category=%s kind=%s: %s" %
-                      (args.seed, case.iteration, case.category, case.kind,
-                       failure.message))
-                print("--- source ---")
-                print(case.source)
-                print("--- end source ---")
-                print("reproduce: %s" % _reproduce_command(options, case))
-                if not args.artifacts:
-                    print("artifacts: %s" % workdir)
-            group["count"] += 1
-            if args.max_failures > 0 and \
-                    failure_occurrences >= args.max_failures:
-                break
-            if args.replay is None and args.iterations and \
-                    case.kind == "invalid" and (case.iteration + 1) % 10 == 0:
-                print("fuzz: seed=%d progress=%d/%d" %
-                      (args.seed, case.iteration + 1, args.iterations))
+        offset = 0
+        while offset < len(cases) and not stopped:
+            batch = cases[offset:offset + args.jobs]
+            offset += len(batch)
+            submitted = []
+            for case in batch:
+                future = executor.submit(
+                    _execute_case_worker, case, workdir, qcc, args.cc,
+                    args.timeout, env, cancel_token)
+                submitted.append((case, future))
+            for case, future in submitted:
+                if stopped:
+                    try:
+                        future.result()
+                    except Exception:
+                        pass
+                    continue
+                outcome = future.result()
+                if outcome is None:
+                    continue
+                total_cases += 1
+                if args.verbose:
+                    print("fuzz: seed=%d case=%d category=%s kind=%s" %
+                          (args.seed, case.iteration, case.category,
+                           case.kind))
+                if outcome.passed:
+                    if case.kind == "valid" and case.origin == "generated":
+                        passing_generated.append(case)
+                    if args.replay is None and case.kind == "invalid" and \
+                            (case.iteration + 1) % 10 == 0:
+                        print("fuzz: seed=%d progress=%d/%d" %
+                              (args.seed, case.iteration + 1,
+                               args.iterations))
+                    continue
+                failure = outcome.failure or make_failure(
+                    case.kind, "qcc-reject", "failed", "failed")
+                failure_occurrences += 1
+                group = group_by_signature.get(failure.signature)
+                if group is None:
+                    group = {
+                        "failure": failure,
+                        "input": case,
+                        "count": 0,
+                        "artifact": None,
+                        "minimized": None,
+                    }
+                    groups.append(group)
+                    group_by_signature[failure.signature] = group
+                    print("qcc fuzz: FAIL seed=%d case=%d category=%s kind=%s: %s" %
+                          (args.seed, case.iteration, case.category,
+                           case.kind, failure.message))
+                    print("--- source ---")
+                    print(case.source)
+                    print("--- end source ---")
+                    print("reproduce: %s" % _reproduce_command(options, case))
+                    if not args.artifacts:
+                        print("artifacts: %s" % workdir)
+                group["count"] += 1
+                if args.max_failures > 0 and \
+                        failure_occurrences >= args.max_failures:
+                    stopped = True
+                    cancel_token.cancel()
+                elif args.replay is None and case.kind == "invalid" and \
+                        (case.iteration + 1) % 10 == 0:
+                    print("fuzz: seed=%d progress=%d/%d" %
+                          (args.seed, case.iteration + 1, args.iterations))
+        completed = True
+    finally:
+        cancel_token.cancel()
+        executor.shutdown(wait=True)
 
+    try:
         if args.corpus and args.replay is None and passing_generated:
             commit_corpus(args.corpus, passing_generated)
 
