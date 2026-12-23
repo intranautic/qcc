@@ -7,7 +7,8 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
-import fuzz_generator  # noqa: E402
+import fuzz_generator
+import fuzz_mutations  # noqa: E402
 
 
 def gcc_syntax_ok(source: str) -> bool:
@@ -56,13 +57,46 @@ class FuzzGeneratorTests(unittest.TestCase):
 
     def test_invalid_generation(self):
         generator = fuzz_generator.ProgramGenerator(42)
-        for index in range(8):
+        forms = set()
+        for index in range(20):
             valid = generator.valid_case(index)
             invalid = generator.invalid_case(index, valid.source)
+            repeat = generator.invalid_case(index, valid.source)
+            self.assertEqual(invalid.source, repeat.source)
+            self.assertEqual(invalid.operator, repeat.operator)
             self.assertEqual(invalid.kind, "invalid")
             self.assertTrue(invalid.category)
+            self.assertTrue(invalid.tags)
+            self.assertIn(invalid.operator,
+                          fuzz_mutations.GUARANTEED_MALFORMED_OPERATORS)
             self.assertGreater(len(invalid.source), 0)
             self.assertNotEqual(invalid.source, valid.source)
+            forms.add((invalid.operator, invalid.source))
+        self.assertGreater(len(forms), 1)
+
+    def test_invalid_cases_rejected_by_gcc_and_qcc(self):
+        qcc = os.path.join(REPO, "qcc")
+        if not os.path.exists(qcc):
+            self.skipTest("qcc binary not built")
+        generator = fuzz_generator.ProgramGenerator(4242)
+        with tempfile.TemporaryDirectory() as root:
+            for index in range(8):
+                case = generator.invalid_case(index)
+                path = os.path.join(root, "invalid%d.c" % index)
+                with open(path, "w") as handle:
+                    handle.write(case.source)
+                gcc = subprocess.run(
+                    ["gcc", "-std=c99", "-fsyntax-only", path],
+                    capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(gcc.returncode, 0,
+                                    "%s\n%s" % (case.operator, case.source))
+                self.assertIn("error:", gcc.stderr)
+                qcc_run = subprocess.run(
+                    [qcc, "-fsyntax-only", path],
+                    capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(qcc_run.returncode, 0,
+                                    "%s\n%s" % (case.operator, case.source))
+                self.assertIn("error:", qcc_run.stderr)
 
     def test_scoped_names_are_unique_and_compile(self):
         generator = fuzz_generator.ProgramGenerator(20261222)

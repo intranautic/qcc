@@ -10,6 +10,8 @@ valid source with syntax-breaking mutations.
 from dataclasses import dataclass
 import random
 
+import fuzz_mutations
+
 
 CATEGORIES = (
     "arithmetic",
@@ -427,29 +429,23 @@ class ProgramGenerator:
 
     def invalid_case(self, index, source=None):
         if source is None:
-            source = self.valid_case(index).source
-        rng = self._rng(index, "invalid", salt=17)
-        mode = rng.randrange(5)
-        if mode == 0:
-            pos = source.rfind("}")
-            mutated = source[:pos] + source[pos + 1:] if pos >= 0 else source
-        elif mode == 1:
-            mutated = source + "\nint fuzz_broken = ;\n"
-        elif mode == 2:
-            pos = source.rfind(";")
-            mutated = source[:pos] + source[pos + 1:] if pos >= 0 else source
-        elif mode == 3:
-            mutated = source + "\n@\n"
+            base = self.valid_case(index)
         else:
-            mutated = source + "\nint fuzz_unclosed(void) {\n"
-        if mutated == source:
-            mutated = source + "\n@\n"
+            base = FuzzCase(
+                source=source,
+                category=self.category or "invalid",
+                kind="valid",
+                tags=(),
+                operator="",
+            )
+        mutation = fuzz_mutations.guaranteed_malformed(
+            base.source, self.seed, index)
         return FuzzCase(
-            source=mutated,
-            category="invalid",
+            source=mutation.source,
+            category=base.category,
             kind="invalid",
-            tags=(),
-            operator="malformed-%d" % mode,
+            tags=("malformed",),
+            operator=mutation.operator,
         )
 
 
