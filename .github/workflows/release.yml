@@ -1,0 +1,86 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Build the packaged artifact on every push to main and on tags.
+  # Tagged builds also publish to a GitHub Release via the `publish`
+  # job below.
+  build:
+    name: Build qcc release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates python3 tar
+
+      - name: Cache QBE source archive
+        uses: actions/cache@v4
+        with:
+          path: build/release/.qbe-build
+          key: qbe-1.2-${{ runner.os }}
+          restore-keys: qbe-1.2-
+
+      - name: Build release
+        run: make release
+
+      - name: Verify qcc runs
+        run: |
+          ./build/release/qcc --version
+          ./build/release/qcc --help >/dev/null
+
+      - name: Package release tarball
+        run: |
+          set -euo pipefail
+          mkdir -p staging
+          cp build/release/qcc     staging/qcc
+          cp build/release/qcc-qbe staging/qcc-qbe
+          tar -C staging -czf qcc-linux-x86_64.tar.gz qcc qcc-qbe
+          rm -rf staging
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qcc-linux-x86_64
+          path: qcc-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  # Publish to a GitHub Release when the trigger was a v* tag.
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: qcc-linux-x86_64
+          path: dist
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/qcc-linux-x86_64.tar.gz
+          generate_release_notes: true
+          fail_on_unmatched_files: true
