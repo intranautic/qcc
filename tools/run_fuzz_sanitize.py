@@ -3,12 +3,14 @@
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
 INCLUDE = os.path.join(REPO, "include")
 SOURCES = sorted(str(path) for path in Path(REPO, "src").glob("*.c"))
 CFLAGS = [
@@ -50,7 +52,7 @@ def _parse_args(argv):
     return args, extra
 
 
-def _compile(qcc, env):
+def _compile(qcc, env, flags):
     objdir = os.path.join(os.path.dirname(qcc), "obj")
     os.makedirs(objdir)
     print("fuzz-sanitize: compiling %d sources" % len(SOURCES))
@@ -58,7 +60,7 @@ def _compile(qcc, env):
     for source in SOURCES:
         obj = os.path.join(objdir, Path(source).stem + ".o")
         proc = subprocess.run(
-            ["cc"] + CFLAGS + ["-c", source, "-o", obj],
+            ["cc"] + flags + ["-c", source, "-o", obj],
             cwd=REPO, env=env, capture_output=True, text=True,
             timeout=COMPILE_TIMEOUT)
         if proc.returncode != 0:
@@ -67,7 +69,7 @@ def _compile(qcc, env):
             raise RuntimeError("failed to compile %s" % source)
         objects.append(obj)
     proc = subprocess.run(
-        ["cc"] + CFLAGS + objects + ["-o", qcc],
+        ["cc"] + flags + objects + ["-o", qcc],
         cwd=REPO, env=env, capture_output=True, text=True,
         timeout=COMPILE_TIMEOUT)
     if proc.returncode != 0:
@@ -86,7 +88,19 @@ def main(argv=None):
     })
     with tempfile.TemporaryDirectory(prefix="qcc-fuzz-sanitize-") as root:
         qcc = os.path.join(root, "qcc")
-        _compile(qcc, env)
+        bundled_qbe = os.path.join(BUILD, "qcc-qbe")
+        use_bundled = (os.path.isfile(bundled_qbe) and
+                       os.access(bundled_qbe, os.X_OK))
+        flags = list(CFLAGS)
+        if use_bundled:
+            flags.append("-DQCC_BUNDLED_QBE")
+        _compile(qcc, env, flags)
+        if use_bundled:
+            qbe_link = os.path.join(root, "qcc-qbe")
+            try:
+                os.symlink(os.path.abspath(bundled_qbe), qbe_link)
+            except OSError:
+                shutil.copy2(bundled_qbe, qbe_link)
         cmd = [
             sys.executable, "tools/run_fuzz.py",
             "--qcc", qcc,

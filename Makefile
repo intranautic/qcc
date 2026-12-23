@@ -29,6 +29,10 @@ BACKEND := $(QBE)
 ifeq ($(QBE),auto)
 BACKEND := $(if $(SYSTEM_QBE),system,bundled)
 endif
+QBE_TEST := qbe
+ifeq ($(BACKEND),bundled)
+QBE_TEST := $(CURDIR)/qcc-qbe
+endif
 
 .PHONY: all release debug check check-all unit tests e2e ir-check multi-check \
 	negative selfhost sanitize-check fuzz fuzz-sanitize install uninstall \
@@ -106,7 +110,7 @@ check: tests e2e
 check-all: check selfhost sanitize-check
 unit: qcc $(PROBES)
 	@set -e; for t in $(UNIT_PROBES); do \
-	  printf 'unit %s\n' "$$t"; "$$t" >/dev/null; \
+	  printf 'unit %s\n' "$$t"; QCC_QBE="$(QBE_TEST)" "$$t" >/dev/null; \
 	done
 tests: unit
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_tests.py
@@ -127,9 +131,10 @@ negative: qcc
 	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_negative.py
 
 selfhost: qcc
-	QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_selfhost.py
+	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" $(PYTHON3) tools/run_selfhost.py
 
 sanitize-check:
+	QCC_BUILD_DIR="$(CURDIR)" QCC_BUNDLED="$(QCC_BUNDLED)" \
 	$(PYTHON3) tools/run_sanitize.py
 
 fuzz: qcc
@@ -138,8 +143,9 @@ fuzz: qcc
 	FUZZ_CATEGORY="$(FUZZ_CATEGORY)" \
 	$(PYTHON3) tools/run_fuzz.py
 
-fuzz-sanitize:
-	QCC_BUILD_DIR="$(CURDIR)" FUZZ_SEED="$(FUZZ_SEED)" \
+fuzz-sanitize: qcc
+	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" \
+	FUZZ_SEED="$(FUZZ_SEED)" \
 	FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
 	FUZZ_CATEGORY="$(FUZZ_CATEGORY)" \
 	$(PYTHON3) tools/run_fuzz_sanitize.py

@@ -2,12 +2,14 @@
 """Build qcc with ASan/UBSan and run the unit, frontend, negative and e2e suites."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
 INCLUDE = os.path.join(REPO, "include")
 SOURCES = sorted(str(p) for p in Path(REPO, "src").glob("*.c"))
 UNIT_TESTS = [
@@ -41,19 +43,34 @@ def main():
         "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
     })
     with tempfile.TemporaryDirectory(prefix="qcc-sanitize-") as root:
+        bundled_qbe = os.path.join(BUILD, "qcc-qbe")
+        use_bundled = (os.path.isfile(bundled_qbe) and
+                       os.access(bundled_qbe, os.X_OK))
+        flags = list(CFLAGS)
+        if use_bundled:
+            flags.append("-DQCC_BUNDLED_QBE")
         objdir = os.path.join(root, "obj")
         os.makedirs(objdir)
         print("sanitize: compiling %d sources" % len(SOURCES))
         objects = []
         for source in SOURCES:
             obj = os.path.join(objdir, Path(source).stem + ".o")
-            run(["cc"] + CFLAGS + ["-c", source, "-o", obj])
+            run(["cc"] + flags + ["-c", source, "-o", obj])
             objects.append(obj)
         probe_objects = [obj for obj in objects
                          if os.path.basename(obj) != "main.o"]
 
         qcc = os.path.join(root, "qcc")
-        run(["cc"] + CFLAGS + objects + ["-o", qcc])
+        run(["cc"] + flags + objects + ["-o", qcc])
+        if use_bundled:
+            qbe_link = os.path.join(root, "qcc-qbe")
+            try:
+                os.symlink(os.path.abspath(bundled_qbe), qbe_link)
+            except OSError:
+                shutil.copy2(bundled_qbe, qbe_link)
+        probe_env = san_env.copy()
+        if use_bundled:
+            probe_env["QCC_QBE"] = os.path.join(root, "qcc-qbe")
         unitdir = os.path.join(root, "build")
         os.makedirs(unitdir)
         pp_dump = os.path.join(unitdir, "pp_dump")
@@ -65,10 +82,13 @@ def main():
             run(["cc"] + CFLAGS + [os.path.join(REPO, "tests", name + ".c")] +
                 probe_objects + ["-o", probe])
             print("sanitize: unit %s" % name)
-            run([probe], env=san_env)
+            run([probe], env=probe_env)
 
         build_env = san_env.copy()
         build_env["QCC_BUILD_DIR"] = root
+        if use_bundled:
+            build_env["QCC_BUNDLED"] = "yes"
+            build_env["QCC_QBE"] = os.path.join(root, "qcc-qbe")
         print("sanitize: frontend diagnostics")
         run([sys.executable, "tools/run_tests.py"], env=build_env)
         print("sanitize: negative fixtures")

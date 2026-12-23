@@ -9,6 +9,7 @@ not forward host-specific -D flags to its frontend.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,7 @@ def run(cmd, cwd=REPO, env=None, timeout=TIMEOUT):
     return proc
 
 
-def compile_stage(compiler, root, stage):
+def compile_stage(compiler, root, stage, env=None):
     wrappers = os.path.join(root, stage, "wrappers")
     objects = os.path.join(root, stage, "objects")
     os.makedirs(wrappers, exist_ok=True)
@@ -46,10 +47,10 @@ def compile_stage(compiler, root, stage):
             handle.write('#include "%s"\n' %
                          os.path.relpath(os.path.abspath(source), wrappers))
         obj = os.path.join(objects, stem + ".o")
-        run([compiler, "-I", INCLUDE, "-c", wrapper, "-o", obj])
+        run([compiler, "-I", INCLUDE, "-c", wrapper, "-o", obj], env=env)
         obj_paths.append(obj)
     binary = os.path.join(root, stage, "qcc")
-    run(["cc"] + obj_paths + ["-o", binary])
+    run(["cc"] + obj_paths + ["-o", binary], env=env)
     if not os.path.isfile(binary):
         raise RuntimeError("stage binary was not produced: " + binary)
     return binary
@@ -64,10 +65,25 @@ def main():
         return 1
 
     with tempfile.TemporaryDirectory(prefix="qcc-selfhost-") as root:
+        env = os.environ.copy()
+        if os.environ.get("QCC_BUNDLED") == "yes":
+            bundled_qbe = os.path.join(BUILD, "qcc-qbe")
+            if not os.path.isfile(bundled_qbe):
+                print("selfhost: missing bundled backend: %s" % bundled_qbe,
+                      file=sys.stderr)
+                return 1
+            bindir = os.path.join(root, "bin")
+            os.makedirs(bindir)
+            qbe_link = os.path.join(bindir, "qbe")
+            try:
+                os.symlink(os.path.abspath(bundled_qbe), qbe_link)
+            except OSError:
+                shutil.copy2(bundled_qbe, qbe_link)
+            env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
         print("selfhost: stage1 -> stage2 (%d sources)" % len(SOURCES))
-        stage2 = compile_stage(QCC, root, "stage2")
+        stage2 = compile_stage(QCC, root, "stage2", env=env)
         print("selfhost: stage2 -> stage3 (%d sources)" % len(SOURCES))
-        stage3 = compile_stage(stage2, root, "stage3")
+        stage3 = compile_stage(stage2, root, "stage3", env=env)
 
         smoke_src = os.path.join(root, "smoke.c")
         smoke_bin = os.path.join(root, "smoke")
@@ -78,12 +94,12 @@ def main():
                 "  printf(\"stage3 ok\\n\");\n"
                 "  return 0;\n"
                 "}\n")
-        run([stage3, smoke_src, "-o", smoke_bin])
-        smoke = run([smoke_bin])
+        run([stage3, smoke_src, "-o", smoke_bin], env=env)
+        smoke = run([smoke_bin], env=env)
         if smoke.stdout != "stage3 ok\n":
             raise RuntimeError(
                 "stage3 smoke output mismatch: %r" % smoke.stdout)
-        version = run([stage3, "--version"]).stdout.strip()
+        version = run([stage3, "--version"], env=env).stdout.strip()
         print("selfhost: ok (%s)" % version)
     return 0
 

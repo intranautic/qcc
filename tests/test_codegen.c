@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include "qcc/codegen.h"
 
@@ -69,11 +70,26 @@ static void write_module(QbeModule* m, const char* name) {
   fclose(f);
 }
 
+/* Locate the backend used by this build: an explicit override, the
+   bundled qcc-qbe shipped next to qcc, or a system qbe on PATH. */
+static const char* qbe_program(void) {
+  const char* env = getenv("QCC_QBE");
+  if (env && env[0])
+    return env;
+  if (access("qcc-qbe", X_OK) == 0)
+    return "./qcc-qbe";
+  if (access("build/plain/qcc-qbe", X_OK) == 0)
+    return "build/plain/qcc-qbe";
+  if (access("build/release/qcc-qbe", X_OK) == 0)
+    return "build/release/qcc-qbe";
+  return "qbe";
+}
+
 /* Feed an emitted module to qbe; must exit 0. */
 static void qbe_ok(const char* name) {
   char cmd[512];
-  snprintf(cmd, sizeof(cmd), "qbe -t amd64_sysv -o %s %s", s_path(name),
-           il_path(name));
+  snprintf(cmd, sizeof(cmd), "%s -t amd64_sysv -o %s %s", qbe_program(),
+           s_path(name), il_path(name));
   run_ok(cmd);
 }
 
