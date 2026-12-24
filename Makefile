@@ -4,7 +4,11 @@ CFLAGS          ?= -O2
 RELEASE_CFLAGS  ?= -O2 -DNDEBUG
 PYTHON3         ?= python3
 INSTALL         ?= install
+ifeq ($(shell id -u 2>/dev/null),0)
 prefix          ?= /usr/local
+else
+prefix          ?= $(if $(HOME),$(HOME)/.local,/usr/local)
+endif
 PREFIX          ?= $(prefix)
 BINDIR          ?= $(PREFIX)/bin
 QBE             ?= auto

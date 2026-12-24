@@ -172,11 +172,13 @@ make release
 ```
 
 `make install` builds and installs the release binary by default. It installs
-the binary under `$(PREFIX)/bin` (default `/usr/local/bin`) and supports
-`DESTDIR` for staged packaging.
+the binary under `$(PREFIX)/bin`. When run as root the default prefix is
+`/usr/local` (`/usr/local/bin`); when run as an ordinary user it defaults to
+`$HOME/.local` (`$HOME/.local/bin`), so no `sudo` or `PREFIX` is needed.
+`DESTDIR` is supported for staged packaging.
 
 ```sh
-sudo make install
+make install
 ```
 
 Use `PREFIX` to choose another location, and `make uninstall` to remove it.
@@ -190,9 +192,12 @@ The `scripts/install.sh` wrapper runs the same targets and also accepts
 `--prefix DIR` and `--uninstall`.
 
 ```sh
-sudo ./scripts/install.sh
-sudo ./scripts/install.sh --uninstall
+./scripts/install.sh
+./scripts/install.sh --uninstall
 ```
+
+The wrapper runs the same targets, so its default prefix also depends on
+whether it is invoked as root or as an ordinary user.
 
 Use `make check` to run the unit probes, frontend and negative diagnostic
 suites, and the end-to-end compile-and-run suite. `make selfhost` performs a
