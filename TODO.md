@@ -10,7 +10,7 @@ bugs and missing/unimplemented features surfaced by the run.
 - Generator: Csmith 2.3.0 (`/usr/bin/csmith`, headers in `/usr/include/csmith`)
 - Command: `FUZZ_SEED=20261222 FUZZ_ITERATIONS=40 FUZZ_KEEP=1 FUZZ_JOBS=16 make fuzz`
 - Result: exit 0; `cases=40 valid=6 errors=34 crashes=0 timeouts=0 invalid=0 failures=0`
-- Kept work directory: `/tmp/qcc-fuzz-wjb_xrqo`
+- Kept work directory: `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo`
 - Per-case sources and compiler logs: `cases/case_0000` .. `cases/case_0039`
   (`source.c`, `stdout.log`, `stderr.log`, generator logs)
 
@@ -32,13 +32,13 @@ errors are genuine qcc failures.
   `union` type (for example `((*g_872), ..., (*g_960))` where `g_960` points
   to `union U0`).
 - Minimal reproductions:
-  - `/tmp/min_comma.c`:
+  - `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/min_comma.c`:
     ```c
     union U { long x; int y; };
     union U u = { 1 };
     union U v = ((f(), u));
     ```
-  - `/tmp/min_comma_struct.c`: same shape with a `struct`.
+  - `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/min_comma_struct.c`: same shape with a `struct`.
   - GCC accepts both; qcc rejects both with the diagnostic above.
 - Likely cause: `check_binary` unconditionally calls
   `annotate_value(node->e.rhs, rhs)` for the comma operator, and lower.c's
@@ -57,7 +57,7 @@ errors are genuine qcc failures.
 - Reproduce:
   ```sh
   ./qcc -I /usr/include/csmith \
-    /tmp/qcc-fuzz-wjb_xrqo/cases/case_0031/source.c -o /tmp/case31_bin
+    /home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/cases/case_0031/source.c -o /home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/case31_bin
   ```
 - Debug instrumentation (temporarily adding stage logs in `src/unit.c`)
   showed:
