@@ -32,6 +32,7 @@ def make_env(root):
         """
         seed=""
         out=""
+        args_log="$*"
         while [ $# -gt 0 ]; do
           case "$1" in
             --seed|-s) seed="$2"; shift;;
@@ -42,16 +43,24 @@ def make_env(root):
         if [ -n "$FAKE_CSMITH_LOG" ]; then
           printf '%s\\n' "$seed" >> "$FAKE_CSMITH_LOG"
         fi
+        if [ -n "$FAKE_CSMITH_ARGS" ]; then
+          printf '%s\\n' "$args_log" >> "$FAKE_CSMITH_ARGS"
+        fi
         case "$seed" in
-          1000) printf '/* seed=%s */ OK\\n' "$seed" > "$out";;
-          1001) printf '/* seed=%s */ ERROR\\n' "$seed" > "$out";;
-          1002) printf '/* seed=%s */ CRASH\\n' "$seed" > "$out";;
-          1003) printf '/* seed=%s */ ABRT\\n' "$seed" > "$out";;
-          1004|1007|2000|2001|2002|2003) printf '/* seed=%s */ SLEEP\\n' "$seed" > "$out";;
-          1005) printf '/* seed=%s */ NOOUT\\n' "$seed" > "$out";;
-          1006) printf '/* seed=%s */ BADOUT\\n' "$seed" > "$out";;
-          *) printf '/* seed=%s */ OK\\n' "$seed" > "$out";;
+          1000) text="/* seed=$seed */ OK";;
+          1001) text="/* seed=$seed */ ERROR";;
+          1002) text="/* seed=$seed */ CRASH";;
+          1003) text="/* seed=$seed */ ABRT";;
+          1004|1007|2000|2001|2002|2003) text="/* seed=$seed */ SLEEP";;
+          1005) text="/* seed=$seed */ NOOUT";;
+          1006) text="/* seed=$seed */ BADOUT";;
+          *) text="/* seed=$seed */ OK";;
         esac
+        if [ -n "$out" ]; then
+          printf '%s\\n' "$text" > "$out"
+        else
+          printf '%s\\n' "$text"
+        fi
         exit 0
         """,
     )
@@ -62,14 +71,23 @@ def make_env(root):
         out=""
         src=""
         prev=""
-        for arg in "$@"; do
-          if [ "$prev" = "-o" ]; then out="$arg"; prev=""; continue; fi
+        while [ $# -gt 0 ]; do
+          arg="$1"
+          if [ "$prev" = "-o" ]; then out="$arg"; prev=""; shift; continue; fi
+          if [ "$prev" = "-I" ]; then prev=""; shift; continue; fi
           case "$arg" in
             -o) prev="-o";;
+            -I) prev="-I";;
+            /dev/stdin) src="/dev/stdin";;
             *.c) src="$arg";;
           esac
+          shift
         done
-        content=$(cat "$src")
+        if [ "$src" = "/dev/stdin" ] || [ -z "$src" ]; then
+          content=$(cat)
+        else
+          content=$(cat "$src")
+        fi
         printf 'fake qcc: stdout marker\n'
         case "$content" in
           *CRASH*) kill -SEGV $$;;
@@ -87,6 +105,7 @@ def make_env(root):
     )
     env = os.environ.copy()
     env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
+    env["FUZZ_OUT"] = str(root / "report.log")
     env.pop("CSMITH", None)
     env.pop("CSMITH_INCLUDE", None)
     env.pop("FUZZ_SEED", None)
@@ -95,7 +114,7 @@ def make_env(root):
     return env, root / "fakeqcc", include
 
 
-def run_runner(args, env=None):
+def run_runner(args, env=None, cwd=None):
     return subprocess.run(
         [sys.executable, str(RUNNER), *args],
         text=True,
@@ -103,6 +122,7 @@ def run_runner(args, env=None):
         stderr=subprocess.PIPE,
         timeout=30,
         env=env,
+        cwd=cwd,
     )
 
 
@@ -167,19 +187,67 @@ class FuzzRunnerTests(unittest.TestCase):
         self.assertIn("kind=crash", combined)
         self.assertIn("signal=SIGSEGV", combined)
         self.assertIn("signal=SIGABRT", combined)
-        self.assertIn("source=", combined)
+        self.assertIn("source=/dev/stdin", combined)
         self.assertIn("reproduce=", combined)
         self.assertIn("--seed 1002", combined)
         self.assertIn("--iterations 1", combined)
-        # The workdir is kept on failure and contains both generated sources.
+        # The workdir is kept on failure, but default piped mode stores no source.
         match = re.search(r"workdir=(\S+)", combined)
         self.assertIsNotNone(match)
         workdir = Path(match.group(1))
         self.assertTrue(workdir.is_dir())
-        self.assertTrue((workdir / "cases" / "case_0000" / "source.c").is_file())
-        self.assertTrue((workdir / "cases" / "case_0001" / "source.c").is_file())
+        self.assertFalse((workdir / "cases").exists())
+        report = Path(env["FUZZ_OUT"])
+        report_text = report.read_text()
+        self.assertIn("result=crash signal=SIGSEGV", report_text)
+        self.assertIn("FAIL case=0 seed=1002 kind=crash", report_text)
         shutil.rmtree(workdir, ignore_errors=True)
 
+    def test_default_pipe_and_report_log(self):
+        env, qcc, include = make_env(self.tmp)
+        env.pop("FUZZ_OUT", None)
+        args_log = self.tmp / "csmith-args.log"
+        env["FAKE_CSMITH_ARGS"] = str(args_log)
+        result = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "1000",
+             "--iterations", "2"],
+            env,
+            cwd=self.tmp,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("case=0 seed=1000 result=valid", result.stdout)
+        self.assertIn("case=1 seed=1001 result=error exit=2", result.stdout)
+        lines = args_log.read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all("--output" not in line for line in lines))
+        report = self.tmp / "report.log"
+        self.assertTrue(report.is_file())
+        report_text = report.read_text()
+        self.assertIn("qcc fuzz: binary=", report_text)
+        self.assertIn("case=0 seed=1000 result=valid", report_text)
+        self.assertIn("case=1 seed=1001 result=error exit=2", report_text)
+        self.assertIn("completed cases=2 valid=1 errors=1", report_text)
+
+        out2 = self.tmp / "custom-report.log"
+        kept = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "1000",
+             "--iterations", "1", "--out", str(out2), "--keep"],
+            env,
+        )
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertTrue(out2.is_file())
+        self.assertIn("result=valid", out2.read_text())
+        keep_line = lines[0]
+        self.assertNotIn("--output", keep_line)
+        args_log.unlink()
+        kept_again = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "1000",
+             "--iterations", "1", "--out", str(out2), "--keep"],
+            env,
+        )
+        self.assertEqual(kept_again.returncode, 0, kept_again.stdout + kept_again.stderr)
+        self.assertIn("--output", args_log.read_text())
+    
     def test_timeout_is_classified_as_failure(self):
         env, qcc, include = make_env(self.tmp)
         result = run_runner(

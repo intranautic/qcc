@@ -14,7 +14,7 @@ commands run from the repository root.
 | `make selfhost` | Runs `tools/run_selfhost.py`: stage1 compiles every `src/*.c`, links stage2, stage2 compiles every source again, links stage3, and stage3 compiles and runs a smoke program. |
 | `make sanitize-check` | Compiles the compiler and probes with AddressSanitizer + UndefinedBehaviorSanitizer and runs the unit, frontend, negative and e2e suites under them (`tools/run_sanitize.py`). |
 | `make check-all` | Runs `check`, `selfhost`, and `sanitize-check`. |
-| `make fuzz` | Runs `tools/run_fuzz.py ./qcc`: uses Csmith to generate random C programs and classifies each qcc compile as a valid binary, a clean compiler error, or a crash. Defaults are bounded; set `FUZZ_SEED`, `FUZZ_ITERATIONS`, and `FUZZ_TIMEOUT` to control a run. |
+| `make fuzz` | Runs `tools/run_fuzz.py ./qcc`: uses Csmith to generate random C programs and classifies each qcc compile as a valid binary, a clean compiler error, or a crash. Defaults are bounded; set `FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_JOBS` to control a run. |
 
 `make tests` expects QBE and a C compiler on `PATH` (or a configured backend,
 as described in `README.md`).
@@ -36,14 +36,18 @@ python3 tools/run_fuzz.py ./qcc --seed 7 --iterations 10
 Options are `--csmith PATH`, `--include-dir DIR`, `--seed`, `--iterations`,
 `--timeout`, `--jobs N` (parallel cases, default half the CPU cores, or
 `FUZZ_JOBS`), `--keep` (retain the generated cases and compiler output; also
-enabled by `FUZZ_KEEP=1`), and
-`--verbose` (print each case result). Reports are deterministic and ordered by
-case index even when cases run in parallel. Each case directory records the
-compiler's captured `stdout.log`/`stderr.log` and the generator's
-`generator_stdout.log`/`generator_stderr.log`; these are preserved whenever the
-work directory is kept (`--keep`, `FUZZ_KEEP`) or a failure occurs. Each case is generated deterministically
-from the supplied seed and case index, so a failure report includes a
-reproduce command.
+enabled by `FUZZ_KEEP=1`), `--out FILE` (write the final report, default
+`report.log`; also configurable with `FUZZ_OUT`), and `--verbose` (print
+additional per-case details).
+By default, Csmith's stdout is piped directly to the compiler's stdin via
+`/dev/stdin`, and no generated source files are stored; only temporary output
+binaries are created and removed per case. Use `--keep`/`FUZZ_KEEP=1` when
+generated source files and per-case logs are needed for debugging. Successful
+case outcomes are printed to stdout as they finish, and the same outcome lines,
+failure reports, and final summary are written to the report file. Reports are
+deterministic and ordered by case index even when cases run in parallel. Each
+case is generated deterministically from the supplied seed and case index, so
+a failure report includes a reproduce command.
 For every generated program the runner distinguishes three outcomes:
 * **valid** (`valid=N`): qcc exits zero and leaves a nonempty ELF executable.
 * **error** (`errors=N`): qcc exits nonzero cleanly, reporting a compiler
@@ -56,8 +60,9 @@ For every generated program the runner distinguishes three outcomes:
 Timeouts and cases where qcc exits zero without producing a valid ELF binary
 are also reported as failures. A progress bar on stderr shows case count,
 percentage, and totals for valid compiles, errors, crashes, timeouts, and
-invalid outputs. A clean run prints a summary and exits zero; configuration
-errors exit with status 2.
+invalid outputs; per-case outcome lines are streamed to stdout as cases
+finish. A clean run prints a summary and exits zero; configuration errors exit
+with status 2.
 ## Layout
 
 * `tests/test_*.c` — standalone C unit probes linked against the compiler

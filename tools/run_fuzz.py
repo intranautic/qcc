@@ -115,28 +115,8 @@ def find_include_dir(explicit, csmith_binary):
     return None
 
 
-def run_process(cmd, timeout, cwd=None, env=None):
-    """Run a process in its own process group and kill the group on timeout."""
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            start_new_session=True,
-        )
-    except OSError as exc:
-        return {
-            "returncode": None,
-            "stdout": "",
-            "stderr": str(exc),
-            "timed_out": False,
-            "signaled": False,
-            "spawn_error": True,
-        }
+def wait_process(proc, timeout):
+    """Wait for an already-started process, killing its group on timeout."""
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
         timed_out = False
@@ -159,6 +139,131 @@ def run_process(cmd, timeout, cwd=None, env=None):
         "signaled": proc.returncode is not None and proc.returncode < 0,
         "spawn_error": False,
     }
+
+
+def run_process(cmd, timeout, cwd=None, env=None):
+    """Run a process in its own process group and kill the group on timeout."""
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return {
+            "returncode": None,
+            "stdout": "",
+            "stderr": str(exc),
+            "timed_out": False,
+            "signaled": False,
+            "spawn_error": True,
+        }
+    return wait_process(proc, timeout)
+
+
+def _kill_process_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def run_piped_case(csmith, case_seed, binary, include_dir, binary_path, timeout, cwd):
+    """Pipe csmith stdout directly into the compiler without a source file."""
+    try:
+        gen = subprocess.Popen(
+            [csmith, "--seed", str(case_seed)],
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as exc:
+        generated = {
+            "returncode": None,
+            "stdout": "",
+            "stderr": str(exc),
+            "timed_out": False,
+            "signaled": False,
+            "spawn_error": True,
+        }
+        return generated, None
+
+    try:
+        target = subprocess.Popen(
+            [binary, "-I", include_dir, "/dev/stdin", "-o", str(binary_path)],
+            cwd=cwd,
+            stdin=gen.stdout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as exc:
+        try:
+            gen.stdout.close()
+        except OSError:
+            pass
+        _kill_process_group(gen)
+        try:
+            gen_err = gen.stderr.read() or ""
+            gen.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            gen.wait()
+            gen_err = ""
+        generated = {
+            "returncode": 0,
+            "stdout": "",
+            "stderr": gen_err,
+            "timed_out": False,
+            "signaled": False,
+            "spawn_error": False,
+        }
+        target = {
+            "returncode": None,
+            "stdout": "",
+            "stderr": str(exc),
+            "timed_out": False,
+            "signaled": False,
+            "spawn_error": True,
+        }
+        return generated, target
+
+    gen.stdout.close()
+    target_result = wait_process(target, timeout)
+    if target_result["timed_out"]:
+        _kill_process_group(gen)
+    gen_timed_out = False
+    try:
+        gen_err = gen.stderr.read() or ""
+        gen.wait(timeout=1 if target_result["timed_out"] else max(30.0, timeout))
+    except subprocess.TimeoutExpired:
+        _kill_process_group(gen)
+        gen_timed_out = True
+        try:
+            gen_err += gen.stderr.read() or ""
+            gen.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    except (OSError, ValueError):
+        gen_err = ""
+    generated = {
+        "returncode": gen.returncode,
+        "stdout": "",
+        "stderr": gen_err,
+        "timed_out": gen_timed_out,
+        "signaled": gen.returncode is not None and gen.returncode < 0,
+        "spawn_error": False,
+    }
+    return generated, target_result
 
 
 def signal_name(returncode):
@@ -272,6 +377,11 @@ def parse_args(argv):
         action="store_true",
         help="print each generated case and its result",
     )
+    parser.add_argument(
+        "--out",
+        default=os.environ.get("FUZZ_OUT") or "report.log",
+        help="write the final run report to FILE (default: report.log)",
+    )
     return parser.parse_args(argv)
 
 
@@ -316,10 +426,16 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
     }
     verbose_lines = []
     failure = None
-    case_dir = cases_dir / f"case_{index:04d}"
-    case_dir.mkdir(parents=True, exist_ok=True)
-    source_path = case_dir / "source.c"
-    binary_path = case_dir / "program"
+    outcome = ""
+    if args.keep:
+        case_dir = cases_dir / f"case_{index:04d}"
+        case_dir.mkdir(parents=True, exist_ok=True)
+        source_path = case_dir / "source.c"
+        binary_path = case_dir / "program"
+    else:
+        case_dir = None
+        source_path = Path("/dev/stdin")
+        binary_path = workdir / f"case_{index:04d}.program"
     reproduce = [
         "python3",
         "tools/run_fuzz.py",
@@ -335,18 +451,41 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
         "--include-dir",
         include_dir,
     ]
-    generated = run_process(
-        [csmith, "--seed", str(case_seed), "--output", str(source_path)],
-        timeout=max(30.0, args.timeout),
-        cwd=str(case_dir),
-    )
-    write_output_logs(case_dir, generated, prefix="generator_")
-    if (
+
+    target = None
+    if args.keep:
+        generated = run_process(
+            [csmith, "--seed", str(case_seed), "--output", str(source_path)],
+            timeout=max(30.0, args.timeout),
+            cwd=str(case_dir),
+        )
+        write_output_logs(case_dir, generated, prefix="generator_")
+    else:
+        generated, target = run_piped_case(
+            csmith,
+            case_seed,
+            binary,
+            include_dir,
+            binary_path,
+            args.timeout,
+            str(workdir),
+        )
+
+    target_interrupted = False
+    if not args.keep and target is not None:
+        target_combined = (target["stdout"] + "\n" + target["stderr"]).strip()
+        target_interrupted = (
+            target["timed_out"]
+            or target["signaled"]
+            or bool(SANITIZER_RE.search(target_combined))
+        )
+    generator_failed = (
         generated["spawn_error"]
         or generated["timed_out"]
-        or generated["returncode"] != 0
-        or not source_path.is_file()
-    ):
+        or (generated["returncode"] != 0 and not target_interrupted)
+        or (args.keep and not source_path.is_file())
+    )
+    if generator_failed:
         if generated["spawn_error"]:
             detail = "spawn-error"
         elif generated["timed_out"]:
@@ -356,6 +495,9 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
         else:
             detail = "missing-source"
         counts["failures"] += 1
+        outcome = (
+            f"case={index} seed={case_seed} result=generator-error detail={detail}"
+        )
         failure = format_failure(
             index,
             case_seed,
@@ -366,24 +508,38 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
             generated,
             workdir,
         )
-        return {"counts": counts, "verbose": verbose_lines, "failure": failure}
+        if not args.keep:
+            binary_path.unlink(missing_ok=True)
+        return {
+            "counts": counts,
+            "verbose": verbose_lines,
+            "failure": failure,
+            "outcome": outcome,
+        }
 
     if args.verbose:
-        verbose_lines.append(
-            f"case={index} seed={case_seed} generated bytes={source_path.stat().st_size}"
-        )
+        if args.keep:
+            verbose_lines.append(
+                f"case={index} seed={case_seed} generated bytes={source_path.stat().st_size}"
+            )
+        else:
+            verbose_lines.append(
+                f"case={index} seed={case_seed} generated=piped"
+            )
 
-    target = run_process(
-        [binary, "-I", include_dir, str(source_path), "-o", str(binary_path)],
-        timeout=args.timeout,
-        cwd=str(case_dir),
-    )
-    write_output_logs(case_dir, target)
+    if args.keep:
+        target = run_process(
+            [binary, "-I", include_dir, str(source_path), "-o", str(binary_path)],
+            timeout=args.timeout,
+            cwd=str(case_dir),
+        )
+        write_output_logs(case_dir, target)
     combined = (target["stdout"] + "\n" + target["stderr"]).strip()
 
     if target["timed_out"]:
         counts["timeouts"] += 1
         counts["failures"] += 1
+        outcome = f"case={index} seed={case_seed} result=timeout"
         failure = format_failure(
             index,
             case_seed,
@@ -394,11 +550,12 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
             target,
             workdir,
         )
-        if args.verbose:
-            verbose_lines.append(f"case={index} seed={case_seed} result=timeout")
     elif target["spawn_error"]:
         counts["failures"] += 1
         detail = target["stderr"].strip() or "spawn failed"
+        outcome = (
+            f"case={index} seed={case_seed} result=spawn-error detail=spawn failed"
+        )
         failure = format_failure(
             index,
             case_seed,
@@ -412,6 +569,10 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
     elif target["signaled"]:
         counts["crashes"] += 1
         counts["failures"] += 1
+        outcome = (
+            f"case={index} seed={case_seed} result=crash "
+            f"signal={signal_name(target['returncode'])}"
+        )
         failure = format_failure(
             index,
             case_seed,
@@ -422,14 +583,13 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
             target,
             workdir,
         )
-        if args.verbose:
-            verbose_lines.append(
-                f"case={index} seed={case_seed} result=crash signal={signal_name(target['returncode'])}"
-            )
     elif SANITIZER_RE.search(combined):
         counts["crashes"] += 1
         counts["failures"] += 1
         match = SANITIZER_RE.search(combined)
+        outcome = (
+            f"case={index} seed={case_seed} result=crash detail=sanitizer"
+        )
         failure = format_failure(
             index,
             case_seed,
@@ -440,17 +600,18 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
             target,
             workdir,
         )
-        if args.verbose:
-            verbose_lines.append(f"case={index} seed={case_seed} result=crash detail=sanitizer")
     elif target["returncode"] != 0:
         counts["errors"] += 1
-        if args.verbose:
-            verbose_lines.append(
-                f"case={index} seed={case_seed} result=error exit={target['returncode']}"
-            )
+        outcome = (
+            f"case={index} seed={case_seed} result=error "
+            f"exit={target['returncode']}"
+        )
     elif not binary_path.is_file():
         counts["invalid"] += 1
         counts["failures"] += 1
+        outcome = (
+            f"case={index} seed={case_seed} result=invalid detail=missing-output"
+        )
         failure = format_failure(
             index,
             case_seed,
@@ -461,11 +622,10 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
             target,
             workdir,
         )
-        if args.verbose:
-            verbose_lines.append(f"case={index} seed={case_seed} result=invalid detail=missing-output")
     elif not is_valid_binary(binary_path):
         counts["invalid"] += 1
         counts["failures"] += 1
+        outcome = f"case={index} seed={case_seed} result=invalid detail=not-elf"
         failure = format_failure(
             index,
             case_seed,
@@ -476,13 +636,17 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
             target,
             workdir,
         )
-        if args.verbose:
-            verbose_lines.append(f"case={index} seed={case_seed} result=invalid detail=not-elf")
     else:
         counts["valid"] += 1
-        if args.verbose:
-            verbose_lines.append(f"case={index} seed={case_seed} result=valid")
-    return {"counts": counts, "verbose": verbose_lines, "failure": failure}
+        outcome = f"case={index} seed={case_seed} result=valid"
+    if not args.keep:
+        binary_path.unlink(missing_ok=True)
+    return {
+        "counts": counts,
+        "verbose": verbose_lines,
+        "failure": failure,
+        "outcome": outcome,
+    }
 
 
 def main(argv=None):
@@ -523,13 +687,14 @@ def main(argv=None):
 
     workdir = Path(tempfile.mkdtemp(prefix="qcc-fuzz-"))
     cases_dir = workdir / "cases"
-    cases_dir.mkdir()
-    print(
+    if args.keep:
+        cases_dir.mkdir()
+    header = (
         f"qcc fuzz: binary={binary} csmith={csmith} include={include_dir} "
         f"seed={args.seed} iterations={args.iterations} timeout={args.timeout:g} "
-        f"jobs={args.jobs}",
-        flush=True,
+        f"jobs={args.jobs}"
     )
+    print(header, flush=True)
 
     totals = {
         "valid": 0,
@@ -540,6 +705,7 @@ def main(argv=None):
         "failures": 0,
     }
     verbose_by_index = {}
+    outcome_by_index = {}
     failure_reports = []
     progress = ProgressBar(args.iterations)
     try:
@@ -575,6 +741,8 @@ def main(argv=None):
                 )
                 if result["verbose"]:
                     verbose_by_index[index] = result["verbose"]
+                outcome_by_index[index] = result["outcome"]
+                print(result["outcome"], flush=True)
                 if result["failure"] is not None:
                     failure_reports.append((index, result["failure"]))
     finally:
@@ -589,16 +757,37 @@ def main(argv=None):
 
     keep_workdir = bool(failure_reports) or args.keep
     status = str(workdir) if keep_workdir else "removed"
-    print(
+    summary = (
         f"qcc fuzz: completed cases={args.iterations} valid={totals['valid']} "
         f"errors={totals['errors']} crashes={totals['crashes']} "
         f"timeouts={totals['timeouts']} invalid={totals['invalid']} "
         f"failures={totals['failures']} workdir={status}"
     )
+    print(summary)
+    kept_line = None
     if args.keep:
-        print(f"kept workdir: {workdir}")
+        kept_line = f"kept workdir: {workdir}"
+        print(kept_line)
+    report_lines = [header]
+    for index in sorted(outcome_by_index):
+        report_lines.append(outcome_by_index[index])
+    for _index, report in failure_reports:
+        report_lines.append(report)
+    report_lines.append(summary)
+    if kept_line:
+        report_lines.append(kept_line)
+    report_status = 0
+    try:
+        Path(args.out).write_text("\n".join(report_lines) + "\n",
+                                  encoding="utf-8")
+    except OSError as exc:
+        print(f"qcc fuzz: cannot write report '{args.out}': {exc}",
+              file=sys.stderr)
+        report_status = 2
     if not keep_workdir:
         shutil.rmtree(workdir, ignore_errors=True)
+    if report_status:
+        return report_status
     return 1 if totals["failures"] else 0
 
 
