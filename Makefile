@@ -139,7 +139,7 @@ sanitize-check:
 
 fuzz: qcc
 	FUZZ_SEED="$(FUZZ_SEED)" FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" \
-	FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
+	FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" FUZZ_JOBS="$(FUZZ_JOBS)" \
 	$(PYTHON3) tools/run_fuzz.py ./qcc
 
 clean:

@@ -27,14 +27,17 @@ binary and `libcsmith-dev` (for example `sudo apt install csmith
 libcsmith-dev`), or point the runner at an existing installation with
 `--csmith PATH` / `CSMITH` and `--include-dir DIR` / `CSMITH_INCLUDE`.
 `make fuzz` defaults to `./qcc` with a random seed, 40 iterations, and a
-10-second per-case timeout. `FUZZ_SEED`, `FUZZ_ITERATIONS`, and `FUZZ_TIMEOUT`
-override these defaults. The runner can also be invoked directly:
+10-second per-case timeout. Cases run in parallel with a worker count of
+half the available CPU cores by default. `FUZZ_SEED`, `FUZZ_ITERATIONS`,
+`FUZZ_TIMEOUT`, and `FUZZ_JOBS` override these defaults. The runner can also be invoked directly:
 ```sh
 python3 tools/run_fuzz.py ./qcc --seed 7 --iterations 10
 ```
 Options are `--csmith PATH`, `--include-dir DIR`, `--seed`, `--iterations`,
-`--timeout`, `--keep` (retain the generated cases and compiler output), and
-`--verbose` (print each case result). Each case is generated deterministically
+`--timeout`, `--jobs N` (parallel cases, default half the CPU cores, or
+`FUZZ_JOBS`), `--keep` (retain the generated cases and compiler output), and
+`--verbose` (print each case result). Reports are deterministic and ordered by
+case index even when cases run in parallel. Each case is generated deterministically
 from the supplied seed and case index, so a failure report includes a
 reproduce command.
 For every generated program the runner distinguishes three outcomes:

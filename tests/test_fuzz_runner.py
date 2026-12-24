@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def make_env(root):
           1001) printf '/* seed=%s */ ERROR\\n' "$seed" > "$out";;
           1002) printf '/* seed=%s */ CRASH\\n' "$seed" > "$out";;
           1003) printf '/* seed=%s */ ABRT\\n' "$seed" > "$out";;
-          1004) printf '/* seed=%s */ SLEEP\\n' "$seed" > "$out";;
+          1004|1007|2000|2001|2002|2003) printf '/* seed=%s */ SLEEP\\n' "$seed" > "$out";;
           1005) printf '/* seed=%s */ NOOUT\\n' "$seed" > "$out";;
           1006) printf '/* seed=%s */ BADOUT\\n' "$seed" > "$out";;
           *) printf '/* seed=%s */ OK\\n' "$seed" > "$out";;
@@ -72,7 +73,7 @@ def make_env(root):
         case "$content" in
           *CRASH*) kill -SEGV $$;;
           *ABRT*) kill -ABRT $$;;
-          *SLEEP*) sleep 10;;
+          *SLEEP*) sleep 2;;
           *ERROR*) printf 'fake qcc: error: semantic failure\\n' >&2; exit 2;;
           *NOOUT*) exit 0;;
           *BADOUT*) printf 'not an ELF file\\n' > "$out"; exit 0;;
@@ -215,7 +216,7 @@ class FuzzRunnerTests(unittest.TestCase):
         args = [str(qcc), "--include-dir", str(include), "--seed", "5000", "--iterations", "3"]
         first = run_runner(args, env)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        seeds = log.read_text().split()
+        seeds = sorted(log.read_text().split())
         self.assertEqual(seeds, ["5000", "5001", "5002"])
         combined = first.stderr + first.stdout
         self.assertRegex(combined, r"\[\s*[#=-]+\s*\]\s+\d+%")
@@ -224,7 +225,7 @@ class FuzzRunnerTests(unittest.TestCase):
         log.unlink()
         second = run_runner(args, env)
         self.assertEqual(second.returncode, 0)
-        self.assertEqual(log.read_text().split(), seeds)
+        self.assertEqual(sorted(log.read_text().split()), seeds)
 
     def test_verbose_and_keep_preserve_workdir(self):
         env, qcc, include = make_env(self.tmp)
@@ -241,12 +242,51 @@ class FuzzRunnerTests(unittest.TestCase):
         self.assertTrue((workdir / "cases" / "case_0000" / "source.c").is_file())
         shutil.rmtree(workdir, ignore_errors=True)
 
+    def test_parallel_jobs_run_cases_concurrently(self):
+        env, qcc, include = make_env(self.tmp)
+        invalid_jobs = run_runner(
+            [str(qcc), "--include-dir", str(include), "--jobs", "0", "--iterations", "1"],
+            env,
+        )
+        self.assertEqual(invalid_jobs.returncode, 2)
+        self.assertIn("--jobs must be at least 1", invalid_jobs.stderr)
+
+        start = time.monotonic()
+        result = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "2000", "--iterations", "4",
+             "--timeout", "0.5", "--jobs", "4"],
+            env,
+        )
+        elapsed = time.monotonic() - start
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertIn("jobs=4", combined)
+        self.assertIn("timeouts=4", combined)
+        self.assertIn("4/4", combined)
+        self.assertLess(elapsed, 4.5, "cases did not run in parallel")
+
+    def test_jobs_environment_and_deterministic_failure_order(self):
+        env, qcc, include = make_env(self.tmp)
+        env["FUZZ_JOBS"] = "2"
+        result = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "1002", "--iterations", "2"],
+            env,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertIn("jobs=2", combined)
+        first_crash = combined.index("FAIL case=0")
+        second_crash = combined.index("FAIL case=1")
+        self.assertLess(first_crash, second_crash)
+
     def test_docs_describe_csmith_fuzzer(self):
         makefile = (REPO / "Makefile").read_text()
         self.assertIn("tools/run_fuzz.py ./qcc", makefile)
+        self.assertIn("FUZZ_JOBS", makefile)
         docs = (REPO / "docs" / "testing.md").read_text()
         self.assertIn("Csmith", docs)
         self.assertIn("progress bar", docs)
+        self.assertIn("--jobs", docs)
 
 
 if __name__ == "__main__":
