@@ -1253,9 +1253,19 @@ class Frontend(unittest.TestCase):
                    error="1:25: error: undeclared identifier 'missing'")
 
     def test_smoke(self):
-        # The repository smoke fixture, checked for the nested nodes in order.
-        with open(os.path.join(REPO, "test.c"), "r", newline="") as handle:
-            source = handle.read()
+        # Inline smoke program, checked for the nested nodes in order.
+        source = (
+            "int main(void) {\n"
+            "  int i = 0;\n"
+            "  while (i < 3) {\n"
+            "    if (i == 1) {\n"
+            "      return i;\n"
+            "    }\n"
+            "    i = i + 1;\n"
+            "  }\n"
+            "  return 0;\n"
+            "}\n"
+        )
         self.check(source,
                    out=("NODE_TRANSLATION_UNIT", "NODE_FUNCTION main",
                         "NODE_WHILE", "NODE_IF", "NODE_RETURN"))
