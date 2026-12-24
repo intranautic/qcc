@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "qcc/color.h"
@@ -144,6 +145,7 @@ static long render_find_line(const char* contents, size_t size, int line,
  */
 static char* render_read_file(const char* path, size_t* size) {
   FILE* file;
+  struct stat info;
   long length;
   char* contents;
 
@@ -151,8 +153,12 @@ static char* render_read_file(const char* path, size_t* size) {
   file = fopen(path, "rb");
   if (!file)
     return NULL;
+  if (fstat(fileno(file), &info) != 0 || !S_ISREG(info.st_mode)) {
+    fclose(file);
+    return NULL;
+  }
   if (fseek(file, 0, SEEK_END) != 0 || (length = ftell(file)) < 0 ||
-      fseek(file, 0, SEEK_SET) != 0) {
+      length > INT_MAX - 1 || fseek(file, 0, SEEK_SET) != 0) {
     fclose(file);
     return NULL;
   }
