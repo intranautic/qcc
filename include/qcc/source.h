@@ -51,6 +51,15 @@ int source_translate(Source *source);
 void source_position(Source *source, size_t offset, int *line, int *column);
 
 /*
+ * Map a logical character index to its physical byte span in `contents`:
+ * `source_phys_start` is the offset of the first byte, `source_phys_end` the
+ * offset just past the last byte.  `logical >= logical_size` maps to the
+ * end-of-file sentinel `source->size`.
+ */
+size_t source_phys_start(Source *source, size_t logical);
+size_t source_phys_end(Source *source, size_t logical);
+
+/*
  * Resolve a quoted #include operand (6.10.2p2): `filename` relative to the
  * directory of `includer_path`.  Returns an owned malloc'd path the caller
  * must free, or NULL when out of memory.

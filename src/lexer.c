@@ -730,7 +730,7 @@ bool lexer_pp_single_token(const char *text, size_t n, int *kind) {
 static int lexer_pp_fail(Source *source, size_t logical, const char *message) {
   int line = 1;
   int column = 1;
-  source_position(source, source->phys_start[logical], &line, &column);
+  source_position(source, source_phys_start(source, logical), &line, &column);
   return source_error(source, line, column, "%s", message);
 }
 
@@ -761,8 +761,8 @@ int lexer_scan_pp(Lexer *lexer, Source *source) {
       Token *tok = token_create_pp(TOKEN_PP_NEWLINE, text + i, 1);
       if (!tok)
         return source_error(source, 1, 1, "out of memory while scanning");
-      tok->phys_start = source->phys_start[i];
-      tok->phys_end = source->phys_end[i];
+      tok->phys_start = source_phys_start(source, i);
+      tok->phys_end = source_phys_end(source, i);
       source_position(source, tok->phys_start, &tok->line, &tok->column);
       source_position(source, tok->phys_end, &tok->end_line, &tok->end_column);
       tok->leading_space = space;
@@ -861,8 +861,8 @@ int lexer_scan_pp(Lexer *lexer, Source *source) {
     Token *tok = token_create_pp(kind, text + start, end - start);
     if (!tok)
       return source_error(source, 1, 1, "out of memory while scanning");
-    tok->phys_start = source->phys_start[start];
-    tok->phys_end = source->phys_end[end - 1];
+    tok->phys_start = source_phys_start(source, start);
+    tok->phys_end = source_phys_end(source, end - 1);
     source_position(source, tok->phys_start, &tok->line, &tok->column);
     source_position(source, tok->phys_end, &tok->end_line, &tok->end_column);
     tok->leading_space = space;

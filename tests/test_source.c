@@ -41,7 +41,10 @@ static int diagnostic(void) {
 
 int main(void) {
   const char* crlf = "int x;\r\nint y;\n";
-  const char* spliced = "a\\\nb ??= c";
+  /* "??=" is written "?\x3f=" so the bytes reach source_translate: cc
+     -std=c99 processes trigraphs in the literal itself and would turn a
+     plain "??=" into "#" before the compiler sees it as data. */
+  const char* spliced = "a\\\nb ?\x3f= c";
   Source* source;
   char* path;
   char* text;
@@ -68,6 +71,16 @@ int main(void) {
   assert(line == 2 && column == 1);
   source_position(source, 13, &line, &column);
   assert(line == 2 && column == 6);
+  assert(source_phys_start(source, 0) == 0);
+  assert(source_phys_end(source, 0) == 1);
+  assert(source_phys_start(source, 6) == 6); /* CRLF collapse */
+  assert(source_phys_end(source, 6) == 8);
+  assert(source_phys_start(source, 7) == 8);
+  assert(source_phys_end(source, 7) == 9);
+  assert(source_phys_start(source, 13) == 14);
+  assert(source_phys_end(source, 13) == 15);
+  assert(source_phys_start(source, source->logical_size) == source->size);
+  assert(source_phys_end(source, source->logical_size) == source->size);
   source_destroy(source);
 
   source = source_create_memory("splice.c", spliced, strlen(spliced));
@@ -77,6 +90,16 @@ int main(void) {
   assert(source->logical_size == strlen("ab # c\n"));
   source_position(source, 3, &line, &column);
   assert(line == 2 && column == 1);
+  assert(source_phys_start(source, 0) == 0);
+  assert(source_phys_end(source, 0) == 1);
+  assert(source_phys_start(source, 1) == 3); /* first char after the splice */
+  assert(source_phys_end(source, 1) == 4);
+  assert(source_phys_start(source, 3) == 5); /* ??= trigraph, width 3 */
+  assert(source_phys_end(source, 3) == 8);
+  assert(source_phys_start(source, 6) == 10); /* appended newline */
+  assert(source_phys_end(source, 6) == 10);
+  assert(source_phys_start(source, source->logical_size) == source->size);
+  assert(source_phys_end(source, source->logical_size) == source->size);
   source_destroy(source);
 
   source = source_create_memory("empty.c", "", 0);

@@ -344,3 +344,19 @@ void source_position(Source *source, size_t offset, int *line, int *column) {
     *column = found_column;
   return;
 }
+
+size_t source_phys_start(Source *source, size_t logical) {
+  if (!source)
+    return 0;
+  if (logical >= source->logical_size)
+    return source->size;
+  return source->phys_start[logical];
+}
+
+size_t source_phys_end(Source *source, size_t logical) {
+  if (!source)
+    return 0;
+  if (logical >= source->logical_size)
+    return source->size;
+  return source->phys_end[logical];
+}
