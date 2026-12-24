@@ -1164,26 +1164,51 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
       return NULL;
   }
   {
-    int offset = 0, size = 0, align = 1;
+    int bits = 0, size = 0, align = 1;
     for (Field* f = type->ty_comp.fields; f; f = f->next) {
       int fa = f->type ? f->type->align : 1;
       int fs = f->type ? f->type->size : 0;
+      int is_bitfield = f->bitfield.length > 0 ||
+        (!f->name && f->type &&
+         !(f->type->kind & (TYPE_STRUCT | TYPE_UNION)));
       if (fa < 1) fa = 1;
       if (fs < 0) fs = 0;
       f->align = fa;
       if (is_union) {
         f->offset = 0;
+        if (is_bitfield)
+          f->bitfield.offset = 0;
         if (fs > size) size = fs;
+        if ((!is_bitfield || f->name) && fa > align) align = fa;
+      } else if (is_bitfield) {
+        int width = f->bitfield.length;
+        int base_bits = fs > 0 ? fs * 8 : 32;
+        if (width == 0) {
+          bits = ((bits + base_bits - 1) / base_bits) * base_bits;
+          f->offset = bits / 8;
+          f->bitfield.offset = 0;
+        } else {
+          int unit_start = (bits / base_bits) * base_bits;
+          if (bits - unit_start + width > base_bits)
+            bits = unit_start + base_bits;
+          unit_start = (bits / base_bits) * base_bits;
+          f->offset = unit_start / 8;
+          f->bitfield.offset = bits - unit_start;
+          bits += width;
+        }
+        if (f->name && fa > align) align = fa;
       } else {
-        offset = (offset + fa - 1) & ~(fa - 1);
-        f->offset = offset;
-        offset += fs;
-        if (offset > size) size = offset;
+        bits = (bits + 7) & ~7;
+        bits = ((bits + fa * 8 - 1) / (fa * 8)) * (fa * 8);
+        f->offset = bits / 8;
+        bits += fs * 8;
+        if (fa > align) align = fa;
       }
-      if (fa > align) align = fa;
     }
-    if (!is_union)
+    if (!is_union) {
+      size = (bits + 7) / 8;
       size = (size + align - 1) & ~(align - 1);
+    }
     type->size = size;
     type->align = align;
   }

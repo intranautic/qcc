@@ -145,6 +145,20 @@ int main(void) {
   assert(strstr(il, "call $__atomic_load_4(") != NULL);
   free(il);
 
+  /* Local stack-slot addresses used as values must be marked escaped in
+     the QBE IL so backend slot coalescing does not assert on phi uses. */
+  il = emit_text(
+    "int carry(int n) {\n"
+    "  int x = 5;\n"
+    "  int *p = 0;\n"
+    "  int i;\n"
+    "  for (i = 0; i < n; i++)\n"
+    "    p = &x;\n"
+    "  return p != 0;\n"
+    "}\n");
+  assert(strstr(il, " =l sub %") != NULL);
+  free(il);
+
   unlink(path);
   return 0;
 }

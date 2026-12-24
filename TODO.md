@@ -1,169 +1,112 @@
 # qcc TODO
 
-Findings from a Csmith fuzz run against the current compiler, plus compiler
-bugs and missing/unimplemented features surfaced by the run.
+Findings from a Csmith fuzz run against the current compiler.
 
 ## Fuzz run summary
 
 - Date: 2026-12-24
-- Compiler: `./qcc` built from `main` (after `22a910c`)
+- Compiler: `./qcc` built from `main` (after `031369f`)
 - Generator: Csmith 2.3.0 (`/usr/bin/csmith`, headers in `/usr/include/csmith`)
-- Command: `FUZZ_SEED=20261222 FUZZ_ITERATIONS=40 FUZZ_KEEP=1 FUZZ_JOBS=16 make fuzz`
-- Result: exit 0; `cases=40 valid=6 errors=34 crashes=0 timeouts=0 invalid=0 failures=0`
-- Kept work directory: `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo`
-- Per-case sources and compiler logs: `cases/case_0000` .. `cases/case_0039`
-  (`source.c`, `stdout.log`, `stderr.log`, generator logs)
+- Command: `FUZZ_SEED=1027043976 FUZZ_ITERATIONS=256 FUZZ_JOBS=16 FUZZ_KEEP=1 make fuzz`
+- Result: exit 0; `cases=256 valid=254 errors=2 crashes=0 timeouts=0 invalid=0 failures=0`
+- Kept work directory: `/tmp/qcc-fuzz-2gpiw9eh`
+- Failing cases: `cases/case_0001` and `cases/case_0238`
 
-All 40 generated programs are accepted by
-`gcc -std=c99 -O0 -I /usr/include/csmith -fsyntax-only`. Under
-`-std=c99 -pedantic-errors`, GCC rejects 35/40 for pointer diagnostics
-(30 distinct-pointer comparisons and 5 pointer-target signedness mismatches),
-showing that most qcc errors below come from GCC-style relaxed pointer rules
-in Csmith output rather than syntax errors. The two non-pointer compiler
-errors are genuine qcc failures.
+Both failures have identical stderr:
+
+```text
+qcc-qbe: mem.c:361: coalesce: Assertion `u->type == UIns' failed.
+qcc: error: tool '/home/folly/qcc/qcc-qbe' terminated by signal 6
+```
 
 ## Bugs to fix
 
-### 1. Comma expressions yielding aggregate values fail in IR lowering
+### 1. Generated QBE IL triggers QBE coalesce assertion in qcc-qbe
 
-- Diagnostic: `error: unsupported type in IR lowering`
-- Cases: `case_0004` (`source.c:964:228`), `case_0020` (`source.c:661:414`)
-- Both end up with a comma expression whose right operand has a `struct` or
-  `union` type (for example `((*g_872), ..., (*g_960))` where `g_960` points
-  to `union U0`).
-- Minimal reproductions:
-  - `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/min_comma.c`:
-    ```c
-    union U { long x; int y; };
-    union U u = { 1 };
-    union U v = ((f(), u));
-    ```
-  - `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/min_comma_struct.c`: same shape with a `struct`.
-  - GCC accepts both; qcc rejects both with the diagnostic above.
-- Likely cause: `check_binary` unconditionally calls
-  `annotate_value(node->e.rhs, rhs)` for the comma operator, and lower.c's
-  `convert_value` requires a scalar IR type. `ir_type_of` returns
-  `IR_INVALID` for aggregate types, so `lower_value` / `convert_value`
-  fail at `src/lower.c:229`.
-- Fix: don't apply a scalar value conversion annotation to an aggregate
-  comma RHS (or make lowering handle aggregate comma results without
-  conversion). Add a regression probe/e2e case for aggregate comma
-  expressions.
-- **Status: COMPLETED (2026-12-24)**: `check_binary` skips the scalar value
-  annotation for aggregate comma RHS, `validate_expr_tree` accepts that
-  missing annotation for aggregate comma RHS, and `lower_binary` lowers
-  aggregate comma results via `lower_expr` instead of `convert_value`.
-  Both minimal reproducers, `case_0004`, and `case_0020` now compile and
-  run. Regression tests: `tests/e2e/aggregate_comma.c` and
-  `tests/test_semantics.c` (aggregate comma lowering probe).
-
-### 2. Post-optimization SSA verification fails on valid Csmith program
-
-- Diagnostic: `error: IR optimization failed` at `source.c:1:1`
-- Case: `case_0031`
+- Diagnostic:
+  ```text
+  qcc-qbe: mem.c:361: coalesce: Assertion `u->type == UIns' failed.
+  qcc: error: tool '/home/folly/qcc/qcc-qbe' terminated by signal 6
+  ```
+- Cases:
+  - Seed `1027043976 + 1` (`case_0001`): `/tmp/qcc-fuzz-2gpiw9eh/cases/case_0001/source.c`
+  - Seed `1027043976 + 238` (`case_0238`): `/tmp/qcc-fuzz-2gpiw9eh/cases/case_0238/source.c`
 - Reproduce:
   ```sh
   ./qcc -I /usr/include/csmith \
-    /home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/cases/case_0031/source.c -o /home/folly/fuzz-results/qcc-fuzz-wjb_xrqo/case31_bin
+    /tmp/qcc-fuzz-2gpiw9eh/cases/case_0001/source.c -o /tmp/case1
+  ./qcc -I /usr/include/csmith \
+    /tmp/qcc-fuzz-2gpiw9eh/cases/case_0238/source.c -o /tmp/case238
   ```
-- Debug instrumentation (temporarily adding stage logs in `src/unit.c`)
-  showed:
-  - `opt_run_default()` succeeds.
-  - `ir_materialize_phi_globals()` succeeds.
-  - `cfg_sort_blocks()` / second `cfg_build()` succeed.
-  - The **second `ssa_verify()` after optimization** fails and produces
-    the generic `IR optimization failed` diagnostic.
-- This is a compiler correctness bug: the optimizer/CFG rewrite leaves IR
-  that fails the SSA verifier. It needs root-cause investigation in the
-  optimization pipeline (and probably a regression test using this source).
-- **Status: COMPLETED (2026-12-24)**: root cause was `ir_fold_jnz()` in
-  `src/llir.c`: folding a conditional branch to one successor removed the
-  edge but left that predecessor in the discarded successor's PHI nodes.
-  When the discarded successor stayed reachable via another path (as in
-  `case_0031` `func_47`), the second `ssa_verify()` failed on the stale PHI
-  predecessor. `ir_fold_jnz()` now removes the dropped predecessor's PHI
-  argument from the discarded successor (without touching it when both
-  branches shared the same target). `case_0031` compiles and runs.
-  Minimized C reproducer: `tests/e2e/ssa_fold_phi.c`; unit regression:
-  `test_fold_jnz_phi_pred` in `tests/test_optimize.c`.
+- The compiler does not crash itself; it reports a clean error after the private
+  `qcc-qbe` backend aborts. The generated QBE IL is triggering an assertion in
+  QBE 1.2's coalescing pass (`mem.c:361`, `u->type == UIns`).
+- Root cause: QBE 1.2's `fillalias()` processes phi arguments before backedge
+  definitions in RPO, so an address derived from a local `alloc` via a
+  `copy`/constant-offset `add` and carried into a loop phi can miss the escape
+  marking (`esc()`). `coalesce()` then treats the dead stack slot as a live
+  slot with an empty live range, walks its uses, reaches the phi use through
+  the derived temp, and fails `assert(u->type == UIns)` because it only
+  handles `UIns`/`UJmp` uses.
+- Fix: `src/ir_emit.c` now identifies `alloc` results whose address is used as
+  a value (anything other than the direct address operand of a load/store) and
+  emits an identity `sub %alloc, 0` marker right after the allocation. QBE's
+  alias pass marks the slot escaped for that instruction, while QBE's copy
+  pass removes the identity `sub` afterwards. Allocations used only through
+  direct load/store addresses are unchanged.
+- Regression tests:
+  - `tests/e2e/qbe_slot_escape.c`: carries a local address and a constant
+    offset local address through loop phis; failed with the QBE assertion
+    before the fix and now compiles and runs.
+  - `tests/test_ir_emit.c`: asserts the escaped-address marker is emitted for
+    the minimized loop-local pointer case.
+- Verification: both Csmith cases compile and run with matching checksums;
+  `make check-all` passes; `FUZZ_SEED=1027043976 FUZZ_ITERATIONS=256
+  FUZZ_JOBS=16 make fuzz` reports `cases=256 valid=256 errors=0 crashes=0
+  timeouts=0 invalid=0 failures=0`.
+- **Status: COMPLETED**
 
-## Missing / unimplemented features
+### 2. Global variable definition fails in static initializer lowering
 
-### 3. Distinct pointer-type comparisons are rejected as unsupported
-
-- Diagnostic: `error: unsupported operand for '==': this slice checks int
-  expressions only (unsupported is not invalid C)` (same for `!=`)
-- 18 of 40 fuzz cases:
-  - `==` (11): `case_0000`, `case_0010`, `case_0011`, `case_0019`,
-    `case_0023`, `case_0025`, `case_0026`, `case_0033`, `case_0035`,
-    `case_0038`, `case_0039`
-  - `!=` (7): `case_0006`, `case_0007`, `case_0013`, `case_0014`,
-    `case_0024`, `case_0034`, `case_0037`
-- Examples observed:
-  - `if ((((*l_743) = &g_375[6][6]) == l_682))`
-  - `&g_2696[0] == (void*)0`
-  - `(void*)0 != l_2700`
-  - `l_1371 != &l_1372[6][0][1]`
-- Current `check_binary` in `src/semantics.c` only permits pointer
-  equality/relational comparisons when the pointer types are identical
-  (`type_iseq`), compatible with `void *`, or one side is a null pointer
-  constant. Csmith emits comparisons between different pointer types that
-  GCC accepts (with warnings/under relaxed non-pedantic rules).
-- Decide whether qcc should implement GCC-compatible distinct-pointer
-  comparison semantics/conversions or keep strict C diagnostics and make
-  the diagnostic clearly intentional. The current wording explicitly calls
-  this slice unsupported, so treat it as an unimplemented feature gap.
-- **Status: COMPLETED (2026-12-24)**: decision: implement GCC-compatible
-  relaxed pointer comparison semantics as expected by Csmith/default GCC.
-  `check_binary` in `src/semantics.c` now accepts `==`, `!=`, `<`, `<=`,
-  `>`, and `>=` for any two pointer operands (including distinct target
-  types and signedness variants) and permits a null pointer constant on
-  either side; lowering compares pointer addresses as unsigned. All 18
-  affected Csmith cases now compile. Regression tests:
-  `Frontend.test_decl` in `tools/run_tests.py` (distinct, signedness,
-  null/void equality and relational comparisons) and
-  `tests/e2e/pointer_compat.c`.
-
-### 4. Pointer assignment / argument compatibility is overly strict for
-distinct pointer types
-
-- Diagnostics:
-  - `error: incompatible type 'pointer' in an assignment to 'pointer'`
-    (11 cases: `case_0001`, `case_0008`, `case_0009`, `case_0015`,
-    `case_0017`, `case_0018`, `case_0021`, `case_0022`, `case_0027`,
-    `case_0032`, `case_0036`; some add `target is 'l_...'`)
-  - `error: incompatible argument type 'pointer' for parameter 'pointer'`
-    (2 cases: `case_0002` argument 2 of `func_40`, `case_0005` argument 1 of
-    `func_85`)
-- The assignments/arguments mix pointer targets with different pointee
-  types or signedness, for example `int32_t *` from `uint32_t *`
-  (`case_0001`, `case_0021`, `case_0022`, etc.). GCC accepts these without
-  `-pedantic-errors` (and with pointer-sign diagnostics only).
-- qcc currently requires exact pointer type compatibility. If Csmith/GCC
-  output compatibility is desired, implement compatible pointer-assignment
-  / argument conversion rules (or explicitly document strict C99 behavior
-  and adjust the fuzzer classification accordingly).
-- **Status: COMPLETED (2026-12-24)**: decision: align with GCC's default
-  non-pedantic behavior for pointer-target signedness differences.
-  `pointer_targets_differ_only_in_sign()` in `src/semantics.c` makes
-  `type_assignable` (assignments, initializers, arguments, and returns)
-  accept `int *`/`unsigned int *`-style signedness variants while keeping
-  distinct pointee kinds/ranges (e.g. `char *` to `int *`, `long *` to
-  `int *`) rejected with the existing diagnostics. All 13 affected
-  assignment/argument Csmith cases now compile. Regression tests:
-  `Frontend.test_decl` in `tools/run_tests.py` and
-  `tests/e2e/pointer_compat.c`.
-
-## Notes
-
-- No crashes, signaled exits, timeouts, or invalid ELF outputs were observed
-  in this 40-case run.
-- Pointer diagnostics account for 31/34 compiler errors; the aggregate comma
-  bug and post-optimization SSA verification failure are the two clear
-  compiler defects to fix first.
-- **Follow-up verification (2026-12-24)**: after the fixes above, rerunning
-  the recorded seed command produced `cases=40 valid=40 errors=0 crashes=0
-  timeouts=0 invalid=0 failures=0` (kept workdir on that run:
-  `/tmp/qcc-fuzz-l2b45wj4`; the historical artifact directory remains
-  `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo`). `make check-all` (unit,
-  frontend, e2e, selfhost, sanitize) passes.
+- Diagnostic:
+  ```text
+  /tmp/qcc-fuzz-f5x4zmws/cases/case_0016/source.c:1:1: error: cannot define global variable in IR lowering
+  ```
+- Source: `case_0016` from a follow-up 256-case run with random seed
+  `249115083`:
+  `/tmp/qcc-fuzz-f5x4zmws/cases/case_0016/source.c`
+- Reproduce:
+  ```sh
+  ./qcc -I /usr/include/csmith \
+    /tmp/qcc-fuzz-f5x4zmws/cases/case_0016/source.c -o /tmp/case16
+  ```
+- `emit_static_data_object()` in `src/lower.c` fails while emitting one of the
+  Csmith global initializers, and `lower_unit()` reports the generic
+  "cannot define global variable in IR lowering" error. Needs root-cause
+  investigation and a minimized regression test/e2e fixture.
+- Root cause: `struct S1` contains an unnamed zero-width bit-field
+  (`signed : 0;`). Positional struct initializers in `static_write_value()`
+  advanced over every `Field`, including unnamed bit-fields, so initializer
+  values shifted: an aggregate `struct S0` initializer was consumed by the
+  following scalar bit-field and `-817` was then applied to the `struct S0`
+  field, making `static_write_value()` fail. In addition, parser layout treated
+  every bit-field as a full base-type field, so `static_type_size()` and field
+  offsets did not follow C bit-field packing/layout rules.
+- Fix:
+  - `src/parser.c`: layout aggregates with bit-field packing, unnamed/zero-width
+    bit-field rules, storage-unit placement, and struct alignment/size
+    semantics, so `static_type_size()` and field offsets reflect the C layout.
+  - `src/lower.c`: skip unnamed bit-fields when matching positional initializer
+    elements in both static and automatic initializer lowering; write
+    bit-field values into packed bit positions for static/designated
+    initialization and automatic initialization RMW.
+- Regression test: `tests/e2e/static_unnamed_bitfield_init.c` covers global and
+  local nested structs with an unnamed zero-width bit-field, positional and
+  designated initializers, adjacent packed bit-fields, `sizeof`, and raw
+  bit-field byte layout. It failed to compile before the fix and now matches GCC.
+- Verification: the original `case_0016` compiles and runs (`checksum =
+  882F3CB6`); the minimized fixture compiles and runs with both qcc and GCC;
+  `make check-all` passes; `FUZZ_SEED=249115083 FUZZ_ITERATIONS=256
+  FUZZ_JOBS=16 make fuzz` reports `cases=256 valid=256 errors=0 crashes=0
+  timeouts=0 invalid=0 failures=0`.
+- **Status: COMPLETED**

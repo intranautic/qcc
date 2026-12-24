@@ -15,6 +15,8 @@ typedef struct Emit {
   char (*aux_names)[32];
   size_t aux_count;
   size_t aux_capacity;
+  unsigned char *escaped_allocs;
+  size_t nescaped;
 } Emit;
 
 static const char *aux_name(Emit *e, const char *prefix) {
@@ -49,6 +51,59 @@ static const QbeType *qbe_of(IrType t) {
   default:
     return NULL;
   }
+}
+
+static void mark_escape(unsigned char *escaped, size_t n, IrValue v) {
+  size_t id;
+  if (!escaped || !v.temp)
+    return;
+  id = ir_temp_id(v.temp);
+  if (id < n)
+    escaped[id] = 1;
+}
+
+/* Collect allocation temps whose address is used as a value rather than as
+ * the direct address operand of a load or store.  QBE 1.2's alias pass visits
+ * a loop phi before the backedge definition of a copy/add derived from the
+ * slot address, so it can miss that the slot escapes; coalesce then kills the
+ * dead slot and asserts when it follows the address into the phi. */
+static int collect_escaped_allocs(IrFunction *f, unsigned char **out,
+                                  size_t *nout) {
+  size_t n = ir_temp_id_limit(f);
+  unsigned char *escaped = NULL;
+  if (n) {
+    escaped = qcc_calloc_array(n, 1);
+    if (!escaped)
+      return -1;
+  }
+  for (IrBlock *b = f->first; b; b = b->next) {
+    for (IrInst *i = b->first; i; i = i->next) {
+      switch (i->op) {
+      case IR_ALLOC:
+        break;
+      case IR_LOAD:
+        /* i->a is only the direct address operand. */
+        break;
+      case IR_STORE:
+        /* i->b is the direct address operand; i->a is a stored value. */
+        mark_escape(escaped, n, i->a);
+        break;
+      default:
+        mark_escape(escaped, n, i->a);
+        mark_escape(escaped, n, i->b);
+        mark_escape(escaped, n, i->callee_val);
+        for (size_t k = 0; k < i->nargs; k++)
+          mark_escape(escaped, n, i->args[k]);
+        for (size_t k = 0; k < i->nphi; k++)
+          mark_escape(escaped, n, i->phi[k].value);
+        break;
+      }
+    }
+    mark_escape(escaped, n, b->value);
+  }
+  *out = escaped;
+  *nout = n;
+  return 0;
 }
 
 static const char *temp_name(Emit *e, IrValue v) {
@@ -237,7 +292,21 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
       op = QBE_ALLOC8;
     else
       op = QBE_ALLOC16;
-    return qbe_alloc(qm, qf, op, qbe_imm_w(sz), dname) == 0 ? 0 : -1;
+    if (qbe_alloc(qm, qf, op, qbe_imm_w(sz), dname) != 0)
+      return -1;
+    if (i->dest.temp) {
+      size_t id = ir_temp_id(i->dest.temp);
+      if (e->escaped_allocs && id < e->nescaped && e->escaped_allocs[id]) {
+        /* Identity sub that QBE's fillalias treats as escaping its first
+           operand and its copy pass later removes. */
+        const char *aux = aux_name(e, "esc");
+        if (!aux ||
+            qbe_binop(qm, qf, QBE_SUB, aux,
+              qbe_temp(qbe_of(i->dest.type), dname), qbe_imm_l(0)) != 0)
+          return -1;
+      }
+    }
+    return 0;
   }
   case IR_LOAD: {
     QbeLoad op;
@@ -336,6 +405,9 @@ static int finish_function(Emit *e, int status) {
   free(e->names);
   e->names = NULL;
   e->ntemps = 0;
+  free(e->escaped_allocs);
+  e->escaped_allocs = NULL;
+  e->nescaped = 0;
   return status;
 }
 
@@ -363,6 +435,8 @@ static int emit_function(QbeModule *qm, IrFunction *f,
     else
       snprintf(e->names[k], 32, "t%zu", k);
   }
+  if (collect_escaped_allocs(f, &e->escaped_allocs, &e->nescaped) != 0)
+    return finish_function(e, -1);
 
   qf = qbe_func(qm, f->name, f->result == IR_VOID ? NULL : qbe_of(f->result),
     f->exported);

@@ -1024,6 +1024,71 @@ static IrValue lower_add_imm(Lower *l, IrValue base, size_t offset,
   return dest;
 }
 
+static int lower_store_bitfield_init(Lower *l, IrValue addr,
+  Field *field, Node *value, Node *at) {
+  int width = field->bitfield.length;
+  int boff = field->bitfield.offset;
+  int size = field->type && field->type->size > 0 ? field->type->size : 4;
+  int base_bits = size * 8;
+  IrType it = size == 8 ? IR_L : IR_W;
+  unsigned long long type_mask = size == 8
+    ? ~0ULL : ((size == 4) ? 0xffffffffULL : ((1ULL << base_bits) - 1ULL));
+  unsigned long long field_mask, clear_mask;
+  IrValue v, raw, masked, placed, cleared, out;
+  if ((size != 1 && size != 2 && size != 4 && size != 8) ||
+      width <= 0 || width > 64 || boff < 0 || boff + width > base_bits)
+    return -1;
+  v = lower_value(l, value);
+  if (l->failed)
+    return -1;
+  if (v.type != it) {
+    IrValue conv;
+    if (lower_convert_ir(l, v, it, field->type, at, &conv) != 0)
+      return -1;
+    v = conv;
+  }
+  field_mask = width == 64 ? ~0ULL
+    : (width >= base_bits ? type_mask : ((1ULL << width) - 1ULL));
+  clear_mask = ~(field_mask << boff) & type_mask;
+  raw = ir_temp(l->fn, it);
+  if (ir_load_ext(l->cur, raw, addr, size, 0) != 0) {
+    fail_at(l, at, "cannot load bit-field storage");
+    return -1;
+  }
+  masked = ir_temp(l->fn, it);
+  if (ir_append(l->cur, IR_AND, masked, v,
+        ir_imm(it, (int64_t)field_mask)) != 0) {
+    fail_at(l, at, "cannot mask bit-field value");
+    return -1;
+  }
+  if (boff) {
+    placed = ir_temp(l->fn, it);
+    if (ir_append(l->cur, IR_SHL, placed, masked,
+          ir_imm(it, boff)) != 0) {
+      fail_at(l, at, "cannot place bit-field value");
+      return -1;
+    }
+  } else {
+    placed = masked;
+  }
+  cleared = ir_temp(l->fn, it);
+  if (ir_append(l->cur, IR_AND, cleared, raw,
+        ir_imm(it, (int64_t)clear_mask)) != 0) {
+    fail_at(l, at, "cannot clear bit-field storage");
+    return -1;
+  }
+  out = ir_temp(l->fn, it);
+  if (ir_append(l->cur, IR_OR, out, cleared, placed) != 0) {
+    fail_at(l, at, "cannot merge bit-field storage");
+    return -1;
+  }
+  if (ir_store_width(l->cur, out, addr, size) != 0) {
+    fail_at(l, at, "cannot store bit-field storage");
+    return -1;
+  }
+  return 0;
+}
+
 static IrValue lower_alloc_temp(Lower *l, size_t bytes, Node *at) {
   IrValue temp;
   int alloc;
@@ -1081,6 +1146,17 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
 static int lower_init_designator(Lower *l, IrValue base, Type *type,
   Node *value, Node *des, Node *at);
 
+static int field_is_unnamed_bitfield(const Field *f) {
+  return f && !f->name && f->type &&
+    !(f->type->kind & (TYPE_STRUCT | TYPE_UNION));
+}
+
+static Field *first_initializable_field(Field *f) {
+  while (field_is_unnamed_bitfield(f))
+    f = f->next;
+  return f;
+}
+
 static int lower_init_value(Lower *l, IrValue base, Type *type, Node *value,
   Node *at) {
   if (!type || l->failed)
@@ -1109,13 +1185,15 @@ static int lower_init_value(Lower *l, IrValue base, Type *type, Node *value,
     if (type->kind & TYPE_ARRAY)
       return lower_init_value(l, base, type->ty_array.atype, value, at);
     if (type->kind & (TYPE_STRUCT | TYPE_UNION)) {
-      Field *first = type->ty_comp.fields;
+      Field *first = first_initializable_field(type->ty_comp.fields);
       IrValue faddr;
       if (!first)
         return 0;
       faddr = lower_add_imm(l, base, (size_t)first->offset, at);
       if (l->failed)
         return -1;
+      if (first->bitfield.length > 0)
+        return lower_store_bitfield_init(l, faddr, first, value, at);
       return lower_init_value(l, faddr, first->type, value, at);
     }
   }
@@ -1156,6 +1234,11 @@ static int lower_init_designator(Lower *l, IrValue base, Type *type,
     addr = lower_add_imm(l, base, (size_t)foff, at);
     if (l->failed)
       return -1;
+    if (field->bitfield.length > 0) {
+      if (des->next)
+        return -1;
+      return lower_store_bitfield_init(l, addr, field, value, at);
+    }
     return lower_init_designator(l, addr, field->type, value, des->next, at);
   }
   if (des->kind == NODE_SUBSCRIPT) {
@@ -1289,7 +1372,7 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
       return -1;
     {
       Node *elt;
-      Field *cursor = type->ty_comp.fields;
+      Field *cursor = first_initializable_field(type->ty_comp.fields);
       for (elt = init->init.elements; elt && !l->failed; elt = elt->next) {
         Node *des = elt->init.designators;
         Node *value = elt->init.value;
@@ -1304,12 +1387,17 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
             return -1;
           }
           f = cursor;
-          cursor = (type->kind & TYPE_UNION) ? NULL : f->next;
+          cursor = (type->kind & TYPE_UNION) ? NULL
+            : first_initializable_field(f->next);
           faddr = lower_add_imm(l, base, (size_t)f->offset, at);
           if (l->failed)
             return -1;
-          if (lower_init_value(l, faddr, f->type, value, at) != 0)
+          if (f->bitfield.length > 0) {
+            if (lower_store_bitfield_init(l, faddr, f, value, at) != 0)
+              return -1;
+          } else if (lower_init_value(l, faddr, f->type, value, at) != 0) {
             return -1;
+          }
         }
       }
     }
@@ -3662,6 +3750,42 @@ static void static_write_le(StaticInitCtx *ctx, size_t offset, int width,
   }
 }
 
+static int static_write_bitfield(StaticInitCtx *ctx, const Field *field,
+  Node *init, size_t offset) {
+  int width, boff, base_bits;
+  int64_t v = 0;
+  Node *n = init;
+  if (!ctx || !field || !field->type)
+    return -1;
+  width = field->bitfield.length;
+  boff = field->bitfield.offset;
+  base_bits = field->type->size > 0 ? field->type->size * 8 : 32;
+  if (width <= 0 || width > 64 || boff < 0 || boff + width > base_bits)
+    return -1;
+  while (n && n->kind == NODE_INITIALIZER) {
+    Node *elt = n->init.elements;
+    while (elt && !elt->init.value)
+      elt = elt->next;
+    if (!elt)
+      return 0;
+    n = elt->init.value;
+  }
+  if (eval_const_int(n, &v) != 0)
+    return -1;
+  for (int i = 0; i < width; i++) {
+    int absbit = boff + i;
+    size_t idx = offset + (size_t)(absbit / 8);
+    int bit = absbit % 8;
+    if (idx >= ctx->size)
+      return -1;
+    if ((((unsigned long long)v >> i) & 1ULL) != 0)
+      ctx->bytes[idx] |= (unsigned char)(1u << bit);
+    else
+      ctx->bytes[idx] &= (unsigned char)~(1u << bit);
+  }
+  return 0;
+}
+
 static int static_write_designator(StaticInitCtx *ctx, Type *type,
   Node *value, size_t offset, Node *des);
 static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
@@ -3679,6 +3803,12 @@ static int static_write_designator(StaticInitCtx *ctx, Type *type,
     field = lower_find_field(type, des->access.member, &foff);
     if (!field)
       return -1;
+    if (field->bitfield.length > 0) {
+      if (des->next)
+        return -1;
+      return static_write_bitfield(ctx, field, value,
+        offset + (size_t)foff);
+    }
     return static_write_designator(ctx, field->type, value,
       offset + (size_t)foff, des->next);
   }
@@ -3893,7 +4023,7 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
       return -1;
     {
       Node *elt;
-      Field *cursor = type->ty_comp.fields;
+      Field *cursor = first_initializable_field(type->ty_comp.fields);
       for (elt = init->init.elements; elt && !ctx->failed; elt = elt->next) {
         Node *des = elt->init.designators;
         Node *value = elt->init.value;
@@ -3908,11 +4038,16 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
           if (type->kind & TYPE_UNION) {
             cursor = NULL;
           } else {
-            cursor = f->next;
+            cursor = first_initializable_field(f->next);
           }
-          if (static_write_value(ctx, f->type, value,
-                offset + (size_t)f->offset) != 0)
+          if (f->bitfield.length > 0) {
+            if (static_write_bitfield(ctx, f, value,
+                  offset + (size_t)f->offset) != 0)
+              return -1;
+          } else if (static_write_value(ctx, f->type, value,
+                offset + (size_t)f->offset) != 0) {
             return -1;
+          }
         }
       }
     }
