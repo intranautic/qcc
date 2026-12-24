@@ -1417,11 +1417,14 @@ static IrValue lower_access_addr(Lower *l, Node *node) {
     base = lower_expr(l, node->access.object);
     if (l->failed)
       return ir_none();
-    if (!ot || !(ot->kind & TYPE_POINTER) || !ot->ty_ptr) {
+    if (ot && (ot->kind & TYPE_ARRAY))
+      comp = ot->ty_array.atype;
+    else if (ot && (ot->kind & TYPE_POINTER) && ot->ty_ptr)
+      comp = ot->ty_ptr;
+    else {
       fail_at(l, node, "member access '->' requires pointer to struct");
       return ir_none();
     }
-    comp = ot->ty_ptr;
   } else {
     Type *ot = NULL;
     Node *obj = node->access.object;
@@ -1781,6 +1784,8 @@ static IrValue lower_unary(Lower *l, Node *node) {
     IrValue addr = lower_lvalue_addr(l, node, &lt, NULL);
     if (l->failed)
       return ir_none();
+    if (node->type && (node->type->kind & TYPE_FUNCTION))
+      return addr;
     if (is_aggregate_type(node->type))
       return addr;
     if (node->type && type_isatomic(node->type))
@@ -1898,6 +1903,21 @@ static IrValue lower_ternary(Lower *l, Node *node) {
   if (l->cur->term == IR_OPEN &&
       ir_jnz(l->cur, cond, then_b, else_b) != 0) {
     fail_at(l, node, "cannot lower conditional expression");
+    return ir_none();
+  }
+
+  if (rt && (rt->kind & TYPE_VOID)) {
+    l->cur = then_b;
+    (void)lower_expr(l, node->c.ifnode);
+    if (l->failed)
+      return ir_none();
+    emit_jmp(l, merge_b);
+    l->cur = else_b;
+    (void)lower_expr(l, node->c.elnode);
+    if (l->failed)
+      return ir_none();
+    emit_jmp(l, merge_b);
+    l->cur = merge_b;
     return ir_none();
   }
 
@@ -2855,6 +2875,15 @@ static IrValue lower_expr_raw(Lower *l, Node *node) {
   case NODE_IDENT: {
     IrValue addr, val;
     int id;
+    if (node->sem_op && !strcmp(node->sem_op, "func")) {
+      const char *fname = (l->fn && l->fn->name) ? l->fn->name : "";
+      const char *name = ir_data_string(l->module, fname, strlen(fname) + 1);
+      if (!name) {
+        fail_at(l, node, "out of memory while lowering __func__");
+        return ir_none();
+      }
+      return ir_global(name, IR_PTR);
+    }
     if (node->sem_flags & SEM_DESIGNATOR) {
       if (node->symbol && node->symbol->ident &&
           node->symbol->ident->spelling)
@@ -3462,7 +3491,8 @@ static void lower_stmt(Lower *l, Node *node) {
 static void lower_stmt_list(Lower *l, Node *node) {
   Node *n;
   for (n = node; n && !l->failed; n = n->next) {
-    if (l->cur->term != IR_OPEN && n->kind != NODE_LABEL)
+    if (l->cur->term != IR_OPEN && n->kind != NODE_LABEL &&
+        n->kind != NODE_CASE && n->kind != NODE_DEFAULT)
       continue; /* unreachable code after return/goto/break/continue */
     lower_stmt(l, n);
   }

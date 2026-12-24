@@ -189,6 +189,7 @@ int literal_convert(Token** toks, size_t count, Source* source) {
       continue;
     }
 
+    size_t start = i;
     if (tok->kind == TOKEN_PP_STRING) {
       status = literal_run(tok, toks, count, &i, source);
       if (status != 0)
@@ -201,7 +202,9 @@ int literal_convert(Token** toks, size_t count, Source* source) {
       }
     }
 
-    /* vacate the old slot so a shifted survivor never appears twice */
+    /* vacate both the original slot and the last absorbed slot so a
+       shifted survivor never appears twice */
+    toks[start] = NULL;
     toks[i] = NULL;
     toks[w++] = tok;
     ++i;

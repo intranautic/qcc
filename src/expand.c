@@ -134,6 +134,8 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
     int presumed = ref->line + (ref->origin ? ref->origin->line_delta : 0);
     snprintf(text, sizeof text, "%d", presumed);
     tok = token_create_pp(TOKEN_PP_NUMBER, text, strlen(text));
+  } else if (!strcmp(name, "__PTRDIFF_TYPE__")) {
+    tok = token_create_pp(TOKEN_PP_IDENTIFIER, "long", 4);
   } else if (!strcmp(name, "__STDC__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__STDC_VERSION__")) {

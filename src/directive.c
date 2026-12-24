@@ -37,9 +37,10 @@ static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
 }
 
 /* both the kind and the parameter list must agree on a redefinition */
-static bool same_definition(const Macro* macro, char* const* params,
-  size_t param_count, int is_variadic, Token** toks, size_t count) {
-  if (params) {
+static bool same_definition(const Macro* macro, int is_function_like,
+  char* const* params, size_t param_count, int is_variadic,
+  Token** toks, size_t count) {
+  if (is_function_like) {
     if (macro->kind != MACRO_FUNCTION || macro->param_count != param_count ||
         macro->is_variadic != (is_variadic ? 1 : 0))
       return false;
@@ -240,7 +241,7 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
 
     Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
     if (existing) {
-      if (!same_definition(existing, params, param_count, variadic,
+      if (!same_definition(existing, 1, params, param_count, variadic,
             toks + i, count)) {
         params_destroy(params, param_count);
         return pp_located_error(source, name,
@@ -273,7 +274,7 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
         "## at the start or end of a replacement list");
   Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
   if (existing) {
-    if (!same_definition(existing, NULL, 0, 0, toks + i, count))
+    if (!same_definition(existing, 0, NULL, 0, 0, toks + i, count))
       return pp_located_error(source, name,
         "macro redefined with a different replacement list");
     return 0;
@@ -622,6 +623,7 @@ bool pp_is_predefined_name(const char* name) {
   static const char* const names[] = {
     "__LINE__", "__FILE__", "__DATE__", "__TIME__",
     "__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__",
+    "__PTRDIFF_TYPE__",
     "__x86_64__", "__x86_64", "__amd64__", "__amd64",
     "__linux__", "__linux", "__unix__", "__unix", "__ELF__",
     "__LP64__", "_LP64",

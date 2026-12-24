@@ -645,6 +645,129 @@ static void remove_phi_pred(IrFunction *f, IrBlock *pred) {
   }
 }
 
+static int fanin_name_used(IrFunction *f, const char *name) {
+  for (IrBlock *b = f->first; b; b = b->next)
+    if (!strcmp(b->name, name))
+      return 1;
+  return 0;
+}
+
+static int split_block_fanin(IrFunction *f, IrBlock *s, IrBlock **group,
+  size_t ng) {
+  char name[64];
+  unsigned serial = 0;
+  IrBlock *m;
+  IrInst *phi;
+  do {
+    snprintf(name, sizeof name, "fanin%u", serial++);
+  } while (fanin_name_used(f, name));
+  m = ir_block(f, name);
+  if (!m)
+    return -1;
+  for (phi = s->first; phi && phi->op == IR_PHI; phi = phi->next) {
+    IrValue dest = ir_temp(f, phi->dest.type);
+    IrInst *merged;
+    IrPhiArg *kept;
+    size_t keep = 0;
+    if (dest.type == IR_INVALID)
+      return -1;
+    merged = ir_phi_front(m, dest, 0, NULL);
+    if (!merged)
+      return -1;
+    kept = qcc_malloc_array(phi->nphi + 1, sizeof(*kept));
+    if (!kept)
+      return -1;
+    for (size_t k = 0; k < phi->nphi; k++) {
+      IrPhiArg a = phi->phi[k];
+      int in_group = 0;
+      for (size_t j = 0; j < ng; j++)
+        if (a.block == group[j]) {
+          in_group = 1;
+          break;
+        }
+      if (in_group) {
+        if (ir_phi_add_arg(m, merged, a.block, a.value) != 0) {
+          free(kept);
+          return -1;
+        }
+      } else {
+        kept[keep++] = a;
+      }
+    }
+    kept[keep].block = m;
+    kept[keep].value = dest;
+    keep++;
+    free(phi->phi);
+    phi->phi = kept;
+    phi->nphi = keep;
+  }
+  if (ir_jmp(m, s) != 0)
+    return -1;
+  for (size_t j = 0; j < ng; j++) {
+    IrBlock *p = group[j];
+    if (p->term == IR_JMP) {
+      if (p->target != s)
+        return -1;
+      p->target = m;
+    } else if (p->term == IR_JNZ) {
+      if (p->target == s)
+        p->target = m;
+      if (p->otherwise == s)
+        p->otherwise = m;
+      if (p->target != m && p->otherwise != m)
+        return -1;
+    } else {
+      return -1;
+    }
+  }
+  return 0;
+}
+
+#define QCC_MAX_FANIN 60
+
+static int split_function_fanin(IrFunction *f) {
+  for (;;) {
+    Cfg *cfg = NULL;
+    IrBlock *target = NULL;
+    IrBlock **group = NULL;
+    size_t npreds = 0;
+    size_t ng = 0;
+    if (cfg_create(f, &cfg) != 0)
+      return -1;
+    for (size_t i = 0; i < cfg->count; i++) {
+      if (cfg->nodes[i].npreds > QCC_MAX_FANIN) {
+        target = cfg->nodes[i].block;
+        npreds = cfg->nodes[i].npreds;
+        break;
+      }
+    }
+    if (!target) {
+      cfg_destroy(cfg);
+      return 0;
+    }
+    ng = npreds - (QCC_MAX_FANIN - 1);
+    if (ng > QCC_MAX_FANIN - 1)
+      ng = QCC_MAX_FANIN - 1;
+    group = qcc_malloc_array(ng, sizeof(*group));
+    if (!group) {
+      cfg_destroy(cfg);
+      return -1;
+    }
+    for (size_t i = 0; i < cfg->count; i++)
+      if (cfg->nodes[i].block == target) {
+        for (size_t j = 0; j < ng; j++)
+          group[j] = cfg->nodes[i].pred_list[j];
+        break;
+      }
+    cfg_destroy(cfg);
+    if (split_block_fanin(f, target, group, ng) != 0) {
+      free(group);
+      return -1;
+    }
+    free(group);
+  }
+}
+
 static int simplify_function(IrFunction *f) {
   for (;;) {
     Cfg *cfg = NULL;
@@ -691,7 +814,7 @@ static int simplify_function(IrFunction *f) {
     cfg_destroy(cfg);
     break;
   }
-  return 0;
+  return split_function_fanin(f);
 }
 
 int opt_pass_cfg_simplify(IrModule *m) {

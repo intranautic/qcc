@@ -64,6 +64,7 @@ typedef struct {
   SwitchContext* switch_ctx; /* innermost enclosing switch, NULL outside */
   FunctionLabels* function; /* body being walked, NULL outside one */
   FunctionLabels* functions; /* every walked body, resolved at unit end */
+  const Token* function_name; /* name of the function body being walked */
 } Checker;
 
 static void check_items(Checker* checker, Node* items);
@@ -1020,14 +1021,15 @@ static Type* check_unary(Checker* checker, Node* node) {
       return NULL;
     }
     pointee = type_ptrfrom(operand);
-    if (!pointee || type_isvoid(pointee) || type_isfunc(pointee)) {
+    if (!pointee || type_isvoid(pointee)) {
       fail_token(checker, node->e.op,
         "unsupported pointer indirection type");
       return NULL;
     }
     node->sem_op = "deref";
     node->type = pointee;
-    node->sem_flags |= SEM_LVALUE;
+    if (!type_isfunc(pointee))
+      node->sem_flags |= SEM_LVALUE;
     annotate_value(node->e.lhs, operand);
     return pointee;
   }
@@ -1289,6 +1291,10 @@ static Type* check_ternary(Checker* checker, Node* node) {
     return NULL;
   }
   annotate_truth(node->c.cond);
+  if ((then_type->kind & TYPE_VOID) && (else_type->kind & TYPE_VOID)) {
+    node->type = pred_void;
+    return pred_void;
+  }
   if ((TYPE_IS_INTEGER(then_type) || TYPE_IS_FLOATING(then_type)) &&
       (TYPE_IS_INTEGER(else_type) || TYPE_IS_FLOATING(else_type))) {
     node->type = type_conv(then_type, else_type);
@@ -1765,6 +1771,22 @@ static Type* check_expr(Checker* checker, Node* node) {
         ? scope_lookup(checker->table->current, (Token *)name)
         : NULL;
 
+      if (name && name->spelling && !strcmp(name->spelling, "__func__") &&
+          checker->function_name) {
+        Type* type = type_ptrto(pred_char);
+        if (!type) {
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
+        if (unit_own_type(checker->unit, type) != 0) {
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
+        node->type = type;
+        node->sem_op = "func";
+        return type;
+      }
+
       if (!symbol && name && name->spelling &&
           (strncmp(name->spelling, "__builtin_va_", 13) == 0 ||
            strncmp(name->spelling, "__qcc_atomic_", 13) == 0)) {
@@ -1936,6 +1958,11 @@ static Type* check_expr(Checker* checker, Node* node) {
       arrow = node->access.op && node->access.op->spelling &&
         strcmp(node->access.op->spelling, "->") == 0;
       if (arrow) {
+        obj = decay_array_type(checker, obj);
+        if (!obj) {
+          fail_node(checker, node, "out of memory");
+          return NULL;
+        }
         if (!(obj->kind & TYPE_POINTER) || !obj->ty_ptr) {
           fail_node(checker, node->access.object,
             "member access '->' requires a pointer to struct or union");
@@ -2391,6 +2418,7 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
     if (!checker->failed && node->kind == NODE_FUNCTION) {
       Type* saved = checker->return_type;
       FunctionLabels* saved_function = checker->function;
+      const Token* saved_function_name = checker->function_name;
       FunctionLabels* walked;
       Node* body = node->decl.body;
 
@@ -2407,12 +2435,14 @@ static void check_decl(Checker* checker, Node* node, int is_parameter) {
       checker->function = walked;
 
       checker->return_type = spec_type;
+      checker->function_name = name;
       if (body && body->kind == NODE_BLOCK)
         check_items(checker, body->c.ifnode);
       else if (body)
         check_statement(checker, body);
       checker->return_type = saved;
       checker->function = saved_function;
+      checker->function_name = saved_function_name;
     }
     symtab_leave(checker->table);
     return;
@@ -3071,7 +3101,8 @@ static int validate_expr_tree(Checker* checker, Node* node) {
   case NODE_TERNARY:
     if (!require_conversion(checker, node->c.cond, SEM_CONV_TRUTH))
       return 0;
-    if (!is_aggregate_sem(node->type)) {
+    if (!is_aggregate_sem(node->type) &&
+        !(node->type && (node->type->kind & TYPE_VOID))) {
       if (!require_conversion(checker, node->c.ifnode, SEM_CONV_VALUE) ||
           !require_conversion(checker, node->c.elnode, SEM_CONV_VALUE))
         return 0;

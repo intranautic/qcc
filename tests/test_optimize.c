@@ -892,9 +892,50 @@ static void test_dce_dead_phi_cycles(void) {
   ir_module_destroy(m);
 }
 
+static void test_cfg_fanin_split(void) {
+  enum { N = 66 };
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "fanin", IR_W);
+  IrValue cond, pv = ir_temp(f, IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  IrBlock *join = ir_block(f, "join");
+  IrBlock *preds[N];
+  Cfg *cfg = NULL;
+  char name[32];
+  IrInst *phi;
+  assert(ir_param(f, "cond", IR_W, &cond) == 0);
+  assert(ir_jmp(entry, ir_block(f, "start")) == 0);
+  {
+    IrBlock *start = entry->target;
+    for (int i = 0; i < N; i++) {
+      snprintf(name, sizeof name, "p%d", i);
+      preds[i] = ir_block(f, name);
+      if (i == 0)
+        assert(ir_jmp(start, preds[0]) == 0);
+      else
+        assert(ir_jnz(preds[i - 1], cond, join, preds[i]) == 0);
+    }
+    assert(ir_jmp(preds[N - 1], join) == 0);
+  }
+  assert(ir_phi_front(join, pv, 0, NULL) != NULL);
+  phi = join->first;
+  for (int i = 0; i < N; i++)
+    assert(ir_phi_add_arg(join, phi, preds[i], ir_imm(IR_W, i)) == 0);
+  assert(ir_ret(join, pv) == 0);
+  assert(ssa_verify(m) == 0);
+  assert(opt_pass_cfg_simplify(m) == 0);
+  assert(ssa_verify(m) == 0);
+  assert(cfg_create(f, &cfg) == 0);
+  assert(cfg_node(cfg, join)->npreds <= 60);
+  assert(phi->op == IR_PHI && phi->nphi == cfg_node(cfg, join)->npreds);
+  cfg_destroy(cfg);
+  ir_module_destroy(m);
+}
+
 int main(void) {
   test_fold_jnz_phi_pred();
   test_dce_dead_phi_cycles();
+  test_cfg_fanin_split();
   test_global_dce();
   test_global_initializers();
   test_global_phi();

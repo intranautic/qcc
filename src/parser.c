@@ -354,6 +354,18 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
       parser_skip_attributes(parser);
       continue;
     }
+    if (!seen && !aggregate_type && !typedef_type &&
+        tok_is_ident(token) && token->spelling) {
+      Type* found = scope_typedef_lookup(parser->tabref->current,
+        token->spelling);
+      if (found) {
+        if (!first)
+          first = token;
+        typedef_type = found;
+        parser_take(parser);
+        continue;
+      }
+    }
     if (!token || !token->is_keyword || !token->spelling)
       break;
     if (tok_is_keyword(token, "_Atomic")) {
@@ -521,19 +533,6 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
     seen |= bit;
   }
 
-  if (!seen && !aggregate_type) {
-    const Token* token = parser_peek(parser);
-    if (token && tok_is_ident(token) && token->spelling) {
-      Type* found = scope_typedef_lookup(parser->tabref->current,
-        token->spelling);
-      if (found) {
-        if (!first)
-          first = token;
-        typedef_type = found;
-        parser_take(parser);
-      }
-    }
-  }
   if (!first) {
     parser_fail(parser, parser_peek(parser),
       "expected a type specifier in the declaration specifiers");
@@ -1532,6 +1531,28 @@ static void free_decl_type(Type* type) {
   type_free(type);
 }
 
+static void parser_note_binding(Parser* parser, const Token* name,
+  Type* type, int is_function) {
+  Symbol* existing;
+  Symbol* sym;
+  if (!parser || !parser->tabref || !name || !name->spelling || !type)
+    return;
+  existing = scope_lookup_local(parser->tabref->current, (Token*)name);
+  if (existing) {
+    if (!existing->is_enum_const) {
+      existing->type = type;
+      existing->kind = is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT;
+    }
+    return;
+  }
+  sym = symbol_create(STORE_AUTO, type, (Token*)name);
+  if (!sym)
+    return;
+  sym->kind = is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT;
+  if (symtab_install(parser->tabref, sym) < 0)
+    symbol_destroy(sym);
+}
+
 static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
   const Token* storage_tok, int thread_local, int external, NodeList* out) {
   int storage = 0;
@@ -1590,9 +1611,14 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
             return -1;
           }
         }
+        symtab_enter(parser->tabref);
+        for (Node* p = decl.params; p; p = p->next)
+          if (p->decl.name && p->type)
+            parser_note_binding(parser, p->decl.name, p->type, 0);
         Node* body = parse_block(parser);
         if (!body)
           return -1;
+        symtab_leave(parser->tabref);
         Node* node = parser_node(parser, NODE_FUNCTION, spec);
         node->decl.name = decl.name;
         node->decl.params = decl.params;
@@ -1601,6 +1627,8 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
         node->storage_class = storage | (thread_local ? 4 : 0);
         node_span_end(node, parser_last(parser));
         list_append(out, node);
+        if (external && decl.name)
+          parser_note_binding(parser, decl.name, decl.type, 1);
         return 0;
       }
       Node* node = parser_node(parser, NODE_PROTOTYPE, spec);
@@ -1609,6 +1637,8 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
       node->type = decl.type;
       node->storage_class = storage | (thread_local ? 4 : 0);
       list_append(out, node);
+      if (decl.name)
+        parser_note_binding(parser, decl.name, decl.type, 1);
     } else {
       token = parser_peek(parser);
       Node* init = NULL;
@@ -1627,6 +1657,8 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
       node->type = decl.type;
       node->storage_class = storage | (thread_local ? 4 : 0);
       list_append(out, node);
+      if (decl.name)
+        parser_note_binding(parser, decl.name, decl.type, 0);
     }
     token = parser_peek(parser);
     if (token && tok_is_punct(token, ",")) {
@@ -1657,6 +1689,7 @@ static Node* parse_block(Parser* parser) {
   }
   parser_take(parser);
 
+  symtab_enter(parser->tabref);
   block = parser_node(parser, NODE_BLOCK, open);
   if (!block)
     return NULL;
@@ -1697,6 +1730,7 @@ static Node* parse_block(Parser* parser) {
     list_append(&items, item);
   }
 
+  symtab_leave(parser->tabref);
   block->c.ifnode = items.head;
   node_span_end(block, parser_last(parser));
   return block;
@@ -1868,6 +1902,7 @@ static Node* parse_statement(Parser* parser) {
     Node* body;
 
     keyword = parser_take(parser);
+    symtab_enter(parser->tabref);
     if (!parser_expect_punct(parser, "(", "expected '('"))
       return NULL;
 
@@ -1926,6 +1961,7 @@ static Node* parse_statement(Parser* parser) {
     body = parse_statement(parser);
     if (parser->failed)
       return NULL;
+    symtab_leave(parser->tabref);
 
     node = parser_node(parser, NODE_FOR, keyword);
     if (!node)
@@ -2662,6 +2698,11 @@ Node* parser_run(Parser* parser) {
     /* end of the translation unit */
     if (!token)
       break;
+
+    if (tok_is_punct(token, ";")) {
+      parser_take(parser);
+      continue;
+    }
 
     if (!tok_starts_declaration(parser, token)) {
       parser_fail(parser, token, "expected external declaration");
