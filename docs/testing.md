@@ -14,81 +14,46 @@ commands run from the repository root.
 | `make selfhost` | Runs `tools/run_selfhost.py`: stage1 compiles every `src/*.c`, links stage2, stage2 compiles every source again, links stage3, and stage3 compiles and runs a smoke program. |
 | `make sanitize-check` | Compiles the compiler and probes with AddressSanitizer + UndefinedBehaviorSanitizer and runs the unit, frontend, negative and e2e suites under them (`tools/run_sanitize.py`). |
 | `make check-all` | Runs `check`, `selfhost`, and `sanitize-check`. |
-| `make fuzz` | Runs `tools/run_fuzz.py`: a deterministic compositional C99 generator, mutation engine, corpus and parallel campaign runner differential-test generated valid programs against GCC, verify guaranteed-malformed inputs are rejected cleanly, and exercise general mutations gracefully. Defaults are bounded; set `FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_CATEGORY` to control a run. |
-| `make fuzz-sanitize` | Compiles a temporary qcc with AddressSanitizer + UndefinedBehaviorSanitizer and runs a bounded `tools/run_fuzz.py` campaign under it (`tools/run_fuzz_sanitize.py`; 8 iterations by default, `FUZZ_ITERATIONS`/`FUZZ_SEED`/`FUZZ_TIMEOUT`/`FUZZ_CATEGORY` override). |
+| `make fuzz` | Runs `tools/run_fuzz.py ./qcc grammar/C.g4`: uses Grammarinator to generate random C programs from the ANTLR grammar in `grammar/C.g4` and runs qcc on each generated program, reporting crashes, hangs, and sanitizer diagnostics. Defaults are bounded; set `FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_MAX_DEPTH` to control a run. |
 
 `make tests` expects QBE and a C compiler on `PATH` (or a configured backend,
 as described in `README.md`).
 
 ## Fuzz runner
 
-`make fuzz` defaults to seed `20261222`, 40 iterations (one valid and one
-guaranteed-malformed case per iteration, plus one general mutation by default),
-and a 10-second per-command timeout. `FUZZ_SEED`, `FUZZ_ITERATIONS`,
-`FUZZ_TIMEOUT`, `FUZZ_CATEGORY`, and `QCC_BUILD_DIR` override these defaults.
-Run `python3 tools/run_fuzz.py --help` for the complete option list:
+The fuzzer takes only two inputs: the compiler binary and an ANTLR4 grammar.
+It uses [Grammarinator](https://github.com/renatahodovan/grammarinator) to
+process the grammar and generate random programs, then runs the binary on each
+generated program. Install the runtime dependency with:
 
-* `--seed`, `--iterations`, `--timeout`, `--qcc`, `--cc` control the campaign;
-* `--category NAME[,NAME...]` selects categories while preserving each base's
-  origin category on derived mutations;
-* `--jobs N` executes deterministic batches in parallel; results, reporting,
-  early stopping, artifacts, and corpus commits stay in case order, and
-  reaching `--max-failures` (default 1, `0` unlimited) cancels and drains
-  in-flight process groups;
-* `--mutations N` adds N general mutations per iteration (default 1; `0`
-  leaves only valid + malformed generated cases and no corpus-derived cases);
-* `--corpus DIR` loads immutable hash-named `.c` bases with JSON sidecars and
-  commits only newly passing generated valid cases atomically after a run;
-  corpus bases are used as mutation bases, never re-run as valid cases;
-* `--artifacts DIR` writes one stable, collision-safe artifact directory per
-  unique failure signature with `case.c`, `metadata.json` (input, failure,
-  corpus snapshot, options, base source/hash/operator, reproduce command), and
-  `campaign.json`; pre-existing artifacts and manifest snapshots are never
-  overwritten or deleted;
-* `--replay N` reproduces one iteration and verifies the startup corpus
-  snapshot against `campaign.json` when artifacts are present, failing with a
-  clear mismatch error if the corpus changed;
-* `--no-minimize` disables automatic bounded delta-debugging of unique
-  failures; `--minimize-time SECONDS` bounds each minimization (default 5),
-  writing `case.min.c` and minimized metadata when the same kind-aware
-  signature is preserved;
-* `--minimize-case PATH` minimizes an artifact directory or direct source file
-  (with `--kind valid|invalid|mutated`), verifies the failure is reproducible,
-  checks corpus snapshots, and writes `*.min.c` alongside without overwriting
-  originals;
-* `--keep` retains the temporary work directory and `--verbose` prints each
-  processed case; `--env KEY=VALUE` forwards environment variables to
-  compilers.
+```sh
+pip install grammarinator
+```
 
-The generator covers compositional types, expressions, statements, scopes,
-records, unions, enums, pointers, function pointers, variadics, designated
-initializers, preprocessor features, recursion, floating point, and switch
-constructs across 21 categories (`arithmetic`, `bitwise`, `literals`,
-`conversions`, `control_flow`, `arrays`, `records`, `pointers`, `functions`,
-`globals`, `preprocessing`, `switch`, `types`, `floats`, `enums`, `unions`,
-`initializers`, `variadics`, `function_pointers`, `scopes`, `recursion`).
+`make fuzz` defaults to `./qcc` and `grammar/C.g4` with seed `20261222`, 40
+iterations, maximum grammar depth 20, and a 10-second per-case timeout.
+`FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_MAX_DEPTH` override
+these defaults. The runner can also be invoked directly:
 
-There are three input kinds with distinct oracles:
+```sh
+python3 tools/run_fuzz.py ./qcc grammar/C.g4 --seed 7 --iterations 10 --max-depth 20
+```
 
-* **valid** generated programs must compile with strict C99 GCC (`-std=c99
-  -O0`) and qcc without diagnostics or sanitizer output, and both binaries
-  must exit zero with identical stdout;
-* **invalid** guaranteed-malformed programs must be rejected by qcc
-  `-fsyntax-only` with a nonzero exit, an `error:` diagnostic, empty stdout,
-  no leftover files, no signal/timeout, and no sanitizer output;
-* **mutated** general token/source mutations only require graceful handling:
-  qcc must finish within the timeout without a signal, sanitizer output, or
-  leftover files, and may either accept cleanly or reject with a diagnostic
-  and empty stdout.
+Options are `--seed`, `--iterations`, `--timeout`, `--max-depth`, `--keep`
+(retain the temporary generated grammar and cases), and `--verbose` (print each
+generated case). Each case is generated deterministically from the supplied
+seed and case index, so a reported failure includes a reproduce command.
 
-Failures are grouped by normalized `kind:failure-class:detail` signatures
-(`gcc-reject`, `qcc-reject`, `qcc-timeout`, `qcc-signal`, `sanitizer`,
-`leftover-files`, `exit-mismatch`, `stdout-mismatch`, `qcc-accepted`,
-`diagnostic-missing`) that strip source paths, line/column noise, and variable
-mismatch values. Reports list unique signatures with occurrence counts, the
-first representative in case order, reproduce commands, and artifact paths;
-minimization predicates preserve the input kind's contract (reference compiler
-acceptance/rejection for valid/invalid inputs and the same failure signature).
+Randomly generated programs are often not valid C; normal compiler diagnostics
+and nonzero diagnostic exit statuses are recorded as `diagnosed`, while clean
+compilations are recorded as `accepted`. The runner reports a failure when the
+binary hangs past `--timeout`, dies from a signal, emits AddressSanitizer or
+UndefinedBehaviorSanitizer diagnostics, or when Grammarinator fails to
+generate a case. A failing case prints its kind, source, and work directory.
+
+The bundled `grammar/C.g4` describes C99 declarations, functions, statements,
+expressions, type names, and literals. Replace the grammar file to fuzz a
+different language or a different subset of C.
 
 ## Layout
 
@@ -108,22 +73,11 @@ acceptance/rejection for valid/invalid inputs and the same failure signature).
   negative fixture in this directory and is skipped by the run loop.
   `conversion_semantics.c` specifically covers usual arithmetic conversions in
   compound assignments and increment/decrement on narrow integer lvalues.
-* `tools/fuzz_generator.py` — deterministic compositional typed/scoped C99
-  source generator (`ProgramGenerator`, `FuzzCase`, `CATEGORIES`) for valid,
-  malformed, and mutated programs.
-* `tools/fuzz_mutations.py` — lossless C tokenizer and deterministic malformed
-  and general mutation operators (`GUARANTEED_MALFORMED_OPERATORS`,
-  `GENERAL_MUTATION_OPERATORS`, `content_hash`).
-* `tools/fuzz_minimize.py` — bounded delta-debugging source minimizer.
-* `tools/run_fuzz.py` — fuzz campaign runner invoked by `make fuzz`; handles
-  scoped corpora, deterministic parallel batches, early cancellation,
-  failure signatures, artifacts, replay, automatic/offline minimization, and
-  the valid/invalid/mutated oracles.
-* `tools/run_fuzz_sanitize.py` — temporary ASan/UBSan qcc builder and bounded
-  fuzz smoke runner used by `make fuzz-sanitize`.
-* `tests/test_fuzz_generator.py`, `tests/test_fuzz_mutations.py`,
-  `tests/test_fuzz_minimize.py`, `tests/test_fuzz_runner.py` — Python
-  self-tests for the fuzz generator, mutation engine, minimizer, and runner.
+* `grammar/C.g4` — self-contained ANTLR4 C99 grammar used by `make fuzz`.
+* `tools/run_fuzz.py` — Grammarinator-backed fuzzer invoked by `make fuzz`;
+  takes a binary and a `.g4` grammar, generates deterministic random cases,
+  runs the binary, and reports crashes, timeouts, and sanitizer diagnostics.
+* `tests/test_fuzz_runner.py` — Python self-tests for the fuzz runner.
 * `tests/negative/*.c` — invalid C programs that must be rejected by both GCC
   and qcc. `tools/run_negative.py` checks exit status, empty stdout, exactly one
   located diagnostic on stderr, absence of sanitizer output, and that no output

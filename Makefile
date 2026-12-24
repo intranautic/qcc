@@ -35,7 +35,7 @@ QBE_TEST := $(CURDIR)/qcc-qbe
 endif
 
 .PHONY: all release debug check check-all unit tests e2e ir-check multi-check \
-	negative selfhost sanitize-check fuzz fuzz-sanitize install uninstall \
+	negative selfhost sanitize-check fuzz install uninstall \
 	clean distclean format
 all: qcc
 release: $(RELEASE)/qcc
@@ -138,17 +138,9 @@ sanitize-check:
 	$(PYTHON3) tools/run_sanitize.py
 
 fuzz: qcc
-	QCC_BUILD_DIR="$(CURDIR)" FUZZ_SEED="$(FUZZ_SEED)" \
-	FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
-	FUZZ_CATEGORY="$(FUZZ_CATEGORY)" \
-	$(PYTHON3) tools/run_fuzz.py
-
-fuzz-sanitize: qcc
-	QCC_BUNDLED="$(QCC_BUNDLED)" QCC_BUILD_DIR="$(CURDIR)" \
-	FUZZ_SEED="$(FUZZ_SEED)" \
-	FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
-	FUZZ_CATEGORY="$(FUZZ_CATEGORY)" \
-	$(PYTHON3) tools/run_fuzz_sanitize.py
+	FUZZ_SEED="$(FUZZ_SEED)" FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" \
+	FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" FUZZ_MAX_DEPTH="$(FUZZ_MAX_DEPTH)" \
+	$(PYTHON3) tools/run_fuzz.py ./qcc grammar/C.g4
 
 clean:
 	$(SHELL) scripts/clean-build.sh
