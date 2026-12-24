@@ -1,40 +1,87 @@
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 #include "qcc/source.h"
 
 Source* source_create(const char* path) {
-  FILE* tmp = fopen(path, "rb");
-  if (!tmp)
+  FILE* file = fopen(path, "rb");
+  if (!file)
     return 0;
 
-  Source* source = malloc(sizeof(Source));
+  Source* source = calloc(1, sizeof *source);
+  if (!source) {
+    fclose(file);
+    return 0;
+  }
   source->is_ready = false;
   source->path = path;
-  source->file = tmp;
-  source->contents = source->cursor = NULL;
+  source->file = file;
   source->line = 1;
-  source->line_delta = 0;
-  source->line_name = NULL;
-  source->logical = NULL;
-  source->logical_size = 0;
-  source->phys_start = NULL;
-  source->phys_end = NULL;
-  source->line_starts = NULL;
-  source->line_count = 0;
-  fseek(source->file, 0, SEEK_END);
-  source->size = ftell(source->file);
-  rewind(source->file);
   return source;
 }
 
 int source_fill(Source* source) {
-  if (source && !source->contents) {
-    source->is_ready = true;
-    source->contents = source->cursor = calloc(1, source->size + 1);
-    return fread(source->contents, source->size, 1, source->file);
+  char chunk[8192];
+  char* contents = NULL;
+  size_t size = 0;
+  size_t capacity = 0;
+  size_t count;
+
+  if (!source)
+    return 0;
+  if (source->contents)
+    return 1;
+  if (!source->file)
+    return 0;
+
+  /* Source paths may name pipes or other non-seekable descriptors, as in
+   * `qcc <(csmith)`, so read until EOF instead of trusting fseek/ftell. */
+  while ((count = fread(chunk, 1, sizeof chunk, source->file)) > 0) {
+    size_t needed;
+    size_t next;
+    char* grown;
+
+    if (count > SIZE_MAX - size - 1) {
+      free(contents);
+      return 0;
+    }
+    needed = size + count + 1;
+    if (needed > capacity) {
+      next = capacity ? capacity : sizeof chunk;
+      while (next < needed) {
+        if (next > SIZE_MAX / 2) {
+          next = needed;
+          break;
+        }
+        next *= 2;
+      }
+      grown = realloc(contents, next);
+      if (!grown) {
+        free(contents);
+        return 0;
+      }
+      contents = grown;
+      capacity = next;
+    }
+    memcpy(contents + size, chunk, count);
+    size += count;
   }
-  return 0;
+  if (ferror(source->file)) {
+    free(contents);
+    return 0;
+  }
+  if (!contents) {
+    contents = calloc(1, 1);
+    if (!contents)
+      return 0;
+  } else {
+    contents[size] = '\0';
+  }
+  source->is_ready = true;
+  source->contents = source->cursor = contents;
+  source->size = size;
+  return 1;
 }
 
 Source* source_create_memory(const char* path, const char* text, size_t length) {

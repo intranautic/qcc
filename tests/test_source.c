@@ -108,5 +108,22 @@ int main(void) {
   free(text);
 
   assert(source_translate(NULL) == -1);
+  {
+    int fds[2];
+    const char* piped = "int main(void) { return 0; }\n";
+    size_t length = strlen(piped);
+    char fdpath[64];
+    assert(pipe(fds) == 0);
+    assert(write(fds[1], piped, length) == (ssize_t)length);
+    close(fds[1]);
+    snprintf(fdpath, sizeof fdpath, "/dev/fd/%d", fds[0]);
+    source = source_create(fdpath);
+    assert(source != NULL);
+    assert(source_fill(source) == 1);
+    assert(source->size == length);
+    assert(memcmp(source->contents, piped, length) == 0);
+    source_destroy(source);
+    close(fds[0]);
+  }
   return 0;
 }
