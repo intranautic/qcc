@@ -1,4 +1,6 @@
 compile_commands.json
+*.py[cod]
+*$py.class
 *__pycache__*
 AGENTS.md
 conductor
