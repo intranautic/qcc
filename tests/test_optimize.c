@@ -853,8 +853,48 @@ static void test_fold_jnz_phi_pred(void) {
   assert(ssa_verify(m) == 0);
   ir_module_destroy(m);
 }
+static void test_dce_dead_phi_cycles(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "dead_phi_cycles", IR_W);
+  IrBlock *entry = ir_block(f, "entry"), *header = ir_block(f, "header");
+  IrBlock *body = ir_block(f, "body"), *exitb = ir_block(f, "exit");
+  IrValue live = ir_temp(f, IR_W), next = ir_temp(f, IR_W);
+  IrValue d1 = ir_temp(f, IR_W), d2 = ir_temp(f, IR_W);
+  IrValue cond = ir_temp(f, IR_W);
+  IrInst *live_phi, *d1_phi, *d2_phi;
+  char *text;
+  size_t phis = 0;
+
+  assert(ir_jmp(entry, header) == 0);
+  live_phi = ir_phi_front(header, live, 0, NULL);
+  d1_phi = ir_phi_front(header, d1, 0, NULL);
+  d2_phi = ir_phi_front(header, d2, 0, NULL);
+  assert(live_phi && d1_phi && d2_phi);
+  assert(ir_phi_add_arg(header, live_phi, entry, ir_imm(IR_W, 0)) == 0);
+  assert(ir_phi_add_arg(header, live_phi, body, next) == 0);
+  assert(ir_phi_add_arg(header, d1_phi, entry, ir_imm(IR_W, 1)) == 0);
+  assert(ir_phi_add_arg(header, d1_phi, body, d2) == 0);
+  assert(ir_phi_add_arg(header, d2_phi, entry, ir_imm(IR_W, 2)) == 0);
+  assert(ir_phi_add_arg(header, d2_phi, body, d1) == 0);
+  assert(ir_append(header, IR_NE, cond, live, ir_imm(IR_W, 5)) == 0);
+  assert(ir_jnz(header, cond, body, exitb) == 0);
+  assert(ir_append(body, IR_ADD, next, live, ir_imm(IR_W, 1)) == 0);
+  assert(ir_jmp(body, header) == 0);
+  assert(ir_ret(exitb, live) == 0);
+  assert(ssa_verify(m) == 0);
+  assert(opt_pass_dce(m) == 0);
+  assert(ssa_verify(m) == 0);
+  text = dump_module(m);
+  for (char *p = text; (p = strstr(p, "phi ")) != NULL; p += 4)
+    phis++;
+  assert(phis == 1);
+  free(text);
+  ir_module_destroy(m);
+}
+
 int main(void) {
   test_fold_jnz_phi_pred();
+  test_dce_dead_phi_cycles();
   test_global_dce();
   test_global_initializers();
   test_global_phi();

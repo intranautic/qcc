@@ -535,71 +535,92 @@ int opt_pass_copyprop(IrModule *m) {
 /* Dead code elimination                                               */
 /* ------------------------------------------------------------------ */
 
+static int dce_is_root(IrOp op) {
+  return op == IR_STORE || op == IR_CALL || op == IR_VASTART ||
+    op == IR_VAEND || op == IR_VAARG;
+}
+
+static void dce_mark_value(IrValue v, unsigned char *live, size_t n,
+  size_t *stack, size_t *top) {
+  size_t id;
+  if (!v.temp || temp_id_of(v, n, &id) != 0)
+    return;
+  if (!live[id]) {
+    live[id] = 1;
+    stack[(*top)++] = id;
+  }
+}
+
+static void dce_mark_uses(IrInst *in, unsigned char *live, size_t n,
+  size_t *stack, size_t *top) {
+  if (in->op == IR_PHI) {
+    for (size_t k = 0; k < in->nphi; k++)
+      dce_mark_value(in->phi[k].value, live, n, stack, top);
+    return;
+  }
+  dce_mark_value(in->a, live, n, stack, top);
+  dce_mark_value(in->b, live, n, stack, top);
+  dce_mark_value(in->callee_val, live, n, stack, top);
+  for (size_t k = 0; k < in->nargs; k++)
+    dce_mark_value(in->args[k], live, n, stack, top);
+}
+
 int opt_pass_dce(IrModule *m) {
   if (!m)
     return -1;
   for (IrFunction *f = m->first; f; f = f->next) {
-    int changed = 1;
-    while (changed) {
-      changed = 0;
-      size_t n = ir_temp_count(f);
-      size_t *uses = n ? qcc_calloc_array(n, sizeof(*uses)) : NULL;
-      if (n && !uses)
-        return -1;
-      for (IrBlock *b = f->first; b; b = b->next) {
-        if ((b->term == IR_RET || b->term == IR_JNZ) &&
-            b->value.temp) {
-          size_t id;
-          if (temp_id_of(b->value, n, &id) == 0)
-            uses[id]++;
-        }
-        for (IrInst *in = b->first; in; in = in->next) {
-          if (in->op == IR_PHI) {
-            for (size_t k = 0; k < in->nphi; k++) {
-              size_t id;
-              if (temp_id_of(in->phi[k].value, n, &id) == 0)
-                uses[id]++;
-            }
-            continue;
-          }
-          if (in->op == IR_CALL) {
-            if (in->indirect && in->callee_val.temp) {
-              size_t id;
-              if (temp_id_of(in->callee_val, n, &id) == 0)
-                uses[id]++;
-            }
-            for (size_t k = 0; k < in->nargs; k++) {
-              size_t id;
-              if (temp_id_of(in->args[k], n, &id) == 0)
-                uses[id]++;
-            }
-            continue;
-          }
-          size_t id;
-          if (temp_id_of(in->a, n, &id) == 0)
-            uses[id]++;
-          if (temp_id_of(in->b, n, &id) == 0)
-            uses[id]++;
-        }
-      }
-      for (IrBlock *b = f->first; b; b = b->next) {
-        IrInst *in = b->first;
-        while (in) {
-          IrInst *next = in->next;
-          int pure = in->op != IR_STORE && in->op != IR_CALL &&
-            in->op != IR_VASTART && in->op != IR_VAEND &&
-            in->op != IR_VAARG;
-          size_t id = 0;
-          int unused = !in->dest.temp ||
-            (temp_id_of(in->dest, n, &id) == 0 && uses[id] == 0);
-          if (pure && unused && ir_erase_inst(b, in) == 0) {
-            changed = 1;
-          }
-          in = next;
-        }
-      }
-      free(uses);
+    size_t n = ir_temp_count(f);
+    IrInst **defs = n ? qcc_calloc_array(n, sizeof(*defs)) : NULL;
+    unsigned char *live = n ? qcc_calloc_array(n, 1) : NULL;
+    size_t *stack = n ? qcc_malloc_array(n, sizeof(*stack)) : NULL;
+    size_t top = 0;
+    if (n && (!defs || !live || !stack)) {
+      free(defs);
+      free(live);
+      free(stack);
+      return -1;
     }
+    for (IrBlock *b = f->first; b; b = b->next) {
+      for (IrInst *in = b->first; in; in = in->next) {
+        size_t id;
+        if (in->dest.temp && temp_id_of(in->dest, n, &id) == 0)
+          defs[id] = in;
+      }
+    }
+    for (IrBlock *b = f->first; b; b = b->next) {
+      if ((b->term == IR_RET || b->term == IR_JNZ) && b->value.temp)
+        dce_mark_value(b->value, live, n, stack, &top);
+      for (IrInst *in = b->first; in; in = in->next)
+        if (dce_is_root(in->op))
+          dce_mark_uses(in, live, n, stack, &top);
+    }
+    while (top) {
+      size_t id = stack[--top];
+      IrInst *def = id < n ? defs[id] : NULL;
+      if (def)
+        dce_mark_uses(def, live, n, stack, &top);
+    }
+    for (IrBlock *b = f->first; b; b = b->next) {
+      IrInst *in = b->first;
+      while (in) {
+        IrInst *next = in->next;
+        size_t id;
+        int used = in->dest.temp && temp_id_of(in->dest, n, &id) == 0 &&
+          live[id];
+        if (!dce_is_root(in->op) && !used) {
+          if (ir_erase_inst(b, in) != 0) {
+            free(defs);
+            free(live);
+            free(stack);
+            return -1;
+          }
+        }
+        in = next;
+      }
+    }
+    free(defs);
+    free(live);
+    free(stack);
   }
   return 0;
 }
