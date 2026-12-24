@@ -12,6 +12,7 @@ for randomly generated programs and are not failures.
 
 import argparse
 import os
+import random
 import re
 import shutil
 import signal
@@ -20,7 +21,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_SEED = 20261222
 DEFAULT_ITERATIONS = 40
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_MAX_DEPTH = 20
@@ -28,6 +28,10 @@ SANITIZER_RE = re.compile(
     r"(AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|"
     r"ThreadSanitizer|MemorySanitizer|runtime error:|SUMMARY: .*Sanitizer)"
 )
+
+
+def default_seed():
+    return random.randrange(0, 1 << 31)
 
 
 def env_int(name, default):
@@ -113,7 +117,7 @@ def parse_args(argv):
     )
     parser.add_argument("binary", help="compiler binary to fuzz")
     parser.add_argument("grammar", help="ANTLR4 .g4 grammar describing the input language")
-    parser.add_argument("--seed", type=int, default=env_int("FUZZ_SEED", DEFAULT_SEED))
+    parser.add_argument("--seed", type=int, default=env_int("FUZZ_SEED", default_seed()))
     parser.add_argument("--iterations", type=int, default=env_int("FUZZ_ITERATIONS", DEFAULT_ITERATIONS))
     parser.add_argument("--timeout", type=float, default=env_float("FUZZ_TIMEOUT", DEFAULT_TIMEOUT))
     parser.add_argument("--max-depth", type=int, default=env_int("FUZZ_MAX_DEPTH", DEFAULT_MAX_DEPTH))

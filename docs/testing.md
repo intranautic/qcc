@@ -30,7 +30,7 @@ generated program. Install the runtime dependency with:
 pip install grammarinator
 ```
 
-`make fuzz` defaults to `./qcc` and `grammar/C.g4` with seed `20261222`, 40
+`make fuzz` defaults to `./qcc` and `grammar/C.g4` with a random seed, 40
 iterations, maximum grammar depth 20, and a 10-second per-case timeout.
 `FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_MAX_DEPTH` override
 these defaults. The runner can also be invoked directly:
