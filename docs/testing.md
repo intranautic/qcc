@@ -35,9 +35,13 @@ python3 tools/run_fuzz.py ./qcc --seed 7 --iterations 10
 ```
 Options are `--csmith PATH`, `--include-dir DIR`, `--seed`, `--iterations`,
 `--timeout`, `--jobs N` (parallel cases, default half the CPU cores, or
-`FUZZ_JOBS`), `--keep` (retain the generated cases and compiler output), and
+`FUZZ_JOBS`), `--keep` (retain the generated cases and compiler output; also
+enabled by `FUZZ_KEEP=1`), and
 `--verbose` (print each case result). Reports are deterministic and ordered by
-case index even when cases run in parallel. Each case is generated deterministically
+case index even when cases run in parallel. Each case directory records the
+compiler's captured `stdout.log`/`stderr.log` and the generator's
+`generator_stdout.log`/`generator_stderr.log`; these are preserved whenever the
+work directory is kept (`--keep`, `FUZZ_KEEP`) or a failure occurs. Each case is generated deterministically
 from the supplied seed and case index, so a failure report includes a
 reproduce command.
 For every generated program the runner distinguishes three outcomes:

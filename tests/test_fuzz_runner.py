@@ -70,6 +70,7 @@ def make_env(root):
           esac
         done
         content=$(cat "$src")
+        printf 'fake qcc: stdout marker\n'
         case "$content" in
           *CRASH*) kill -SEGV $$;;
           *ABRT*) kill -ABRT $$;;
@@ -241,6 +242,39 @@ class FuzzRunnerTests(unittest.TestCase):
         workdir = Path(match.group(1))
         self.assertTrue((workdir / "cases" / "case_0000" / "source.c").is_file())
         shutil.rmtree(workdir, ignore_errors=True)
+
+    def test_keep_records_per_case_stdout_and_stderr(self):
+        env, qcc, include = make_env(self.tmp)
+        env.pop("FUZZ_KEEP", None)
+        result = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "1000", "--iterations", "2", "--keep"],
+            env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        match = re.search(r"kept workdir: (\S+)", result.stdout)
+        self.assertIsNotNone(match)
+        workdir = Path(match.group(1))
+        valid_dir = workdir / "cases" / "case_0000"
+        error_dir = workdir / "cases" / "case_0001"
+        self.assertEqual((valid_dir / "stdout.log").read_text(), "fake qcc: stdout marker\n")
+        self.assertEqual((valid_dir / "stderr.log").read_text(), "")
+        self.assertEqual((error_dir / "stdout.log").read_text(), "fake qcc: stdout marker\n")
+        self.assertIn("semantic failure", (error_dir / "stderr.log").read_text())
+        self.assertTrue((valid_dir / "generator_stdout.log").is_file())
+        self.assertTrue((valid_dir / "generator_stderr.log").is_file())
+        shutil.rmtree(workdir, ignore_errors=True)
+
+        env["FUZZ_KEEP"] = "1"
+        env_result = run_runner(
+            [str(qcc), "--include-dir", str(include), "--seed", "1000", "--iterations", "1"],
+            env,
+        )
+        self.assertEqual(env_result.returncode, 0, env_result.stdout + env_result.stderr)
+        env_match = re.search(r"kept workdir: (\S+)", env_result.stdout)
+        self.assertIsNotNone(env_match)
+        env_workdir = Path(env_match.group(1))
+        self.assertTrue((env_workdir / "cases" / "case_0000" / "stdout.log").is_file())
+        shutil.rmtree(env_workdir, ignore_errors=True)
 
     def test_parallel_jobs_run_cases_concurrently(self):
         env, qcc, include = make_env(self.tmp)

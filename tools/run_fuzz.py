@@ -32,6 +32,7 @@ from pathlib import Path
 
 DEFAULT_ITERATIONS = 40
 DEFAULT_TIMEOUT = 10.0
+DEFAULT_KEEP=0
 BAR_WIDTH = 24
 SANITIZER_RE = re.compile(
     r"(AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|"
@@ -263,6 +264,7 @@ def parse_args(argv):
     parser.add_argument(
         "--keep",
         action="store_true",
+        default=env_int("FUZZ_KEEP", DEFAULT_KEEP),
         help="keep the temporary work directory and generated cases",
     )
     parser.add_argument(
@@ -291,6 +293,16 @@ def format_failure(index, case_seed, kind, detail, source_path, reproduce, resul
     if workdir is not None:
         lines.append(f"workdir={workdir}")
     return "\n".join(lines)
+
+
+def write_output_logs(case_dir, result, prefix=""):
+    """Persist captured stdout/stderr for a case run inside its case directory."""
+    (case_dir / f"{prefix}stdout.log").write_text(
+        result.get("stdout", ""), encoding="utf-8", errors="replace"
+    )
+    (case_dir / f"{prefix}stderr.log").write_text(
+        result.get("stderr", ""), encoding="utf-8", errors="replace"
+    )
 
 
 def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, workdir):
@@ -328,6 +340,7 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
         timeout=max(30.0, args.timeout),
         cwd=str(case_dir),
     )
+    write_output_logs(case_dir, generated, prefix="generator_")
     if (
         generated["spawn_error"]
         or generated["timed_out"]
@@ -365,6 +378,7 @@ def run_case(index, case_seed, cases_dir, binary, csmith, include_dir, args, wor
         timeout=args.timeout,
         cwd=str(case_dir),
     )
+    write_output_logs(case_dir, target)
     combined = (target["stdout"] + "\n" + target["stderr"]).strip()
 
     if target["timed_out"]:
