@@ -1520,12 +1520,23 @@ static Type* apply_initializer_designators(Checker* checker, Node* des,
   return elem_type;
 }
 
+static int field_is_unnamed_bitfield(const Field* f) {
+  return f && !f->name && f->type &&
+    !(f->type->kind & (TYPE_STRUCT | TYPE_UNION));
+}
+
+static Field* first_initializable_field(Field* f) {
+  while (field_is_unnamed_bitfield(f))
+    f = f->next;
+  return f;
+}
+
 static Type* initializer_scalar_type(Type* type) {
   while (type && is_aggregate_sem(type)) {
     if (type->kind & TYPE_ARRAY) {
       type = type->ty_array.atype;
     } else if (type->kind & (TYPE_STRUCT | TYPE_UNION)) {
-      Field* first = type->ty_comp.fields;
+      Field* first = first_initializable_field(type->ty_comp.fields);
       if (!first)
         return NULL;
       type = first->type;
@@ -1562,7 +1573,7 @@ static Type* check_initializer(Checker* checker, Node* node, Type* target) {
   if (!node || node->kind != NODE_INITIALIZER)
     return target;
   if (target && (target->kind & (TYPE_STRUCT | TYPE_UNION)))
-    field_cursor = target->ty_comp.fields;
+    field_cursor = first_initializable_field(target->ty_comp.fields);
   for (elt = node->init.elements; elt; elt = elt->next) {
     Type* elem_type = target;
     Node* des = elt->init.designators;
@@ -1599,7 +1610,8 @@ static Type* check_initializer(Checker* checker, Node* node, Type* target) {
         Field* f = field_cursor;
         if (f) {
           elem_type = f->type;
-          field_cursor = (target->kind & TYPE_UNION) ? NULL : f->next;
+          field_cursor = (target->kind & TYPE_UNION) ? NULL
+            : first_initializable_field(f->next);
         } else {
           elem_type = NULL;
         }
