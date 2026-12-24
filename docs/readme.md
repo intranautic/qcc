@@ -16,7 +16,7 @@ a target profile and a typed low-level IR. Each component has its own page:
 * [Diagnostics](diagnostics.md) — located error helpers, source/caret
   rendering, color modes and driver options.
 * [Testing](testing.md) — unit probes, frontend/diagnostic suites, end-to-end,
-  self-hosting, sanitizers and the grammar-driven fuzz suite.
+  self-hosting, sanitizers and the Csmith-backed fuzz suite.
 * [Todo](todo.md) — open compiler-wide work.
 
 ## Components in compile order

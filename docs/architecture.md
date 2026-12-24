@@ -148,5 +148,5 @@ clear previous results so the same unit can be re-run safely.
 * The optimizer registry was simplified (plain pass callbacks, no
   `OptContext` API) and no longer contains a register-allocation pass.
   Register placement moved to a finalization step consumed by the emitter.
-* Loop vectorization/unrolling and the grammar-driven fuzz runner are part of
+* Loop vectorization/unrolling and the Csmith-backed fuzz runner are part of
   the default test surface.

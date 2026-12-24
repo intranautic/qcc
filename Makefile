@@ -139,8 +139,8 @@ sanitize-check:
 
 fuzz: qcc
 	FUZZ_SEED="$(FUZZ_SEED)" FUZZ_ITERATIONS="$(FUZZ_ITERATIONS)" \
-	FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" FUZZ_MAX_DEPTH="$(FUZZ_MAX_DEPTH)" \
-	$(PYTHON3) tools/run_fuzz.py ./qcc grammar/C.g4
+	FUZZ_TIMEOUT="$(FUZZ_TIMEOUT)" \
+	$(PYTHON3) tools/run_fuzz.py ./qcc
 
 clean:
 	$(SHELL) scripts/clean-build.sh

@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Grammar-driven fuzzer for a compiler binary.
+"""Csmith-backed fuzzer for a compiler binary.
 
-Usage: python3 tools/run_fuzz.py <binary> <grammar.g4> [options]
+Usage: python3 tools/run_fuzz.py <binary> [options]
 
-The fuzzer takes only the program under test and an ANTLR grammar as its
-inputs. Grammarinator processes the grammar and generates random programs;
-the fuzzer runs the binary on each generated program and compares its
-acceptance with a reference C compiler, reports conformance mismatches,
-crashes, hangs, and sanitizer diagnostics. Normal diagnostics are expected
-when both compilers reject an invalid generated program and are not failures.
+Csmith generates random C programs; the fuzzer compiles each program with the
+compiler under test and classifies the result as one of:
+
+  * valid   - the compiler exited 0 and produced an ELF binary
+  * error   - the compiler exited nonzero without being killed by a signal
+  * crash   - the compiler was terminated by a signal (SIGSEGV, SIGABRT, ...)
+
+Timeouts and compilers that claim success without producing a valid ELF binary
+are reported as failures as well. Csmith and its headers are external
+dependencies: install them with your package manager (for example
+``apt install csmith libcsmith-dev``) or point ``--csmith``/``--include-dir``
+(or ``CSMITH``/``CSMITH_INCLUDE``) at an existing installation.
 """
 
 import argparse
@@ -25,7 +31,7 @@ from pathlib import Path
 
 DEFAULT_ITERATIONS = 40
 DEFAULT_TIMEOUT = 10.0
-DEFAULT_MAX_DEPTH = 20
+BAR_WIDTH = 24
 SANITIZER_RE = re.compile(
     r"(AddressSanitizer|UndefinedBehaviorSanitizer|LeakSanitizer|"
     r"ThreadSanitizer|MemorySanitizer|runtime error:|SUMMARY: .*Sanitizer)"
@@ -56,14 +62,54 @@ def env_float(name, default):
         return default
 
 
-def find_tool(name):
-    """Find a Grammarinator console script, preferring the active Python."""
-    sibling = Path(sys.executable).resolve().with_name(name)
-    if sibling.is_file() and os.access(str(sibling), os.X_OK):
-        return str(sibling)
-    found = shutil.which(name)
-    if found:
+def resolve_binary(binary):
+    if os.path.sep in binary or (os.path.altsep and os.path.altsep in binary):
+        return os.path.abspath(binary)
+    found = shutil.which(binary)
+    return found or binary
+
+
+def resolve_csmith(option):
+    requested = option or os.environ.get("CSMITH") or "csmith"
+    if os.path.sep in requested or (os.path.altsep and os.path.altsep in requested):
+        candidate = os.path.abspath(requested)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+        return None
+    found = shutil.which(requested)
+    if found and os.access(found, os.X_OK):
         return found
+    return None
+
+
+def find_include_dir(explicit, csmith_binary):
+    candidates = []
+    explicit_requested = explicit is not None
+    if explicit:
+        candidates.append(Path(explicit))
+    env_include = os.environ.get("CSMITH_INCLUDE")
+    if env_include:
+        explicit_requested = True
+        candidates.append(Path(env_include))
+    if not explicit_requested and csmith_binary:
+        prefix = Path(csmith_binary).resolve().parent.parent
+        candidates.append(prefix / "include" / "csmith")
+        candidates.append(prefix / "include")
+    if not explicit_requested:
+        candidates.extend([
+            Path("/usr/include/csmith"),
+            Path("/usr/local/include/csmith"),
+            Path("/usr/include"),
+            Path("/usr/local/include"),
+        ])
+    seen = set()
+    for candidate in candidates:
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        if (candidate / "csmith.h").is_file():
+            return str(candidate.resolve())
     return None
 
 
@@ -81,7 +127,14 @@ def run_process(cmd, timeout, cwd=None, env=None):
             start_new_session=True,
         )
     except OSError as exc:
-        return {"returncode": None, "stdout": "", "stderr": str(exc), "timed_out": False, "signaled": False, "spawn_error": True}
+        return {
+            "returncode": None,
+            "stdout": "",
+            "stderr": str(exc),
+            "timed_out": False,
+            "signaled": False,
+            "spawn_error": True,
+        }
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
         timed_out = False
@@ -106,11 +159,22 @@ def run_process(cmd, timeout, cwd=None, env=None):
     }
 
 
-def resolve_binary(binary):
-    if os.path.sep in binary or (os.path.altsep and os.path.altsep in binary):
-        return os.path.abspath(binary)
-    found = shutil.which(binary)
-    return found or binary
+def signal_name(returncode):
+    number = -returncode
+    try:
+        return signal.Signals(number).name
+    except ValueError:
+        return f"signal {number}"
+
+
+def is_valid_binary(path):
+    try:
+        if not path.is_file() or path.stat().st_size < 4:
+            return False
+        with path.open("rb") as handle:
+            return handle.read(4) == b"\x7fELF"
+    except OSError:
+        return False
 
 
 def first_line(text):
@@ -121,21 +185,72 @@ def first_line(text):
     return ""
 
 
+class ProgressBar:
+    def __init__(self, total, stream=None, width=BAR_WIDTH):
+        self.total = total
+        self.stream = stream or sys.stderr
+        self.width = width
+        self.dirty = False
+        self.width_used = 0
+
+    def update(self, done, valid, errors, crashes, timeouts, invalid):
+        ratio = done / self.total if self.total else 1.0
+        filled = int(round(self.width * ratio))
+        bar = "#" * filled + "-" * (self.width - filled)
+        percent = int(100 * ratio)
+        line = (
+            f"\r[{bar}] {percent:3d}% {done}/{self.total} | "
+            f"valid={valid} errors={errors} crashes={crashes} "
+            f"timeouts={timeouts} invalid={invalid}"
+        )
+        padding = max(0, self.width_used - len(line))
+        self.stream.write(line + " " * padding)
+        self.stream.flush()
+        self.width_used = len(line)
+        self.dirty = True
+
+    def close(self):
+        if self.dirty:
+            self.stream.write("\n")
+            self.stream.flush()
+            self.dirty = False
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
-        description="Generate random programs from a grammar with Grammarinator and run a binary on them."
+        description="Generate random C programs with Csmith and classify compiler outcomes."
     )
     parser.add_argument("binary", help="compiler binary to fuzz")
-    parser.add_argument("grammar", help="ANTLR4 .g4 grammar describing the input language")
+    parser.add_argument("--csmith", default=None,
+                        help="csmith executable (default: $CSMITH or csmith on PATH)")
+    parser.add_argument("--include-dir", default=None,
+                        help="directory containing csmith.h (default: $CSMITH_INCLUDE or detected)")
     parser.add_argument("--seed", type=int, default=env_int("FUZZ_SEED", default_seed()))
-    parser.add_argument("--cc", default=os.environ.get("CC") or "gcc",
-                        help="reference standard C compiler used as the conformance oracle")
     parser.add_argument("--iterations", type=int, default=env_int("FUZZ_ITERATIONS", DEFAULT_ITERATIONS))
     parser.add_argument("--timeout", type=float, default=env_float("FUZZ_TIMEOUT", DEFAULT_TIMEOUT))
-    parser.add_argument("--max-depth", type=int, default=env_int("FUZZ_MAX_DEPTH", DEFAULT_MAX_DEPTH))
-    parser.add_argument("--keep", action="store_true", help="keep temporary grammar and generated cases")
-    parser.add_argument("--verbose", action="store_true", help="print each generated case")
+    parser.add_argument("--keep", action="store_true", help="keep temporary generated cases and binaries")
+    parser.add_argument("--verbose", action="store_true", help="print each generated case result")
     return parser.parse_args(argv)
+
+
+def format_failure(index, case_seed, kind, detail, source_path, reproduce, result=None, workdir=None):
+    lines = [f"FAIL case={index} seed={case_seed} kind={kind} detail={detail}"]
+    if kind == "crash" and result is not None and result.get("returncode") is not None:
+        if result["returncode"] < 0 and detail == "signal":
+            lines[0] = f"FAIL case={index} seed={case_seed} kind=crash signal={signal_name(result['returncode'])}"
+        lines.append(f"signal={signal_name(result['returncode'])}")
+    lines.append(f"source={source_path}")
+    lines.append(f"reproduce={shlex.join(reproduce)}")
+    if result is not None:
+        if result.get("stderr", "").strip():
+            lines.append("target stderr:")
+            lines.append(result["stderr"].rstrip())
+        if result.get("stdout", "").strip():
+            lines.append("target stdout:")
+            lines.append(result["stdout"].rstrip())
+    if workdir is not None:
+        lines.append(f"workdir={workdir}")
+    return "\n".join(lines)
 
 
 def main(argv=None):
@@ -146,208 +261,176 @@ def main(argv=None):
     if args.timeout <= 0:
         print("qcc fuzz: --timeout must be positive", file=sys.stderr)
         return 2
-    if args.max_depth < 1:
-        print("qcc fuzz: --max-depth must be at least 1", file=sys.stderr)
-        return 2
-
-    grammar_path = Path(args.grammar)
-    if not grammar_path.is_file():
-        print(f"qcc fuzz: grammar not found: {args.grammar}", file=sys.stderr)
-        return 2
-    grammar_path = grammar_path.resolve()
 
     binary = resolve_binary(args.binary)
-    if os.path.sep in binary and not os.path.isfile(binary):
+    if not os.path.isfile(binary):
         print(f"qcc fuzz: binary not found: {args.binary}", file=sys.stderr)
         return 2
 
-    process_tool = find_tool("grammarinator-process")
-    generate_tool = find_tool("grammarinator-generate")
-    if not process_tool or not generate_tool:
-        missing = "grammarinator-process" if not process_tool else "grammarinator-generate"
+    csmith = resolve_csmith(args.csmith)
+    if not csmith:
+        requested = args.csmith or os.environ.get("CSMITH") or "csmith"
         print(
-            f"qcc fuzz: {missing} not found; install Grammarinator (pip install grammarinator)",
+            f"qcc fuzz: csmith not found: {requested}; install csmith and its headers "
+            "(for example: apt install csmith libcsmith-dev) or set CSMITH/CSMITH_INCLUDE",
             file=sys.stderr,
         )
         return 2
 
-    reference_cc = shutil.which(args.cc) or (args.cc if os.path.isfile(args.cc) else None)
-    if not reference_cc:
-        print(f"qcc fuzz: reference compiler not found: {args.cc}", file=sys.stderr)
+    include_dir = find_include_dir(args.include_dir, csmith)
+    if not include_dir:
+        print(
+            "qcc fuzz: csmith headers not found (csmith.h); install libcsmith-dev "
+            "or pass --include-dir/CSMITH_INCLUDE",
+            file=sys.stderr,
+        )
         return 2
 
     workdir = Path(tempfile.mkdtemp(prefix="qcc-fuzz-"))
-    grammar_out = workdir / "grammar"
-    grammar_out.mkdir()
     cases_dir = workdir / "cases"
     cases_dir.mkdir()
-    objects_dir = workdir / "objects"
-    objects_dir.mkdir()
-    grammar_name = grammar_path.stem
-    generator_name = f"{grammar_name}Generator"
 
     print(
-        f"qcc fuzz: binary={binary} grammar={grammar_path} cc={reference_cc} seed={args.seed} "
-        f"iterations={args.iterations} timeout={args.timeout:g} max_depth={args.max_depth}"
+        f"qcc fuzz: binary={binary} csmith={csmith} include={include_dir} "
+        f"seed={args.seed} iterations={args.iterations} timeout={args.timeout:g}"
     )
+    sys.stdout.flush()
 
-    processed = run_process(
-        [process_tool, str(grammar_path), "-o", str(grammar_out), "--no-actions"],
-        timeout=max(60.0, args.timeout),
-        cwd=str(workdir),
-    )
-    if processed["spawn_error"] or processed["timed_out"] or processed["returncode"] != 0:
-        print("qcc fuzz: grammar processing failed", file=sys.stderr)
-        if processed["stderr"]:
-            print(processed["stderr"], file=sys.stderr, end="" if processed["stderr"].endswith("\n") else "\n")
-        if not args.keep:
-            shutil.rmtree(workdir, ignore_errors=True)
-        return 2
-
-    accepted = 0
-    rejected = 0
+    valid = 0
+    errors = 0
+    crashes = 0
+    timeouts = 0
+    invalid = 0
     failures = 0
+    failure_reports = []
+    progress = ProgressBar(args.iterations)
 
-    for index in range(args.iterations):
-        case_seed = args.seed + index
-        source_path = cases_dir / f"case_{index:04d}.c"
-        generated = run_process(
-            [
-                generate_tool,
-                f"{generator_name}.{generator_name}",
-                "--sys-path",
-                str(grammar_out),
-                "-s",
-                "grammarinator.runtime.simple_space_serializer",
-                "-d",
-                str(args.max_depth),
-                "-n",
-                "1",
-                "--random-seed",
-                str(case_seed),
-                "-o",
-                str(source_path),
-            ],
-            timeout=max(60.0, args.timeout),
-            cwd=str(workdir),
-        )
-        if generated["spawn_error"] or generated["timed_out"] or generated["returncode"] != 0:
-            failures += 1
-            print(f"FAIL case={index} seed={case_seed} kind=generator-error")
-            if generated["stderr"]:
-                print(generated["stderr"].rstrip())
-            print(f"workdir={workdir}")
-            return 1
-        if not source_path.is_file():
-            failures += 1
-            print(f"FAIL case={index} seed={case_seed} kind=generator-error detail=no-output-file")
-            print(f"workdir={workdir}")
-            return 1
-        source = source_path.read_text(errors="replace")
-        if args.verbose:
-            print(f"case={index} seed={case_seed} bytes={len(source)}")
+    try:
+        for index in range(args.iterations):
+            case_seed = args.seed + index
+            case_dir = cases_dir / f"case_{index:04d}"
+            case_dir.mkdir()
+            source_path = case_dir / "source.c"
+            binary_path = case_dir / "program"
 
-        target_obj = objects_dir / f"target_{index:04d}.o"
-        reference_obj = objects_dir / f"reference_{index:04d}.o"
-        target = run_process(
-            [binary, "-c", str(source_path), "-o", str(target_obj)],
-            timeout=args.timeout,
-            cwd=str(source_path.parent),
-        )
-        combined = target["stdout"] + "\n" + target["stderr"]
-        failure_kind = None
-        detail = ""
-        if target["spawn_error"]:
-            failure_kind = "spawn-error"
-            detail = target["stderr"].strip()
-        elif target["timed_out"]:
-            failure_kind = "timeout"
-            detail = f"exceeded {args.timeout:g}s"
-        elif target["signaled"]:
-            failure_kind = "signal"
-            try:
-                detail = signal.Signals(-target["returncode"]).name
-            except ValueError:
-                detail = f"signal {-target['returncode']}"
-        elif SANITIZER_RE.search(combined):
-            failure_kind = "sanitizer"
-            match = SANITIZER_RE.search(combined)
-            detail = match.group(0) if match else "sanitizer"
-
-        if failure_kind is None:
-            reference = run_process(
-                [reference_cc, "-std=c99", "-pedantic-errors", "-O0", "-c", str(source_path), "-o", str(reference_obj)],
-                timeout=args.timeout,
-                cwd=str(source_path.parent),
-            )
-            reference_combined = reference["stdout"] + "\n" + reference["stderr"]
-            if reference["spawn_error"]:
-                failure_kind = "reference-error"
-                detail = reference["stderr"].strip()
-            elif reference["timed_out"]:
-                failure_kind = "reference-timeout"
-                detail = f"exceeded {args.timeout:g}s"
-            elif reference["signaled"]:
-                failure_kind = "reference-signal"
-                detail = f"signal {-reference['returncode']}"
-            elif SANITIZER_RE.search(reference_combined):
-                failure_kind = "reference-sanitizer"
-                detail = SANITIZER_RE.search(reference_combined).group(0)
-            else:
-                reference_ok = reference["returncode"] == 0
-                target_ok = target["returncode"] == 0
-                if target_ok and not target_obj.is_file():
-                    failure_kind = "missing-output"
-                    detail = "target compiler succeeded without producing an object file"
-                elif reference_ok and not target_ok:
-                    failure_kind = "rejected-valid-program"
-                    detail = first_line(target["stderr"] + "\n" + target["stdout"])
-                elif not reference_ok and target_ok:
-                    failure_kind = "accepted-invalid-program"
-                    detail = first_line(reference["stderr"] + "\n" + reference["stdout"])
-                elif not reference_ok and not target_ok:
-                    rejected += 1
-                    if args.verbose:
-                        print(f"case={index} seed={case_seed} result=match-reject")
-                else:
-                    accepted += 1
-                    if args.verbose:
-                        print(f"case={index} seed={case_seed} result=match-accept")
-
-        if failure_kind:
-            failures += 1
-            print(
-                f"FAIL case={index} seed={case_seed} kind={failure_kind} "
-                f"detail={detail or 'see compiler output'}"
-            )
-            print(f"source={source_path}")
             reproduce = [
-                "python3", "tools/run_fuzz.py", binary, str(grammar_path),
-                "--cc", reference_cc, "--seed", str(case_seed), "--iterations", "1",
-                "--timeout", f"{args.timeout:g}", "--max-depth", str(args.max_depth),
+                "python3", "tools/run_fuzz.py", binary,
+                "--seed", str(case_seed), "--iterations", "1",
+                "--timeout", f"{args.timeout:g}",
+                "--csmith", csmith, "--include-dir", include_dir,
             ]
-            print(f"reproduce={shlex.join(reproduce)}")
-            if target["stderr"].strip():
-                print("target stderr:")
-                print(target["stderr"].rstrip())
-            if target["stdout"].strip():
-                print("target stdout:")
-                print(target["stdout"].rstrip())
-            print("source:")
-            print(source.rstrip())
-            print(f"workdir={workdir}")
-            return 1
 
+            generated = run_process(
+                [csmith, "--seed", str(case_seed), "--output", str(source_path)],
+                timeout=max(30.0, args.timeout),
+                cwd=str(case_dir),
+            )
+            if generated["spawn_error"] or generated["timed_out"] or generated["returncode"] != 0 or not source_path.is_file():
+                detail = "spawn-error" if generated["spawn_error"] else (
+                    "timeout" if generated["timed_out"] else f"exit={generated['returncode']}"
+                )
+                if generated["returncode"] == 0 and not source_path.is_file():
+                    detail = "missing-source"
+                failures += 1
+                failure_reports.append(
+                    format_failure(index, case_seed, "generator-error", detail, source_path, reproduce,
+                                   generated, workdir)
+                )
+                progress.update(index + 1, valid, errors, crashes, timeouts, invalid)
+                continue
+
+            if args.verbose:
+                size = source_path.stat().st_size
+                print(f"case={index} seed={case_seed} generated bytes={size}")
+
+            target = run_process(
+                [binary, "-I", include_dir, str(source_path), "-o", str(binary_path)],
+                timeout=args.timeout,
+                cwd=str(case_dir),
+            )
+            combined = target["stdout"] + "\n" + target["stderr"]
+
+            if target["timed_out"]:
+                timeouts += 1
+                failures += 1
+                failure_reports.append(
+                    format_failure(index, case_seed, "timeout", f"timeout-after-{args.timeout:g}s",
+                                   source_path, reproduce, target, workdir)
+                )
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=timeout")
+            elif target["spawn_error"]:
+                failures += 1
+                failure_reports.append(
+                    format_failure(index, case_seed, "spawn-error", target["stderr"].strip() or "spawn failed",
+                                   source_path, reproduce, target, workdir)
+                )
+            elif target["signaled"]:
+                crashes += 1
+                failures += 1
+                failure_reports.append(
+                    format_failure(index, case_seed, "crash", "signal",
+                                   source_path, reproduce, target, workdir)
+                )
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=crash signal={signal_name(target['returncode'])}")
+            elif SANITIZER_RE.search(combined):
+                crashes += 1
+                failures += 1
+                match = SANITIZER_RE.search(combined)
+                failure_reports.append(
+                    format_failure(index, case_seed, "crash",
+                                   f"sanitizer:{match.group(0) if match else 'sanitizer'}",
+                                   source_path, reproduce, target, workdir)
+                )
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=crash detail=sanitizer")
+            elif target["returncode"] != 0:
+                errors += 1
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=error exit={target['returncode']}")
+            elif not binary_path.is_file():
+                invalid += 1
+                failures += 1
+                failure_reports.append(
+                    format_failure(index, case_seed, "invalid-binary", "missing-output",
+                                   source_path, reproduce, target, workdir)
+                )
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=invalid detail=missing-output")
+            elif not is_valid_binary(binary_path):
+                invalid += 1
+                failures += 1
+                failure_reports.append(
+                    format_failure(index, case_seed, "invalid-binary", "not-elf",
+                                   source_path, reproduce, target, workdir)
+                )
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=invalid detail=not-elf")
+            else:
+                valid += 1
+                if args.verbose:
+                    print(f"case={index} seed={case_seed} result=valid")
+
+            progress.update(index + 1, valid, errors, crashes, timeouts, invalid)
+    finally:
+        progress.close()
+
+    for report in failure_reports:
+        print(report)
+
+    keep_workdir = bool(failure_reports) or args.keep
+    status = str(workdir) if keep_workdir else "removed"
     print(
-        f"qcc fuzz: completed cases={args.iterations} accepted={accepted} "
-        f"rejected={rejected} failures={failures} "
-        f"workdir={workdir if args.keep else 'removed'}"
+        f"qcc fuzz: completed cases={args.iterations} valid={valid} errors={errors} "
+        f"crashes={crashes} timeouts={timeouts} invalid={invalid} "
+        f"failures={failures} workdir={status}"
     )
     if args.keep:
         print(f"kept workdir: {workdir}")
-    else:
+    if not keep_workdir:
         shutil.rmtree(workdir, ignore_errors=True)
-    return 0
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ implemented and update this to keep track of progress + todo.
   type checking, literal/constant handling, AST lowering into typed LLIR,
   CFG/SSA construction and verification, machine-independent optimization
   (including loop vectorization/unrolling), virtual-register placement and
-  QBE IL emission. A grammar-driven fuzz suite and self-host/sanitizer targets
+  QBE IL emission. A Csmith-backed fuzz suite and self-host/sanitizer targets
   exercise the compiler. See [docs/readme.md](docs/readme.md) for the component
   documentation index.
 
@@ -199,7 +199,7 @@ suites, and the end-to-end compile-and-run suite. `make selfhost` performs a
 two-stage self-hosting build, and `make sanitize-check` reruns the unit,
 frontend, negative and end-to-end suites under AddressSanitizer and
 UndefinedBehaviorSanitizer. `make check-all` combines all three, and
-`make fuzz` runs the bounded grammar-driven differential fuzzer. See
+`make fuzz` runs the bounded Csmith-backed compiler fuzzer. See
 [`docs/testing.md`](docs/testing.md) for the test layout and instructions on
 adding cases.
 
