@@ -5,47 +5,46 @@ Findings from a Csmith fuzz run against the current compiler.
 ## Fuzz run summary
 
 - Date: 2026-12-24
-- Compiler: `./qcc` built from `main` (after `c1ab7ad`)
+- Compiler: `./qcc` built from `main` (after `c6f5be4`)
 - Generator: Csmith 2.3.0 (`/usr/bin/csmith`, headers in `/usr/include/csmith`)
-- Command: `FUZZ_ITERATIONS=1024 FUZZ_JOBS=16 FUZZ_KEEP=1 make fuzz`
-- Result: exit 0; `cases=1024 valid=1023 errors=1 crashes=0 timeouts=0 invalid=0 failures=0`
-- Kept work directory: `/tmp/qcc-fuzz-rc29hjcu`
-- Failing case: `cases/case_0778`
+- Command: repeated `FUZZ_ITERATIONS=4096 FUZZ_JOBS=16 FUZZ_KEEP=1 make fuzz`
+- Run 1: `cases=4096 valid=4096 errors=0 crashes=0 timeouts=0 invalid=0 failures=0`
+- Run 2: seed `1475522396`; `cases=4096 valid=4095 errors=1 crashes=0 timeouts=0 invalid=0 failures=0`
+- Kept work directory: `/tmp/qcc-fuzz-1i2zuo3f`
+- Failing case: `cases/case_3925` (Csmith seed `1475526321`)
 
 ## Bugs to fix
 
-### 1. Generated QBE IL triggers QBE regalloc dying assertion
+### 1. QBE emitter rejects trunc temp name
 
 - Diagnostic:
   ```text
-  qcc-qbe: rega.c: dying: cannot have more moves than registers
-  qcc: error: tool '/home/folly/qcc/qcc-qbe' terminated by signal 6
+  case_3925:
+  qbe emit: invalid temp name in trunc
+  qcc: error: cannot emit QBE IL
   ```
-- Source: `/tmp/qcc-fuzz-rc29hjcu/cases/case_0778/source.c`
+- Source: `/tmp/qcc-fuzz-1i2zuo3f/cases/case_3925/source.c`
 - Reproduce:
   ```sh
   ./qcc -I /usr/include/csmith \
-    /tmp/qcc-fuzz-rc29hjcu/cases/case_0778/source.c -o /tmp/case778
+    /tmp/qcc-fuzz-1i2zuo3f/cases/case_3925/source.c -o /tmp/case3925
   ```
-- Root cause: QBE 1.2's register allocator builds a parallel-move list for
-  every live-in temporary at each block edge and stores it in a fixed
-  `pm[NBit]` array (`NBit == 64`). qcc's DCE only erased instructions whose
-  immediate use count was zero, so cycles of dead loop-carried phi nodes were
-  never removed: each dead phi kept another dead phi alive. In `func_6` this
-  left 65 dead phi cycles plus 2 live phis at a loop header, causing QBE's
-  `rega.c` `pmadd` to exceed 64 moves and abort in `dying`.
-- Fix: `opt_pass_dce()` in `src/optimize.c` now performs mark-and-sweep DCE
-  starting from side-effecting roots and terminators, propagating liveness
-  through phi arguments, and erasing unreachable pure instructions including
-  complete dead phi cycles. Live phi chains remain intact.
-- Regression tests:
-  - `tests/e2e/dead_phi_cycles.c`: a loop with 67 dead loop-carried scalar
-    variables that previously produced the QBE `rega.c` `dying` assertion;
-    now compiles and runs.
-  - `tests/test_optimize.c`: `test_dce_dead_phi_cycles` verifies mutually
-    referential dead phis are removed while a live phi chain is preserved.
-- Verification: `case_0778` compiles and runs (`checksum = 564C3FC9`);
-  `make check-all` passes; `FUZZ_SEED=645070322 FUZZ_ITERATIONS=1024
-  FUZZ_JOBS=16 make fuzz` reports `cases=1024 valid=1024 errors=0 crashes=0
-  timeouts=0 invalid=0 failures=0`.
+- Root cause: `aux_name()` in `src/ir_emit.c` returned pointers into a growable
+  `aux_names` array that is reallocated when auxiliary temp names are added.
+  During pointer/long comparison emission, the outer comparison temp name was
+  taken before evaluating operands; a global operand emitted an extra `g`
+  auxiliary temp and reallocated the array, leaving the outer `aux` pointer
+  dangling. A subsequent QBE temp-map rehash reused/overwrote the freed block,
+  producing an empty/invalid temp name in `qbe_trunc`/`qbe_cmp`.
+- Fix: store auxiliary names as individually allocated strings referenced by a
+  growable pointer array, so returned `const char *` names remain valid across
+  any later `aux_name()` calls; free all strings during emitter cleanup.
+- Regression test: `tests/e2e/qbe_aux_name_realloc.c` recreates the auxiliary
+  name capacity boundary and QBE temp-map rehash with a global pointer
+  comparison; it failed before the fix with `qbe emit: invalid temp name '%'`
+  and now compiles and runs.
+- Verification: original `case_3925` compiles and runs (`checksum =
+  48B13290`); `make check-all` passes; `FUZZ_SEED=1475522396
+  FUZZ_ITERATIONS=4096 FUZZ_JOBS=16 make fuzz` reports `cases=4096
+  valid=4096 errors=0 crashes=0 timeouts=0 invalid=0 failures=0`.
 - **Status: COMPLETED**

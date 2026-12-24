@@ -12,15 +12,26 @@ typedef struct Emit {
   char (*names)[32]; /* persistent per-temp names for one function */
   size_t ntemps;
   unsigned aux_counter;
-  char (*aux_names)[32];
+  char **aux_names;
   size_t aux_count;
   size_t aux_capacity;
   unsigned char *escaped_allocs;
   size_t nescaped;
 } Emit;
 
+static void free_aux_names(Emit *e) {
+  if (!e)
+    return;
+  for (size_t i = 0; i < e->aux_count; i++)
+    free(e->aux_names[i]);
+  free(e->aux_names);
+  e->aux_names = NULL;
+  e->aux_count = 0;
+  e->aux_capacity = 0;
+}
+
 static const char *aux_name(Emit *e, const char *prefix) {
-  char (*grown)[32];
+  char **grown;
   size_t cap;
   char *slot;
   if (e->aux_count == e->aux_capacity) {
@@ -32,8 +43,11 @@ static const char *aux_name(Emit *e, const char *prefix) {
     e->aux_names = grown;
     e->aux_capacity = cap;
   }
-  slot = e->aux_names[e->aux_count++];
+  slot = qcc_malloc_array(32, 1);
+  if (!slot)
+    return NULL;
   snprintf(slot, 32, "%s%u", prefix, e->aux_counter++);
+  e->aux_names[e->aux_count++] = slot;
   return slot;
 }
 
@@ -530,7 +544,7 @@ int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
   for (IrData *d = m->data_first; d; d = d->next) {
     if (emit_data(qm, d) != 0) {
       if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
-      free(e.aux_names);
+      free_aux_names(&e);
       qbe_module_destroy(qm);
       return -1;
     }
@@ -538,18 +552,18 @@ int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
   for (IrFunction *f = m->first; f; f = f->next) {
     if (emit_function(qm, f, placement, &e) != 0) {
       if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
-      free(e.aux_names);
+      free_aux_names(&e);
       qbe_module_destroy(qm);
       return -1;
     }
   }
   if (qbe_print(qm, out) != 0) {
     if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
-    free(e.aux_names);
+    free_aux_names(&e);
     qbe_module_destroy(qm);
     return -1;
   }
-  free(e.aux_names);
+  free_aux_names(&e);
   qbe_module_destroy(qm);
   return 0;
 }
