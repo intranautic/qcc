@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build qcc with ASan/UBSan and run the unit, frontend, negative and e2e suites."""
 
+import glob
 import os
 import shutil
 import subprocess
@@ -43,6 +44,8 @@ def main():
         "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
     })
     with tempfile.TemporaryDirectory(prefix="qcc-sanitize-") as root:
+        asan_log = os.path.join(root, "asan")
+        san_env["ASAN_OPTIONS"] += ":log_path=" + asan_log
         bundled_qbe = os.path.join(BUILD, "qcc-qbe")
         use_bundled = (os.path.isfile(bundled_qbe) and
                        os.access(bundled_qbe, os.X_OK))
@@ -82,7 +85,28 @@ def main():
             run(["cc"] + CFLAGS + [os.path.join(REPO, "tests", name + ".c")] +
                 probe_objects + ["-o", probe])
             print("sanitize: unit %s" % name)
-            run([probe], env=probe_env)
+            try:
+                run([probe], env=probe_env)
+            except RuntimeError:
+                for path in sorted(glob.glob("/tmp/qcc_test_error_capture_*")):
+                    try:
+                        with open(path, "rb") as handle:
+                            sys.stderr.write(
+                                "sanitize: captured %s:\n%s\n" %
+                                (path, handle.read(8192).decode(
+                                    "utf-8", "replace")))
+                    except OSError:
+                        pass
+                for path in sorted(glob.glob(asan_log + ".*")):
+                    try:
+                        with open(path, "rb") as handle:
+                            sys.stderr.write(
+                                "sanitize: sanitizer log %s:\n%s\n" %
+                                (path, handle.read(16384).decode(
+                                    "utf-8", "replace")))
+                    except OSError:
+                        pass
+                raise
 
         build_env = san_env.copy()
         build_env["QCC_BUILD_DIR"] = root
