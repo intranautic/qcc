@@ -1,9 +1,9 @@
 #ifndef OPTIMIZE_H_
 #define OPTIMIZE_H_
 
-#include <stddef.h>
 #include "qcc/cfg.h"
 #include "qcc/llir.h"
+#include <stddef.h>
 
 typedef int (*optpass_t)(IrModule *module);
 
@@ -25,8 +25,7 @@ int opt_registry_init(Optreg *registry);
 void opt_registry_release(Optreg *registry);
 int opt_registry_add(Optreg *registry, const char *name, optpass_t run);
 const OptPass *opt_registry_find(const Optreg *registry, const char *name);
-int opt_registry_run_pass(Optreg *registry, IrModule *module,
-                          const char *name);
+int opt_registry_run_pass(Optreg *registry, IrModule *module, const char *name);
 int opt_registry_run_pass_with(Optreg *registry, IrModule *module,
                                const char *name, OptRunStats *stats);
 int opt_registry_run_pipeline(Optreg *registry, IrModule *module,

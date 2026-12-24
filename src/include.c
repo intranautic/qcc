@@ -19,104 +19,127 @@
 /* Built-in compatibility header used when a program includes
  * <stdatomic.h>; its macros lower directly to qcc atomic builtins. */
 static const char builtin_stdatomic[] =
-  "#ifndef _STDATOMIC_H\n"
-  "#define _STDATOMIC_H\n"
-  "\n"
-  "/* QCC built-in compatible <stdatomic.h>: atomics compile to ordinary\n"
-  "   single-location loads, stores, and compare-exchange loops. */\n"
-  "\n"
-  "typedef enum {\n"
-  "  memory_order_relaxed = 0,\n"
-  "  memory_order_consume = 1,\n"
-  "  memory_order_acquire = 2,\n"
-  "  memory_order_release = 3,\n"
-  "  memory_order_acq_rel = 4,\n"
-  "  memory_order_seq_cst = 5\n"
-  "} memory_order;\n"
-  "\n"
-  "typedef _Atomic _Bool atomic_bool;\n"
-  "typedef _Atomic char atomic_char;\n"
-  "typedef _Atomic signed char atomic_schar;\n"
-  "typedef _Atomic unsigned char atomic_uchar;\n"
-  "typedef _Atomic short atomic_short;\n"
-  "typedef _Atomic unsigned short atomic_ushort;\n"
-  "typedef _Atomic int atomic_int;\n"
-  "typedef _Atomic unsigned int atomic_uint;\n"
-  "typedef _Atomic long atomic_long;\n"
-  "typedef _Atomic unsigned long atomic_ulong;\n"
-  "typedef _Atomic long long atomic_llong;\n"
-  "typedef _Atomic unsigned long long atomic_ullong;\n"
-  "typedef _Atomic unsigned short atomic_char16_t;\n"
-  "typedef _Atomic unsigned int atomic_char32_t;\n"
-  "typedef _Atomic int atomic_wchar_t;\n"
-  "typedef _Atomic signed char atomic_int_least8_t;\n"
-  "typedef _Atomic unsigned char atomic_uint_least8_t;\n"
-  "typedef _Atomic short atomic_int_least16_t;\n"
-  "typedef _Atomic unsigned short atomic_uint_least16_t;\n"
-  "typedef _Atomic int atomic_int_least32_t;\n"
-  "typedef _Atomic unsigned int atomic_uint_least32_t;\n"
-  "typedef _Atomic long atomic_int_least64_t;\n"
-  "typedef _Atomic unsigned long atomic_uint_least64_t;\n"
-  "typedef _Atomic signed char atomic_int_fast8_t;\n"
-  "typedef _Atomic unsigned char atomic_uint_fast8_t;\n"
-  "typedef _Atomic long atomic_int_fast16_t;\n"
-  "typedef _Atomic unsigned long atomic_uint_fast16_t;\n"
-  "typedef _Atomic long atomic_int_fast32_t;\n"
-  "typedef _Atomic unsigned long atomic_uint_fast32_t;\n"
-  "typedef _Atomic long atomic_int_fast64_t;\n"
-  "typedef _Atomic unsigned long atomic_uint_fast64_t;\n"
-  "typedef _Atomic long atomic_intptr_t;\n"
-  "typedef _Atomic unsigned long atomic_uintptr_t;\n"
-  "typedef _Atomic unsigned long atomic_size_t;\n"
-  "typedef _Atomic long atomic_ptrdiff_t;\n"
-  "typedef _Atomic long atomic_intmax_t;\n"
-  "typedef _Atomic unsigned long atomic_uintmax_t;\n"
-  "typedef unsigned char atomic_flag;\n"
-  "\n"
-  "#define ATOMIC_VAR_INIT(VALUE) (VALUE)\n"
-  "#define ATOMIC_FLAG_INIT 0\n"
-  "#define ATOMIC_BOOL_LOCK_FREE 2\n"
-  "#define ATOMIC_CHAR_LOCK_FREE 2\n"
-  "#define ATOMIC_CHAR16_T_LOCK_FREE 2\n"
-  "#define ATOMIC_CHAR32_T_LOCK_FREE 2\n"
-  "#define ATOMIC_WCHAR_T_LOCK_FREE 2\n"
-  "#define ATOMIC_SHORT_LOCK_FREE 2\n"
-  "#define ATOMIC_INT_LOCK_FREE 2\n"
-  "#define ATOMIC_LONG_LOCK_FREE 2\n"
-  "#define ATOMIC_LLONG_LOCK_FREE 2\n"
-  "#define ATOMIC_POINTER_LOCK_FREE 2\n"
-  "\n"
-  "#define atomic_init(PTR, VAL) __qcc_atomic_store((PTR), (VAL))\n"
-  "#define atomic_load(PTR) __qcc_atomic_load((PTR), memory_order_seq_cst)\n"
-  "#define atomic_load_explicit(PTR, MO) __qcc_atomic_load((PTR), (MO))\n"
-  "#define atomic_store(PTR, VAL) __qcc_atomic_store((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_store_explicit(PTR, VAL, MO) __qcc_atomic_store((PTR), (VAL), (MO))\n"
-  "#define atomic_exchange(PTR, VAL) __qcc_atomic_exchange((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_exchange_explicit(PTR, VAL, MO) __qcc_atomic_exchange((PTR), (VAL), (MO))\n"
-  "#define atomic_compare_exchange_strong(PTR, VAL, DES) __qcc_atomic_compare_exchange((PTR), (VAL), (DES), memory_order_seq_cst, memory_order_seq_cst)\n"
-  "#define atomic_compare_exchange_strong_explicit(PTR, VAL, DES, SUC, FAIL) __qcc_atomic_compare_exchange((PTR), (VAL), (DES), (SUC), (FAIL))\n"
-  "#define atomic_compare_exchange_weak(PTR, VAL, DES) __qcc_atomic_compare_exchange((PTR), (VAL), (DES), memory_order_seq_cst, memory_order_seq_cst)\n"
-  "#define atomic_compare_exchange_weak_explicit(PTR, VAL, DES, SUC, FAIL) __qcc_atomic_compare_exchange((PTR), (VAL), (DES), (SUC), (FAIL))\n"
-  "#define atomic_fetch_add(PTR, VAL) __qcc_atomic_fetch_add((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_fetch_add_explicit(PTR, VAL, MO) __qcc_atomic_fetch_add((PTR), (VAL), (MO))\n"
-  "#define atomic_fetch_sub(PTR, VAL) __qcc_atomic_fetch_sub((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_fetch_sub_explicit(PTR, VAL, MO) __qcc_atomic_fetch_sub((PTR), (VAL), (MO))\n"
-  "#define atomic_fetch_or(PTR, VAL) __qcc_atomic_fetch_or((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_fetch_or_explicit(PTR, VAL, MO) __qcc_atomic_fetch_or((PTR), (VAL), (MO))\n"
-  "#define atomic_fetch_xor(PTR, VAL) __qcc_atomic_fetch_xor((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_fetch_xor_explicit(PTR, VAL, MO) __qcc_atomic_fetch_xor((PTR), (VAL), (MO))\n"
-  "#define atomic_fetch_and(PTR, VAL) __qcc_atomic_fetch_and((PTR), (VAL), memory_order_seq_cst)\n"
-  "#define atomic_fetch_and_explicit(PTR, VAL, MO) __qcc_atomic_fetch_and((PTR), (VAL), (MO))\n"
-  "#define atomic_thread_fence(MO) __qcc_atomic_thread_fence((MO))\n"
-  "#define atomic_signal_fence(MO) __qcc_atomic_signal_fence((MO))\n"
-  "#define atomic_is_lock_free(OBJ) __qcc_atomic_is_lock_free((OBJ))\n"
-  "#define atomic_flag_test_and_set(PTR) __qcc_atomic_flag_test_and_set((PTR))\n"
-  "#define atomic_flag_test_and_set_explicit(PTR, MO) __qcc_atomic_flag_test_and_set((PTR))\n"
-  "#define atomic_flag_clear(PTR) __qcc_atomic_flag_clear((PTR))\n"
-  "#define atomic_flag_clear_explicit(PTR, MO) __qcc_atomic_flag_clear((PTR))\n"
-  "#define kill_dependency(Y) (Y)\n"
-  "\n"
-  "#endif\n";
+    "#ifndef _STDATOMIC_H\n"
+    "#define _STDATOMIC_H\n"
+    "\n"
+    "/* QCC built-in compatible <stdatomic.h>: atomics compile to ordinary\n"
+    "   single-location loads, stores, and compare-exchange loops. */\n"
+    "\n"
+    "typedef enum {\n"
+    "  memory_order_relaxed = 0,\n"
+    "  memory_order_consume = 1,\n"
+    "  memory_order_acquire = 2,\n"
+    "  memory_order_release = 3,\n"
+    "  memory_order_acq_rel = 4,\n"
+    "  memory_order_seq_cst = 5\n"
+    "} memory_order;\n"
+    "\n"
+    "typedef _Atomic _Bool atomic_bool;\n"
+    "typedef _Atomic char atomic_char;\n"
+    "typedef _Atomic signed char atomic_schar;\n"
+    "typedef _Atomic unsigned char atomic_uchar;\n"
+    "typedef _Atomic short atomic_short;\n"
+    "typedef _Atomic unsigned short atomic_ushort;\n"
+    "typedef _Atomic int atomic_int;\n"
+    "typedef _Atomic unsigned int atomic_uint;\n"
+    "typedef _Atomic long atomic_long;\n"
+    "typedef _Atomic unsigned long atomic_ulong;\n"
+    "typedef _Atomic long long atomic_llong;\n"
+    "typedef _Atomic unsigned long long atomic_ullong;\n"
+    "typedef _Atomic unsigned short atomic_char16_t;\n"
+    "typedef _Atomic unsigned int atomic_char32_t;\n"
+    "typedef _Atomic int atomic_wchar_t;\n"
+    "typedef _Atomic signed char atomic_int_least8_t;\n"
+    "typedef _Atomic unsigned char atomic_uint_least8_t;\n"
+    "typedef _Atomic short atomic_int_least16_t;\n"
+    "typedef _Atomic unsigned short atomic_uint_least16_t;\n"
+    "typedef _Atomic int atomic_int_least32_t;\n"
+    "typedef _Atomic unsigned int atomic_uint_least32_t;\n"
+    "typedef _Atomic long atomic_int_least64_t;\n"
+    "typedef _Atomic unsigned long atomic_uint_least64_t;\n"
+    "typedef _Atomic signed char atomic_int_fast8_t;\n"
+    "typedef _Atomic unsigned char atomic_uint_fast8_t;\n"
+    "typedef _Atomic long atomic_int_fast16_t;\n"
+    "typedef _Atomic unsigned long atomic_uint_fast16_t;\n"
+    "typedef _Atomic long atomic_int_fast32_t;\n"
+    "typedef _Atomic unsigned long atomic_uint_fast32_t;\n"
+    "typedef _Atomic long atomic_int_fast64_t;\n"
+    "typedef _Atomic unsigned long atomic_uint_fast64_t;\n"
+    "typedef _Atomic long atomic_intptr_t;\n"
+    "typedef _Atomic unsigned long atomic_uintptr_t;\n"
+    "typedef _Atomic unsigned long atomic_size_t;\n"
+    "typedef _Atomic long atomic_ptrdiff_t;\n"
+    "typedef _Atomic long atomic_intmax_t;\n"
+    "typedef _Atomic unsigned long atomic_uintmax_t;\n"
+    "typedef unsigned char atomic_flag;\n"
+    "\n"
+    "#define ATOMIC_VAR_INIT(VALUE) (VALUE)\n"
+    "#define ATOMIC_FLAG_INIT 0\n"
+    "#define ATOMIC_BOOL_LOCK_FREE 2\n"
+    "#define ATOMIC_CHAR_LOCK_FREE 2\n"
+    "#define ATOMIC_CHAR16_T_LOCK_FREE 2\n"
+    "#define ATOMIC_CHAR32_T_LOCK_FREE 2\n"
+    "#define ATOMIC_WCHAR_T_LOCK_FREE 2\n"
+    "#define ATOMIC_SHORT_LOCK_FREE 2\n"
+    "#define ATOMIC_INT_LOCK_FREE 2\n"
+    "#define ATOMIC_LONG_LOCK_FREE 2\n"
+    "#define ATOMIC_LLONG_LOCK_FREE 2\n"
+    "#define ATOMIC_POINTER_LOCK_FREE 2\n"
+    "\n"
+    "#define atomic_init(PTR, VAL) __qcc_atomic_store((PTR), (VAL))\n"
+    "#define atomic_load(PTR) __qcc_atomic_load((PTR), memory_order_seq_cst)\n"
+    "#define atomic_load_explicit(PTR, MO) __qcc_atomic_load((PTR), (MO))\n"
+    "#define atomic_store(PTR, VAL) __qcc_atomic_store((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_store_explicit(PTR, VAL, MO) __qcc_atomic_store((PTR), "
+    "(VAL), (MO))\n"
+    "#define atomic_exchange(PTR, VAL) __qcc_atomic_exchange((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_exchange_explicit(PTR, VAL, MO) "
+    "__qcc_atomic_exchange((PTR), (VAL), (MO))\n"
+    "#define atomic_compare_exchange_strong(PTR, VAL, DES) "
+    "__qcc_atomic_compare_exchange((PTR), (VAL), (DES), memory_order_seq_cst, "
+    "memory_order_seq_cst)\n"
+    "#define atomic_compare_exchange_strong_explicit(PTR, VAL, DES, SUC, FAIL) "
+    "__qcc_atomic_compare_exchange((PTR), (VAL), (DES), (SUC), (FAIL))\n"
+    "#define atomic_compare_exchange_weak(PTR, VAL, DES) "
+    "__qcc_atomic_compare_exchange((PTR), (VAL), (DES), memory_order_seq_cst, "
+    "memory_order_seq_cst)\n"
+    "#define atomic_compare_exchange_weak_explicit(PTR, VAL, DES, SUC, FAIL) "
+    "__qcc_atomic_compare_exchange((PTR), (VAL), (DES), (SUC), (FAIL))\n"
+    "#define atomic_fetch_add(PTR, VAL) __qcc_atomic_fetch_add((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_fetch_add_explicit(PTR, VAL, MO) "
+    "__qcc_atomic_fetch_add((PTR), (VAL), (MO))\n"
+    "#define atomic_fetch_sub(PTR, VAL) __qcc_atomic_fetch_sub((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_fetch_sub_explicit(PTR, VAL, MO) "
+    "__qcc_atomic_fetch_sub((PTR), (VAL), (MO))\n"
+    "#define atomic_fetch_or(PTR, VAL) __qcc_atomic_fetch_or((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_fetch_or_explicit(PTR, VAL, MO) "
+    "__qcc_atomic_fetch_or((PTR), (VAL), (MO))\n"
+    "#define atomic_fetch_xor(PTR, VAL) __qcc_atomic_fetch_xor((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_fetch_xor_explicit(PTR, VAL, MO) "
+    "__qcc_atomic_fetch_xor((PTR), (VAL), (MO))\n"
+    "#define atomic_fetch_and(PTR, VAL) __qcc_atomic_fetch_and((PTR), (VAL), "
+    "memory_order_seq_cst)\n"
+    "#define atomic_fetch_and_explicit(PTR, VAL, MO) "
+    "__qcc_atomic_fetch_and((PTR), (VAL), (MO))\n"
+    "#define atomic_thread_fence(MO) __qcc_atomic_thread_fence((MO))\n"
+    "#define atomic_signal_fence(MO) __qcc_atomic_signal_fence((MO))\n"
+    "#define atomic_is_lock_free(OBJ) __qcc_atomic_is_lock_free((OBJ))\n"
+    "#define atomic_flag_test_and_set(PTR) "
+    "__qcc_atomic_flag_test_and_set((PTR))\n"
+    "#define atomic_flag_test_and_set_explicit(PTR, MO) "
+    "__qcc_atomic_flag_test_and_set((PTR))\n"
+    "#define atomic_flag_clear(PTR) __qcc_atomic_flag_clear((PTR))\n"
+    "#define atomic_flag_clear_explicit(PTR, MO) "
+    "__qcc_atomic_flag_clear((PTR))\n"
+    "#define kill_dependency(Y) (Y)\n"
+    "\n"
+    "#endif\n";
 
 /* The conditional-group state lives in directive.c; this task's file
    list is closed, so the hooks are declared here, like the driver in
@@ -124,7 +147,7 @@ static const char builtin_stdatomic[] =
    state (source->line_delta, 6.10.4p4): a fresh header starts at 0 and
    the includer keeps its own. */
 extern bool conditional_active(void);
-extern int conditional_balance(Source* source, size_t base);
+extern int conditional_balance(Source *source, size_t base);
 extern size_t conditional_depth(void);
 
 /* the include stack of 6.10.2p4 (64 levels, like the cond stack) */
@@ -135,7 +158,7 @@ extern size_t conditional_depth(void);
  * the use-site locations: every token copied since `first` reports its
  * line shifted by `delta`.  Mirrors the driver in preprocess.c.
  */
-static void apply_line_delta(PpTokenList* out, size_t first, int delta) {
+static void apply_line_delta(PpTokenList *out, size_t first, int delta) {
   if (delta == 0)
     return;
   for (size_t k = first; k < out->count; ++k) {
@@ -151,18 +174,18 @@ static void apply_line_delta(PpTokenList* out, size_t first, int delta) {
  * token stream being spliced.
  */
 typedef struct OriginEntry {
-  Source* marker;
-  struct include_pending* record;
+  Source *marker;
+  struct include_pending *record;
   int anchored;
   int consumed;
 } OriginEntry;
 
 typedef struct OriginMap {
-  OriginEntry* entries;
+  OriginEntry *entries;
   size_t capacity;
 } OriginMap;
 
-static size_t origin_hash(const Source* marker) {
+static size_t origin_hash(const Source *marker) {
   uintptr_t x = (uintptr_t)marker;
   x ^= x >> 4;
   x *= (uintptr_t)2654435761u;
@@ -170,7 +193,7 @@ static size_t origin_hash(const Source* marker) {
   return (size_t)x;
 }
 
-static int origin_map_init(OriginMap* map, size_t records) {
+static int origin_map_init(OriginMap *map, size_t records) {
   size_t capacity = 16;
   while (capacity < records * 2 + 1)
     capacity <<= 1;
@@ -181,13 +204,13 @@ static int origin_map_init(OriginMap* map, size_t records) {
   return 0;
 }
 
-static void origin_map_destroy(OriginMap* map) {
+static void origin_map_destroy(OriginMap *map) {
   free(map->entries);
   map->entries = NULL;
   map->capacity = 0;
 }
 
-static OriginEntry* origin_map_find(OriginMap* map, const Source* marker) {
+static OriginEntry *origin_map_find(OriginMap *map, const Source *marker) {
   size_t mask = map->capacity - 1;
   size_t index = origin_hash(marker) & mask;
   while (map->entries[index].record) {
@@ -198,7 +221,7 @@ static OriginEntry* origin_map_find(OriginMap* map, const Source* marker) {
   return NULL;
 }
 
-static void origin_map_insert(OriginMap* map, struct include_pending* record) {
+static void origin_map_insert(OriginMap *map, struct include_pending *record) {
   size_t mask = map->capacity - 1;
   size_t index = origin_hash(record->marker) & mask;
   while (map->entries[index].record) {
@@ -220,17 +243,17 @@ static void origin_map_insert(OriginMap* map, struct include_pending* record) {
  * enclosing stream.  Returns 0 on success, a positive status after a
  * located diagnostic and -1 on a programming error.
  */
-static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
+static int splice_pending_into(Lexer *lexer, Token ***items, size_t *count) {
   bool spliced = true;
   while (spliced) {
     size_t records = 0;
     size_t extra = 0;
     size_t anchored = 0;
-    OriginMap map = { NULL, 0 };
-    struct include_pending* record;
-    struct include_pending** link;
-    Token* err_at = NULL;
-    Token** merged;
+    OriginMap map = {NULL, 0};
+    struct include_pending *record;
+    struct include_pending **link;
+    Token *err_at = NULL;
+    Token **merged;
     size_t out = 0;
 
     spliced = false;
@@ -240,12 +263,12 @@ static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
       break;
     if (origin_map_init(&map, records) != 0)
       return source_error(lexer->pp_source, 1, 1,
-        "out of memory while splicing includes");
+                          "out of memory while splicing includes");
     for (record = lexer->pending; record; record = record->next)
       origin_map_insert(&map, record);
 
     for (size_t k = 0; k < *count; ++k) {
-      OriginEntry* entry = origin_map_find(&map, (*items)[k]->origin);
+      OriginEntry *entry = origin_map_find(&map, (*items)[k]->origin);
       if (!entry || entry->anchored)
         continue;
       entry->anchored = 1;
@@ -263,14 +286,14 @@ static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
     if (!merged) {
       origin_map_destroy(&map);
       return pp_located_error(lexer->pp_source, err_at,
-        "out of memory while splicing includes");
+                              "out of memory while splicing includes");
     }
     for (size_t k = 0; k < *count; ++k) {
-      OriginEntry* entry = origin_map_find(&map, (*items)[k]->origin);
+      OriginEntry *entry = origin_map_find(&map, (*items)[k]->origin);
       if (entry && entry->anchored && !entry->consumed) {
         if (entry->record->count)
           memcpy(merged + out, entry->record->items,
-            entry->record->count * sizeof *merged);
+                 entry->record->count * sizeof *merged);
         out += entry->record->count;
         entry->consumed = 1;
       }
@@ -282,7 +305,7 @@ static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
 
     link = &lexer->pending;
     while (*link) {
-      OriginEntry* entry;
+      OriginEntry *entry;
       record = *link;
       entry = origin_map_find(&map, record->marker);
       if (entry && entry->consumed) {
@@ -299,7 +322,7 @@ static int splice_pending_into(Lexer* lexer, Token*** items, size_t* count) {
   return 0;
 }
 
-int include_splice(Lexer* lexer) {
+int include_splice(Lexer *lexer) {
   if (!lexer)
     return -1;
   return splice_pending_into(lexer, &lexer->pp_tokens, &lexer->pp_count);
@@ -307,12 +330,12 @@ int include_splice(Lexer* lexer) {
 
 /* Try each directory in order; on success the opened header and its owned
    path are returned, while *oom records a path allocation failure. */
-static Source* open_in_dirs(char* const* dirs, size_t count,
-  const char* filename, char** path_out, int* oom) {
+static Source *open_in_dirs(char *const *dirs, size_t count,
+                            const char *filename, char **path_out, int *oom) {
   for (size_t i = 0; i < count; i++) {
-    const char* dir = dirs[i];
-    char* path;
-    Source* header;
+    const char *dir = dirs[i];
+    char *path;
+    Source *header;
     if (!dir || !*dir)
       continue;
     path = path_join(dir, filename);
@@ -330,8 +353,8 @@ static Source* open_in_dirs(char* const* dirs, size_t count,
   return NULL;
 }
 
-int include_process(Lexer* lexer, Source* includer, const Token* directive,
-  const char* filename, int angled) {
+int include_process(Lexer *lexer, Source *includer, const Token *directive,
+                    const char *filename, int angled) {
   if (!lexer || !includer || !directive || !filename)
     return -1;
 
@@ -342,13 +365,13 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
      then -iquote, -I, -isystem, standard system directories (unless
      -nostdinc), and finally -idirafter.  The winning path is owned by the
      lexer until its teardown, after every Source that borrowed it is gone. */
-  Source* header = NULL;
-  char* path = NULL;
+  Source *header = NULL;
+  char *path = NULL;
   if (!angled) {
     path = source_resolve_quoted(includer->path, filename);
     if (!path)
       return pp_located_error(includer, directive,
-        "out of memory while including");
+                              "out of memory while including");
     header = source_create(path);
     if (!header) {
       free(path);
@@ -360,9 +383,9 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
     path = strdup("<qcc>/stdatomic.h");
     if (!path)
       return pp_located_error(includer, directive,
-        "out of memory while including");
+                              "out of memory while including");
     header = source_create_memory(path, builtin_stdatomic,
-      sizeof builtin_stdatomic - 1);
+                                  sizeof builtin_stdatomic - 1);
   }
 
   if (!header && filename &&
@@ -373,50 +396,50 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
     path = strdup("<qcc>/intrinsics.h");
     if (!path)
       return pp_located_error(includer, directive,
-        "out of memory while including");
+                              "out of memory while including");
     header = source_create_memory(path, "\n", 1);
   }
 
   if (!header && lexer->config) {
-    const Config* config = lexer->config;
+    const Config *config = lexer->config;
     int oom = 0;
 
     if (!angled)
-      header = open_in_dirs(config->quote_paths, config->quote_count,
-        filename, &path, &oom);
+      header = open_in_dirs(config->quote_paths, config->quote_count, filename,
+                            &path, &oom);
     if (!header && !oom)
       header = open_in_dirs(config->include_paths, config->include_count,
-        filename, &path, &oom);
+                            filename, &path, &oom);
     if (!header && !oom)
       header = open_in_dirs(config->isystem_paths, config->isystem_count,
-        filename, &path, &oom);
+                            filename, &path, &oom);
     if (!header && !oom && !config->no_std_inc)
-      header = open_in_dirs(config->system_include_paths,
-        config->system_include_count, filename, &path, &oom);
+      header =
+          open_in_dirs(config->system_include_paths,
+                       config->system_include_count, filename, &path, &oom);
     if (!header && !oom)
       header = open_in_dirs(config->idirafter_paths, config->idirafter_count,
-        filename, &path, &oom);
+                            filename, &path, &oom);
     if (oom)
       return pp_located_error(includer, directive,
-        "out of memory while including");
+                              "out of memory while including");
   }
 
   if (!header)
-    return pp_located_error(includer, directive,
-      "cannot find include file");
+    return pp_located_error(includer, directive, "cannot find include file");
 
   if (list_fpush(&lexer->include_paths, path) != 0) {
     free(path);
     source_destroy(header);
     return pp_located_error(includer, directive,
-      "out of memory while including");
+                            "out of memory while including");
   }
   /* the lexer owns the header: sources outlive the tokens that borrow
      them, so exactly one owner frees it in lexer_destroy */
   if (lexer_register(lexer, header) != 0) {
     source_destroy(header);
     return pp_located_error(includer, directive,
-      "out of memory while including");
+                            "out of memory while including");
   }
 
   ++lexer->include_depth;
@@ -424,11 +447,11 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
   /* the header is scanned and preprocessed on the same lexer fields:
      eval_condition bounds #if at pp_count and handle_line reads
      pp_count, so both must look at the header scan while it runs */
-  Token** saved_tokens = lexer->pp_tokens;
+  Token **saved_tokens = lexer->pp_tokens;
   size_t saved_count = lexer->pp_count;
   size_t saved_capacity = lexer->pp_capacity;
   size_t saved_index = lexer->pp_index;
-  Source* saved_source = lexer->pp_source;
+  Source *saved_source = lexer->pp_source;
   lexer->pp_tokens = NULL;
   lexer->pp_count = 0;
   lexer->pp_capacity = 0;
@@ -438,24 +461,24 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
   size_t saved_cond_depth = conditional_depth();
 
   int status = lexer_scan_pp(lexer, header);
-  PpTokenList out = { NULL, 0, 0 };
+  PpTokenList out = {NULL, 0, 0};
 
   if (status == 0) {
     /* mirrors preprocess_run line by line, without clearing the macro
        table: macro state flows between the includer and the header, and
        nested #include recurses through directive_handle */
-    Token** toks = lexer->pp_tokens;
+    Token **toks = lexer->pp_tokens;
     size_t count = lexer->pp_count;
 
     for (size_t i = 0; i < count;) {
-      const Token* tok = toks[i];
+      const Token *tok = toks[i];
       if (tok->kind == TOKEN_PP_NEWLINE) {
         size_t first = out.count;
-        Token* copy = macro_token_clone(tok);
+        Token *copy = macro_token_clone(tok);
         if (!copy || pp_token_list_push(&out, copy) != 0) {
           token_destroy(copy);
           status = pp_located_error(header, tok,
-            "out of memory while preprocessing");
+                                    "out of memory while preprocessing");
           break;
         }
         apply_line_delta(&out, first, header->line_delta);
@@ -474,18 +497,18 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
         status = directive_handle(lexer, header, toks, i, end);
         if (status == -1)
           status = pp_located_error(header, tok,
-            "out of memory while preprocessing");
+                                    "out of memory while preprocessing");
         if (status != 0)
           break;
         /* the newline of a directive line is kept, so lines stay
            separated; the clone picks up the origin include_process
            records its header under */
         if (end < count) {
-          Token* copy = macro_token_clone(toks[end]);
+          Token *copy = macro_token_clone(toks[end]);
           if (!copy || pp_token_list_push(&out, copy) != 0) {
             token_destroy(copy);
             status = pp_located_error(header, tok,
-              "out of memory while preprocessing");
+                                      "out of memory while preprocessing");
             break;
           }
           apply_line_delta(&out, out.count - 1, delta);
@@ -496,11 +519,11 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
            only its newline is kept, so lines stay separated (6.10.1p6) */
         if (end < count) {
           size_t first = out.count;
-          Token* copy = macro_token_clone(toks[end]);
+          Token *copy = macro_token_clone(toks[end]);
           if (!copy || pp_token_list_push(&out, copy) != 0) {
             token_destroy(copy);
             status = pp_located_error(header, tok,
-              "out of memory while preprocessing");
+                                      "out of memory while preprocessing");
             break;
           }
           apply_line_delta(&out, first, header->line_delta);
@@ -509,11 +532,11 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
       } else {
         size_t first = out.count;
         size_t next = i;
-        int expanded = expand_range(lexer, toks, i, count, NULL, &out, &next, 0,
-          NULL);
+        int expanded =
+            expand_range(lexer, toks, i, count, NULL, &out, &next, 0, NULL);
         if (expanded == -1) {
           status = pp_located_error(header, tok,
-            "out of memory while expanding macros");
+                                    "out of memory while expanding macros");
           break;
         }
         if (expanded > 0) {
@@ -560,10 +583,11 @@ int include_process(Lexer* lexer, Source* includer, const Token* directive,
   /* record the header stream: the enclosing driver marks the newline of
      the directive line with this header's origin, and include_splice
      replaces that newline with `out` followed by the newline itself */
-  struct include_pending* record = malloc(sizeof *record);
+  struct include_pending *record = malloc(sizeof *record);
   if (!record) {
     pp_token_list_destroy(&out);
-    return pp_located_error(includer, directive, "out of memory while including");
+    return pp_located_error(includer, directive,
+                            "out of memory while including");
   }
   record->marker = header;
   record->items = out.items;

@@ -81,12 +81,12 @@ int main(void) {
     config_release(config);
   }
 
-  /* an empty command line is a usage error */
+  /* an empty command line requests the short help dialog */
   {
     char* argv[] = {(char*)"qcc"};
     Config* config = parse(argv, 1);
 
-    assert(config->status == CONFIG_USAGE_ERROR);
+    assert(config->status == CONFIG_HELP_SHORT);
     config_release(config);
   }
 
@@ -99,7 +99,7 @@ int main(void) {
     config_release(config);
   }
 
-  /* --help and -h request help */
+  /* --help and -h request separate help dialogs */
   {
     char* argv[] = {(char*)"qcc", (char*)"--help"};
     Config* config = parse(argv, 2);
@@ -111,7 +111,7 @@ int main(void) {
     char* argv[] = {(char*)"qcc", (char*)"-h"};
     Config* config = parse(argv, 2);
 
-    assert(config->status == CONFIG_HELP);
+    assert(config->status == CONFIG_HELP_SHORT);
     config_release(config);
   }
 
@@ -157,7 +157,42 @@ int main(void) {
     char* argv[] = {(char*)"qcc", (char*)"a.c", (char*)"-h"};
     Config* config = parse(argv, 3);
 
-    assert(config->status == CONFIG_HELP);
+    assert(config->status == CONFIG_HELP_SHORT);
+    config_release(config);
+  }
+
+  /* -j selects process-level parallel compilation jobs */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-j", (char*)"8", (char*)"a.c"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_OK);
+    assert(config->jobs == 8);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-j4", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->jobs == 4);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"--jobs=3", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK);
+    assert(config->jobs == 3);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-j", (char*)"0", (char*)"a.c"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-j", (char*)"x", (char*)"a.c"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_USAGE_ERROR);
     config_release(config);
   }
 

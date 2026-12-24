@@ -11,8 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "qcc/literal.h"
 #include "qcc/lexer.h"
+#include "qcc/literal.h"
 #include "qcc/preprocess.h"
 #include "qcc/token.h"
 
@@ -21,9 +21,7 @@ static int literal_is_hex(char c) {
          (c >= 'A' && c <= 'F');
 }
 
-static int literal_is_octal(char c) {
-  return c >= '0' && c <= '7';
-}
+static int literal_is_octal(char c) { return c >= '0' && c <= '7'; }
 
 /*
  * Inspect one string or character literal spelling (C99 6.4.4.3-6.4.4.5).
@@ -33,8 +31,8 @@ static int literal_is_octal(char c) {
  * (L'...'), a universal character name (\u, \U) or an escape the C99 grammar
  * does not define -- reports `unsupported literal form`.
  */
-static const char* literal_problem(const Token* tok) {
-  const char* s = tok->spelling;
+static const char *literal_problem(const Token *tok) {
+  const char *s = tok->spelling;
   size_t n = s ? strlen(s) : 0;
 
   /* The scanner rejects unterminated literals, so quotes always pair up. */
@@ -82,12 +80,22 @@ static const char* literal_problem(const Token* tok) {
       continue;
     }
     switch (s[j]) {
-      case '\'': case '"': case '?': case '\\':
-      case 'a': case 'b': case 'e': case 'f': case 'n': case 'r': case 't': case 'v':
-        i = j + 1;
-        continue;
-      default:
-        return "unsupported literal form";
+    case '\'':
+    case '"':
+    case '?':
+    case '\\':
+    case 'a':
+    case 'b':
+    case 'e':
+    case 'f':
+    case 'n':
+    case 'r':
+    case 't':
+    case 'v':
+      i = j + 1;
+      continue;
+    default:
+      return "unsupported literal form";
     }
   }
   return NULL;
@@ -98,7 +106,7 @@ static const char* literal_problem(const Token* tok) {
  * first literal's spelling, keeping one closing quote.  Consumes nothing;
  * the caller destroys the member.  Returns 0, or -1 when out of memory.
  */
-static int literal_append(Token* first, const Token* member) {
+static int literal_append(Token *first, const Token *member) {
   size_t fpref = (first->spelling[0] == 'L') ? 1 : 0;
   size_t mpref = (member->spelling[0] == 'L') ? 1 : 0;
   size_t fstart = fpref + 1;
@@ -109,7 +117,7 @@ static int literal_append(Token* first, const Token* member) {
   size_t mcontent = mlen > mstart + 1 ? mlen - mstart - 1 : 0;
   int wide = fpref || mpref;
   size_t total = (wide ? 1 : 0) + 2 + fcontent + mcontent + 1;
-  char* grown = malloc(total);
+  char *grown = malloc(total);
   size_t w = 0;
   if (!grown)
     return -1;
@@ -145,9 +153,9 @@ static int literal_append(Token* first, const Token* member) {
  * Diagnoses an unsupported member through `source`.  Returns 0, a
  * positive diagnostic status, or -1.
  */
-static int literal_run(Token* first, Token** toks, size_t count, size_t* i,
-                       Source* source) {
-  const char* problem = literal_problem(first);
+static int literal_run(Token *first, Token **toks, size_t count, size_t *i,
+                       Source *source) {
+  const char *problem = literal_problem(first);
   if (problem)
     return pp_located_error(source, first, problem);
 
@@ -174,7 +182,7 @@ static int literal_run(Token* first, Token** toks, size_t count, size_t* i,
   return 0;
 }
 
-int literal_convert(Token** toks, size_t count, Source* source) {
+int literal_convert(Token **toks, size_t count, Source *source) {
   if (!toks)
     return -1;
 
@@ -182,7 +190,7 @@ int literal_convert(Token** toks, size_t count, Source* source) {
   size_t i = 0;
   int status = 0;
   while (i < count) {
-    Token* tok = toks[i];
+    Token *tok = toks[i];
     if (!tok) {
       /* an absorbed member leaves a hole; it is skipped, not copied */
       ++i;
@@ -195,7 +203,7 @@ int literal_convert(Token** toks, size_t count, Source* source) {
       if (status != 0)
         break;
     } else if (tok->kind == TOKEN_PP_CHARACTER) {
-      const char* problem = literal_problem(tok);
+      const char *problem = literal_problem(tok);
       if (problem) {
         status = pp_located_error(source, tok, problem);
         break;
@@ -219,7 +227,7 @@ int literal_convert(Token** toks, size_t count, Source* source) {
   {
     size_t out = 0;
     for (size_t k = 0; k < count; ++k) {
-      Token* tok = toks[k];
+      Token *tok = toks[k];
       if (!tok)
         continue;
       toks[k] = NULL;
@@ -267,43 +275,65 @@ int literal_decode_char(const char *spelling, int64_t *out) {
         return LITERAL_ERR_ESCAPE;
       e = *s++;
       switch (e) {
-        case 'n': ch = '\n'; break;
-        case 't': ch = '\t'; break;
-        case 'r': ch = '\r'; break;
-        case 'v': ch = '\v'; break;
-        case 'f': ch = '\f'; break;
-        case 'a': ch = '\a'; break;
-        case 'b': ch = '\b'; break;
-        case '\\': ch = '\\'; break;
-        case '\'': ch = '\''; break;
-        case '"': ch = '"'; break;
-        case '?': ch = '?'; break;
-        case 'x': {
-          int digit;
-          int any = 0;
-          ch = 0;
-          while ((digit = literal_hex_value((unsigned char)*s)) >= 0) {
-            ch = (ch << 4) | (unsigned long)digit;
-            any = 1;
-            s++;
-          }
-          if (!any)
-            return LITERAL_ERR_ESCAPE;
-          break;
+      case 'n':
+        ch = '\n';
+        break;
+      case 't':
+        ch = '\t';
+        break;
+      case 'r':
+        ch = '\r';
+        break;
+      case 'v':
+        ch = '\v';
+        break;
+      case 'f':
+        ch = '\f';
+        break;
+      case 'a':
+        ch = '\a';
+        break;
+      case 'b':
+        ch = '\b';
+        break;
+      case '\\':
+        ch = '\\';
+        break;
+      case '\'':
+        ch = '\'';
+        break;
+      case '"':
+        ch = '"';
+        break;
+      case '?':
+        ch = '?';
+        break;
+      case 'x': {
+        int digit;
+        int any = 0;
+        ch = 0;
+        while ((digit = literal_hex_value((unsigned char)*s)) >= 0) {
+          ch = (ch << 4) | (unsigned long)digit;
+          any = 1;
+          s++;
         }
-        default:
-          if (e >= '0' && e <= '7') {
-            int digits = 1;
-            ch = (unsigned long)(e - '0');
-            while (digits < 3 && *s >= '0' && *s <= '7') {
-              ch = (ch << 3) | (unsigned long)(*s - '0');
-              s++;
-              digits++;
-            }
-          } else {
-            return LITERAL_ERR_ESCAPE;
+        if (!any)
+          return LITERAL_ERR_ESCAPE;
+        break;
+      }
+      default:
+        if (e >= '0' && e <= '7') {
+          int digits = 1;
+          ch = (unsigned long)(e - '0');
+          while (digits < 3 && *s >= '0' && *s <= '7') {
+            ch = (ch << 3) | (unsigned long)(*s - '0');
+            s++;
+            digits++;
           }
-          break;
+        } else {
+          return LITERAL_ERR_ESCAPE;
+        }
+        break;
       }
     } else {
       ch = (unsigned char)*s;
@@ -361,66 +391,90 @@ int literal_decode_string(const char *spelling, DecodedString *out) {
       }
       e = *s++;
       switch (e) {
-        case 'n': cp = '\n'; break;
-        case 't': cp = '\t'; break;
-        case 'r': cp = '\r'; break;
-        case 'v': cp = '\v'; break;
-        case 'f': cp = '\f'; break;
-        case 'a': cp = '\a'; break;
-        case 'b': cp = '\b'; break;
-        case 'e': cp = 27; break;
-        case '\\': cp = '\\'; break;
-        case '\'': cp = '\''; break;
-        case '"': cp = '"'; break;
-        case '?': cp = '?'; break;
-        case 'x': {
-          int digit;
-          int any = 0;
-          cp = 0;
-          while ((digit = literal_hex_value((unsigned char)*s)) >= 0) {
-            cp = (cp << 4) | (unsigned long)digit;
-            any = 1;
+      case 'n':
+        cp = '\n';
+        break;
+      case 't':
+        cp = '\t';
+        break;
+      case 'r':
+        cp = '\r';
+        break;
+      case 'v':
+        cp = '\v';
+        break;
+      case 'f':
+        cp = '\f';
+        break;
+      case 'a':
+        cp = '\a';
+        break;
+      case 'b':
+        cp = '\b';
+        break;
+      case 'e':
+        cp = 27;
+        break;
+      case '\\':
+        cp = '\\';
+        break;
+      case '\'':
+        cp = '\'';
+        break;
+      case '"':
+        cp = '"';
+        break;
+      case '?':
+        cp = '?';
+        break;
+      case 'x': {
+        int digit;
+        int any = 0;
+        cp = 0;
+        while ((digit = literal_hex_value((unsigned char)*s)) >= 0) {
+          cp = (cp << 4) | (unsigned long)digit;
+          any = 1;
+          s++;
+        }
+        if (!any) {
+          free(data);
+          return LITERAL_ERR_ESCAPE;
+        }
+        break;
+      }
+      case 'u':
+      case 'U': {
+        int width = e == 'u' ? 4 : 8;
+        if (!wide) {
+          free(data);
+          return LITERAL_ERR_INVALID;
+        }
+        cp = 0;
+        for (int k = 0; k < width; ++k) {
+          int digit = literal_hex_value((unsigned char)s[k]);
+          if (digit < 0) {
+            free(data);
+            return LITERAL_ERR_ESCAPE;
+          }
+          cp = (cp << 4) | (unsigned long)digit;
+        }
+        s += width;
+        break;
+      }
+      default:
+        if (e >= '0' && e <= '7') {
+          int digits = 1;
+          cp = (unsigned long)(e - '0');
+          while (digits < 3 && *s >= '0' && *s <= '7') {
+            cp = (cp << 3) | (unsigned long)(*s - '0');
             s++;
+            digits++;
           }
-          if (!any) {
-            free(data);
-            return LITERAL_ERR_ESCAPE;
-          }
-          break;
+        } else {
+          free(data);
+          return LITERAL_ERR_ESCAPE;
         }
-        case 'u':
-        case 'U': {
-          int width = e == 'u' ? 4 : 8;
-          if (!wide) {
-            free(data);
-            return LITERAL_ERR_INVALID;
-          }
-          cp = 0;
-          for (int k = 0; k < width; ++k) {
-            int digit = literal_hex_value((unsigned char)s[k]);
-            if (digit < 0) {
-              free(data);
-              return LITERAL_ERR_ESCAPE;
-            }
-            cp = (cp << 4) | (unsigned long)digit;
-          }
-          s += width;
-          break;
-        }
-        default:
-          if (e >= '0' && e <= '7') {
-            int digits = 1;
-            cp = (unsigned long)(e - '0');
-            while (digits < 3 && *s >= '0' && *s <= '7') {
-              cp = (cp << 3) | (unsigned long)(*s - '0');
-              s++;
-              digits++;
-            }
-          } else {
-            free(data);
-            return LITERAL_ERR_ESCAPE;
-          }
-          break;
+        break;
       }
     } else if (wide) {
       cp = (unsigned char)*s;
@@ -502,8 +556,7 @@ int literal_parse_int(const char *s, LiteralIntInfo *out) {
     char c = *p;
     if (c >= '0' && c <= '9')
       d = c - '0';
-    else if (base == 16 && ((c >= 'a' && c <= 'f') ||
-             (c >= 'A' && c <= 'F')))
+    else if (base == 16 && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
       d = (c | 32) - 'a' + 10;
     else
       break;
@@ -550,7 +603,7 @@ int literal_parse_int(const char *s, LiteralIntInfo *out) {
 }
 
 int literal_classify_float_spelling(const char *s, int *is_float,
-  int *is_long) {
+                                    int *is_long) {
   size_t i = 0;
   int is_hex;
   int dot = 0, exp = 0;
@@ -559,41 +612,53 @@ int literal_classify_float_spelling(const char *s, int *is_float,
   is_hex = s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
   if (is_hex) {
     i = 2;
-    while (literal_is_hex(s[i])) i++;
+    while (literal_is_hex(s[i]))
+      i++;
     if (s[i] == '.') {
       dot = 1;
       i++;
-      while (literal_is_hex(s[i])) i++;
+      while (literal_is_hex(s[i]))
+        i++;
     }
     if (s[i] == 'p' || s[i] == 'P') {
       exp = 1;
       i++;
-      if (s[i] == '+' || s[i] == '-') i++;
-      while (s[i] >= '0' && s[i] <= '9') i++;
+      if (s[i] == '+' || s[i] == '-')
+        i++;
+      while (s[i] >= '0' && s[i] <= '9')
+        i++;
     }
   } else {
-    while (s[i] >= '0' && s[i] <= '9') i++;
+    while (s[i] >= '0' && s[i] <= '9')
+      i++;
     if (s[i] == '.') {
       dot = 1;
       i++;
-      while (s[i] >= '0' && s[i] <= '9') i++;
+      while (s[i] >= '0' && s[i] <= '9')
+        i++;
     }
     if (s[i] == 'e' || s[i] == 'E') {
       exp = 1;
       i++;
-      if (s[i] == '+' || s[i] == '-') i++;
-      while (s[i] >= '0' && s[i] <= '9') i++;
+      if (s[i] == '+' || s[i] == '-')
+        i++;
+      while (s[i] >= '0' && s[i] <= '9')
+        i++;
     }
   }
   if (!dot && !exp)
     return 0;
-  if (is_float) *is_float = 0;
-  if (is_long) *is_long = 0;
+  if (is_float)
+    *is_float = 0;
+  if (is_long)
+    *is_long = 0;
   if (s[i] == 'f' || s[i] == 'F') {
-    if (is_float) *is_float = 1;
+    if (is_float)
+      *is_float = 1;
     i++;
   } else if (s[i] == 'l' || s[i] == 'L') {
-    if (is_long) *is_long = 1;
+    if (is_long)
+      *is_long = 1;
     i++;
   }
   return s[i] == '\0' ? 1 : -1;
@@ -680,7 +745,7 @@ static int const_fail(const Node **bad, const Node *node) {
 }
 
 static int const_convert(ConstValue *v, const Type *src, const Type *dst,
-  unsigned flags, const Node **bad, const Node *at) {
+                         unsigned flags, const Node **bad, const Node *at) {
   if (!dst || (dst->kind & TYPE_VOID))
     return const_fail(bad, at);
   if (!src)
@@ -705,8 +770,7 @@ static int const_convert(ConstValue *v, const Type *src, const Type *dst,
       v->type = dst;
       return 1;
     }
-    if (!(v->d >= -9223372036854775808.0 &&
-          v->d < 9223372036854775808.0))
+    if (!(v->d >= -9223372036854775808.0 && v->d < 9223372036854775808.0))
       return const_fail(bad, at);
     v->i = const_normalize_int(dst, (uint64_t)(int64_t)v->d);
     v->is_float = 0;
@@ -735,7 +799,7 @@ static int const_convert(ConstValue *v, const Type *src, const Type *dst,
 }
 
 static int const_eval_node(const Node *node, const ConstResolver *resolver,
-  unsigned flags, ConstValue *out, const Node **bad);
+                           unsigned flags, ConstValue *out, const Node **bad);
 
 static const char *const_node_op(const Node *node) {
   if (node->sem_op)
@@ -748,17 +812,20 @@ static int const_op_is(const char *op, const char *name, const char *symbol) {
 }
 
 static int const_shift_fits(const Node *node, const Type *type, int64_t lhs,
-  int64_t rhs, int left, int64_t *out, const Node **bad) {
+                            int64_t rhs, int left, int64_t *out,
+                            const Node **bad) {
   int width = type && type->size > 0 ? (int)type->size * 8
-    : (node->type && node->type->size > 0 ? (int)node->type->size * 8 : 64);
+                                     : (node->type && node->type->size > 0
+                                            ? (int)node->type->size * 8
+                                            : 64);
   int lunsigned = type ? const_type_unsigned(type)
-    : (node->type ? const_type_unsigned(node->type) : 0);
+                       : (node->type ? const_type_unsigned(node->type) : 0);
   const Type *result_type = node->type ? node->type : type;
   if (rhs < 0 || rhs >= width)
     return const_fail(bad, node);
   if (left) {
-    int64_t maxval = width >= 64 ? 0x7fffffffffffffffLL
-      : ((1LL << (width - 1)) - 1);
+    int64_t maxval =
+        width >= 64 ? 0x7fffffffffffffffLL : ((1LL << (width - 1)) - 1);
     if (!lunsigned && (lhs < 0 || lhs > (maxval >> rhs)))
       return const_fail(bad, node);
     *out = const_normalize_int(result_type, (uint64_t)lhs << rhs);
@@ -772,332 +839,330 @@ static int const_shift_fits(const Node *node, const Type *type, int64_t lhs,
 }
 
 static int const_eval_raw(const Node *node, const ConstResolver *resolver,
-  unsigned flags, ConstValue *out, const Node **bad) {
+                          unsigned flags, ConstValue *out, const Node **bad) {
   const char *op;
   memset(out, 0, sizeof *out);
   if (!node)
     return const_fail(bad, node);
   switch (node->kind) {
-    case NODE_CONST: {
-      const Token *token = node->v.value;
-      const char *spelling;
-      if (!token || !token->spelling)
+  case NODE_CONST: {
+    const Token *token = node->v.value;
+    const char *spelling;
+    if (!token || !token->spelling)
+      return const_fail(bad, node);
+    spelling = token->spelling;
+    if (token->cclass == TOKEN_CLASS_CHAR || spelling[0] == '\'' ||
+        (spelling[0] == 'L' && spelling[1] == '\'')) {
+      int64_t cv;
+      if (literal_decode_char(spelling, &cv) != LITERAL_OK)
         return const_fail(bad, node);
-      spelling = token->spelling;
-      if (token->cclass == TOKEN_CLASS_CHAR || spelling[0] == '\'' ||
-          (spelling[0] == 'L' && spelling[1] == '\'')) {
-        int64_t cv;
-        if (literal_decode_char(spelling, &cv) != LITERAL_OK)
+      out->i = cv;
+      out->type = node->type ? node->type : pred_int;
+      return 1;
+    }
+    {
+      int isf = 0, islong = 0;
+      int kind = literal_classify_float_spelling(spelling, &isf, &islong);
+      if (kind < 0)
+        return const_fail(bad, node);
+      if (kind > 0) {
+        double d;
+        if (!(flags & CONST_ALLOW_FLOAT))
           return const_fail(bad, node);
-        out->i = cv;
-        out->type = node->type ? node->type : pred_int;
+        if (literal_parse_float(spelling, &d) != 0)
+          return const_fail(bad, node);
+        out->is_float = 1;
+        out->type = node->type ? node->type : (isf ? pred_float : pred_double);
+        if (islong && !node->type)
+          return const_fail(bad, node);
+        out->d = const_round_float(out->type, d);
         return 1;
       }
       {
-        int isf = 0, islong = 0;
-        int kind = literal_classify_float_spelling(spelling, &isf, &islong);
-        if (kind < 0)
+        LiteralIntInfo info;
+        if (literal_parse_int(spelling, &info) != LITERAL_INT_OK)
           return const_fail(bad, node);
-        if (kind > 0) {
-          double d;
-          if (!(flags & CONST_ALLOW_FLOAT))
-            return const_fail(bad, node);
-          if (literal_parse_float(spelling, &d) != 0)
-            return const_fail(bad, node);
-          out->is_float = 1;
-          out->type = node->type ? node->type
-            : (isf ? pred_float : pred_double);
-          if (islong && !node->type)
-            return const_fail(bad, node);
-          out->d = const_round_float(out->type, d);
-          return 1;
-        }
-        {
-          LiteralIntInfo info;
-          if (literal_parse_int(spelling, &info) != LITERAL_INT_OK)
-            return const_fail(bad, node);
-          out->is_float = 0;
-          out->i = (int64_t)info.value;
-          out->type = node->type ? node->type : NULL;
-          return 1;
-        }
-      }
-    }
-    case NODE_IDENT:
-      if (node->symbol && node->symbol->is_enum_const) {
-        out->i = (int64_t)node->symbol->enum_value;
-        out->type = node->type;
+        out->is_float = 0;
+        out->i = (int64_t)info.value;
+        out->type = node->type ? node->type : NULL;
         return 1;
       }
-      if (resolver && resolver->ident) {
-        int64_t value;
-        if (resolver->ident(resolver->ctx, node, &value) == 0) {
-          out->i = value;
-          out->type = node->type;
-          return 1;
-        }
-      }
-      return const_fail(bad, node);
-    case NODE_SIZEOF: {
-      const Type *type = node->operand_type;
-      if (!type && node->e.lhs)
-        type = node->e.lhs->type;
-      if (!type && resolver && resolver->sizeof_type)
-        type = resolver->sizeof_type(resolver->ctx, node);
-      if (!type || type->size <= 0)
-        return const_fail(bad, node);
-      out->i = type->size;
+    }
+  }
+  case NODE_IDENT:
+    if (node->symbol && node->symbol->is_enum_const) {
+      out->i = (int64_t)node->symbol->enum_value;
       out->type = node->type;
       return 1;
     }
-    case NODE_TYPECAST: {
-      ConstValue value;
-      if (!(flags & CONST_ALLOW_CASTS) || !node->e.lhs)
-        return const_fail(bad, node);
-      if (!const_eval_node(node->e.lhs, resolver, flags, &value, bad))
-        return 0;
-      if (node->type) {
-        if (!const_convert(&value, node->e.lhs->type, node->type, flags,
-              bad, node))
-          return 0;
+    if (resolver && resolver->ident) {
+      int64_t value;
+      if (resolver->ident(resolver->ctx, node, &value) == 0) {
+        out->i = value;
+        out->type = node->type;
+        return 1;
       }
+    }
+    return const_fail(bad, node);
+  case NODE_SIZEOF: {
+    const Type *type = node->operand_type;
+    if (!type && node->e.lhs)
+      type = node->e.lhs->type;
+    if (!type && resolver && resolver->sizeof_type)
+      type = resolver->sizeof_type(resolver->ctx, node);
+    if (!type || type->size <= 0)
+      return const_fail(bad, node);
+    out->i = type->size;
+    out->type = node->type;
+    return 1;
+  }
+  case NODE_TYPECAST: {
+    ConstValue value;
+    if (!(flags & CONST_ALLOW_CASTS) || !node->e.lhs)
+      return const_fail(bad, node);
+    if (!const_eval_node(node->e.lhs, resolver, flags, &value, bad))
+      return 0;
+    if (node->type) {
+      if (!const_convert(&value, node->e.lhs->type, node->type, flags, bad,
+                         node))
+        return 0;
+    }
+    *out = value;
+    return 1;
+  }
+  case NODE_UNARY: {
+    ConstValue value;
+    const char *unop = const_node_op(node);
+    if (!node->e.lhs || !unop)
+      return const_fail(bad, node);
+    if (!const_eval_node(node->e.lhs, resolver, flags, &value, bad))
+      return 0;
+    if (const_op_is(unop, "pos", "+")) {
       *out = value;
       return 1;
     }
-    case NODE_UNARY: {
-      ConstValue value;
-      const char *unop = const_node_op(node);
-      if (!node->e.lhs || !unop)
-        return const_fail(bad, node);
-      if (!const_eval_node(node->e.lhs, resolver, flags, &value, bad))
-        return 0;
-      if (const_op_is(unop, "pos", "+")) {
-        *out = value;
-        return 1;
-      }
-      if (const_op_is(unop, "lognot", "!")) {
-        out->i = const_is_zero(&value) ? 1 : 0;
-        out->type = node->type;
-        return 1;
-      }
-      if (const_op_is(unop, "neg", "-")) {
-        if (value.is_float) {
-          value.d = -value.d;
-          value.d = const_round_float(node->type, value.d);
-        } else {
-          value.i = const_normalize_int(node->type,
-            (uint64_t)0 - (uint64_t)value.i);
-        }
-        if (node->type)
-          value.type = node->type;
-        *out = value;
-        return 1;
-      }
-      if (const_op_is(unop, "bitnot", "~")) {
-        if (value.is_float)
-          return const_fail(bad, node);
-        value.i = const_normalize_int(node->type, ~(uint64_t)value.i);
-        if (node->type)
-          value.type = node->type;
-        *out = value;
-        return 1;
-      }
-      return const_fail(bad, node);
+    if (const_op_is(unop, "lognot", "!")) {
+      out->i = const_is_zero(&value) ? 1 : 0;
+      out->type = node->type;
+      return 1;
     }
-    case NODE_BINARY: {
-      ConstValue a, b;
-      const char *bop = const_node_op(node);
-      int logical = 0;
-      if (!node->e.lhs || !node->e.rhs || !bop)
+    if (const_op_is(unop, "neg", "-")) {
+      if (value.is_float) {
+        value.d = -value.d;
+        value.d = const_round_float(node->type, value.d);
+      } else {
+        value.i =
+            const_normalize_int(node->type, (uint64_t)0 - (uint64_t)value.i);
+      }
+      if (node->type)
+        value.type = node->type;
+      *out = value;
+      return 1;
+    }
+    if (const_op_is(unop, "bitnot", "~")) {
+      if (value.is_float)
         return const_fail(bad, node);
-      if (const_op_is(bop, "comma", ",")) {
-        if (!(flags & CONST_ALLOW_COMMA))
-          return const_fail(bad, node);
-        if (!const_eval_node(node->e.lhs, resolver, flags, &a, bad))
-          return 0;
-        if (!const_eval_node(node->e.rhs, resolver, flags, &b, bad))
-          return 0;
-        *out = b;
-        return 1;
-      }
-      if (const_op_is(bop, "logand", "&&") ||
-          const_op_is(bop, "logor", "||")) {
-        int is_and = const_op_is(bop, "logand", "&&");
-        logical = 1;
-        (void)logical;
-        if (!const_eval_node(node->e.lhs, resolver, flags, &a, bad))
-          return 0;
-        if (flags & CONST_LC_SHORT) {
-          int taken = is_and ? !const_is_zero(&a) : const_is_zero(&a);
-          if (!taken) {
-            out->i = is_and ? 0 : 1;
-            out->type = node->type;
-            return 1;
-          }
-        }
-        if (!const_eval_node(node->e.rhs, resolver, flags, &b, bad))
-          return 0;
-        out->i = is_and ? (!const_is_zero(&a) && !const_is_zero(&b))
-                        : (!const_is_zero(&a) || !const_is_zero(&b));
-        out->type = node->type;
-        return 1;
-      }
+      value.i = const_normalize_int(node->type, ~(uint64_t)value.i);
+      if (node->type)
+        value.type = node->type;
+      *out = value;
+      return 1;
+    }
+    return const_fail(bad, node);
+  }
+  case NODE_BINARY: {
+    ConstValue a, b;
+    const char *bop = const_node_op(node);
+    int logical = 0;
+    if (!node->e.lhs || !node->e.rhs || !bop)
+      return const_fail(bad, node);
+    if (const_op_is(bop, "comma", ",")) {
+      if (!(flags & CONST_ALLOW_COMMA))
+        return const_fail(bad, node);
       if (!const_eval_node(node->e.lhs, resolver, flags, &a, bad))
         return 0;
       if (!const_eval_node(node->e.rhs, resolver, flags, &b, bad))
         return 0;
-      if (a.is_float || b.is_float) {
-        double x = a.is_float ? a.d : (const_type_unsigned(a.type)
-          ? (double)(uint64_t)a.i : (double)a.i);
-        double y = b.is_float ? b.d : (const_type_unsigned(b.type)
-          ? (double)(uint64_t)b.i : (double)b.i);
-        if (!(flags & CONST_ALLOW_FLOAT))
-          return const_fail(bad, node);
-        if (const_op_is(bop, "add", "+")) {
-          out->is_float = 1;
-          out->d = const_round_float(node->type, x + y);
-        } else if (const_op_is(bop, "sub", "-")) {
-          out->is_float = 1;
-          out->d = const_round_float(node->type, x - y);
-        } else if (const_op_is(bop, "mul", "*")) {
-          out->is_float = 1;
-          out->d = const_round_float(node->type, x * y);
-        } else if (const_op_is(bop, "div", "/")) {
-          if (y == 0.0)
-            return const_fail(bad, node);
-          out->is_float = 1;
-          out->d = const_round_float(node->type, x / y);
-        } else if (const_op_is(bop, "eq", "==")) {
-          out->i = x == y;
-        } else if (const_op_is(bop, "ne", "!=")) {
-          out->i = x != y;
-        } else if (const_op_is(bop, "lt", "<")) {
-          out->i = x < y;
-        } else if (const_op_is(bop, "le", "<=")) {
-          out->i = x <= y;
-        } else if (const_op_is(bop, "gt", ">")) {
-          out->i = x > y;
-        } else if (const_op_is(bop, "ge", ">=")) {
-          out->i = x >= y;
-        } else {
-          return const_fail(bad, node);
-        }
-        out->type = node->type;
-        return 1;
-      }
-      {
-        const Type *optype = node->op_type ? node->op_type : node->type;
-        const Type *result_type = node->type ? node->type : optype;
-        uint64_t ua = (uint64_t)a.i;
-        uint64_t ub = (uint64_t)b.i;
-        int uns = const_type_unsigned(optype);
-        if (const_op_is(bop, "add", "+")) {
-          out->i = const_normalize_int(result_type, ua + ub);
-        } else if (const_op_is(bop, "sub", "-")) {
-          out->i = const_normalize_int(result_type, ua - ub);
-        } else if (const_op_is(bop, "mul", "*")) {
-          out->i = const_normalize_int(result_type, ua * ub);
-        } else if (const_op_is(bop, "div", "/") ||
-                   const_op_is(bop, "mod", "%")) {
-          int is_mod = const_op_is(bop, "mod", "%");
-          if (b.i == 0)
-            return const_fail(bad, node);
-          if (uns) {
-            uint64_t q = ua / ub;
-            out->i = const_normalize_int(result_type, is_mod ? ua % ub : q);
-          } else if (a.i == INT64_MIN && b.i == -1) {
-            out->i = const_normalize_int(result_type,
-              is_mod ? 0 : (uint64_t)INT64_MIN);
-          } else {
-            int64_t q = a.i / b.i;
-            out->i = const_normalize_int(result_type,
-              is_mod ? (uint64_t)(a.i % b.i) : (uint64_t)q);
-          }
-        } else if (const_op_is(bop, "and", "&")) {
-          out->i = const_normalize_int(result_type, ua & ub);
-        } else if (const_op_is(bop, "or", "|")) {
-          out->i = const_normalize_int(result_type, ua | ub);
-        } else if (const_op_is(bop, "xor", "^")) {
-          out->i = const_normalize_int(result_type, ua ^ ub);
-        } else if (const_op_is(bop, "shl", "<<") ||
-                   const_op_is(bop, "shr", ">>")) {
-          int left = const_op_is(bop, "shl", "<<");
-          if (flags & CONST_STRICT_SHIFTS) {
-            if (!const_shift_fits(node, optype, a.i, b.i, left, &out->i, bad))
-              return 0;
-          } else {
-            int count = (int)(b.i & 63);
-            if (left) {
-              out->i = const_normalize_int(result_type, ua << count);
-            } else if (uns) {
-              out->i = const_normalize_int(result_type, ua >> count);
-            } else {
-              out->i = const_normalize_int(result_type,
-                (uint64_t)(a.i >> count));
-            }
-          }
-        } else if (const_op_is(bop, "eq", "==") ||
-                   const_op_is(bop, "ne", "!=") ||
-                   const_op_is(bop, "lt", "<") ||
-                   const_op_is(bop, "le", "<=") ||
-                   const_op_is(bop, "gt", ">") ||
-                   const_op_is(bop, "ge", ">=")) {
-          int less, equal;
-          if (uns) {
-            less = ua < ub;
-            equal = ua == ub;
-          } else {
-            less = a.i < b.i;
-            equal = a.i == b.i;
-          }
-          if (const_op_is(bop, "eq", "=="))
-            out->i = equal;
-          else if (const_op_is(bop, "ne", "!="))
-            out->i = !equal;
-          else if (const_op_is(bop, "lt", "<"))
-            out->i = less;
-          else if (const_op_is(bop, "le", "<="))
-            out->i = less || equal;
-          else if (const_op_is(bop, "gt", ">"))
-            out->i = !less && !equal;
-          else
-            out->i = !less;
-        } else {
-          return const_fail(bad, node);
-        }
-        out->type = node->type;
-        out->is_float = 0;
-        return 1;
-      }
+      *out = b;
+      return 1;
     }
-    case NODE_TERNARY: {
-      ConstValue cond;
-      if (!node->c.cond || !node->c.ifnode || !node->c.elnode)
-        return const_fail(bad, node);
-      if (!const_eval_node(node->c.cond, resolver, flags, &cond, bad))
+    if (const_op_is(bop, "logand", "&&") || const_op_is(bop, "logor", "||")) {
+      int is_and = const_op_is(bop, "logand", "&&");
+      logical = 1;
+      (void)logical;
+      if (!const_eval_node(node->e.lhs, resolver, flags, &a, bad))
         return 0;
-      if (flags & CONST_TERNARY_SHORT) {
-        const Node *arm = (cond.is_float ? (cond.d != 0.0)
-          : (cond.i != 0)) ? node->c.ifnode : node->c.elnode;
-        return const_eval_node(arm, resolver, flags, out, bad);
-      } else {
-        ConstValue tv, ev;
-        if (!const_eval_node(node->c.ifnode, resolver, flags, &tv, bad))
-          return 0;
-        if (!const_eval_node(node->c.elnode, resolver, flags, &ev, bad))
-          return 0;
-        *out = cond.is_float ? (cond.d != 0.0 ? tv : ev)
-                             : (cond.i != 0 ? tv : ev);
-        return 1;
+      if (flags & CONST_LC_SHORT) {
+        int taken = is_and ? !const_is_zero(&a) : const_is_zero(&a);
+        if (!taken) {
+          out->i = is_and ? 0 : 1;
+          out->type = node->type;
+          return 1;
+        }
       }
+      if (!const_eval_node(node->e.rhs, resolver, flags, &b, bad))
+        return 0;
+      out->i = is_and ? (!const_is_zero(&a) && !const_is_zero(&b))
+                      : (!const_is_zero(&a) || !const_is_zero(&b));
+      out->type = node->type;
+      return 1;
     }
-    default:
+    if (!const_eval_node(node->e.lhs, resolver, flags, &a, bad))
+      return 0;
+    if (!const_eval_node(node->e.rhs, resolver, flags, &b, bad))
+      return 0;
+    if (a.is_float || b.is_float) {
+      double x = a.is_float
+                     ? a.d
+                     : (const_type_unsigned(a.type) ? (double)(uint64_t)a.i
+                                                    : (double)a.i);
+      double y = b.is_float
+                     ? b.d
+                     : (const_type_unsigned(b.type) ? (double)(uint64_t)b.i
+                                                    : (double)b.i);
+      if (!(flags & CONST_ALLOW_FLOAT))
+        return const_fail(bad, node);
+      if (const_op_is(bop, "add", "+")) {
+        out->is_float = 1;
+        out->d = const_round_float(node->type, x + y);
+      } else if (const_op_is(bop, "sub", "-")) {
+        out->is_float = 1;
+        out->d = const_round_float(node->type, x - y);
+      } else if (const_op_is(bop, "mul", "*")) {
+        out->is_float = 1;
+        out->d = const_round_float(node->type, x * y);
+      } else if (const_op_is(bop, "div", "/")) {
+        if (y == 0.0)
+          return const_fail(bad, node);
+        out->is_float = 1;
+        out->d = const_round_float(node->type, x / y);
+      } else if (const_op_is(bop, "eq", "==")) {
+        out->i = x == y;
+      } else if (const_op_is(bop, "ne", "!=")) {
+        out->i = x != y;
+      } else if (const_op_is(bop, "lt", "<")) {
+        out->i = x < y;
+      } else if (const_op_is(bop, "le", "<=")) {
+        out->i = x <= y;
+      } else if (const_op_is(bop, "gt", ">")) {
+        out->i = x > y;
+      } else if (const_op_is(bop, "ge", ">=")) {
+        out->i = x >= y;
+      } else {
+        return const_fail(bad, node);
+      }
+      out->type = node->type;
+      return 1;
+    }
+    {
+      const Type *optype = node->op_type ? node->op_type : node->type;
+      const Type *result_type = node->type ? node->type : optype;
+      uint64_t ua = (uint64_t)a.i;
+      uint64_t ub = (uint64_t)b.i;
+      int uns = const_type_unsigned(optype);
+      if (const_op_is(bop, "add", "+")) {
+        out->i = const_normalize_int(result_type, ua + ub);
+      } else if (const_op_is(bop, "sub", "-")) {
+        out->i = const_normalize_int(result_type, ua - ub);
+      } else if (const_op_is(bop, "mul", "*")) {
+        out->i = const_normalize_int(result_type, ua * ub);
+      } else if (const_op_is(bop, "div", "/") || const_op_is(bop, "mod", "%")) {
+        int is_mod = const_op_is(bop, "mod", "%");
+        if (b.i == 0)
+          return const_fail(bad, node);
+        if (uns) {
+          uint64_t q = ua / ub;
+          out->i = const_normalize_int(result_type, is_mod ? ua % ub : q);
+        } else if (a.i == INT64_MIN && b.i == -1) {
+          out->i = const_normalize_int(result_type,
+                                       is_mod ? 0 : (uint64_t)INT64_MIN);
+        } else {
+          int64_t q = a.i / b.i;
+          out->i = const_normalize_int(
+              result_type, is_mod ? (uint64_t)(a.i % b.i) : (uint64_t)q);
+        }
+      } else if (const_op_is(bop, "and", "&")) {
+        out->i = const_normalize_int(result_type, ua & ub);
+      } else if (const_op_is(bop, "or", "|")) {
+        out->i = const_normalize_int(result_type, ua | ub);
+      } else if (const_op_is(bop, "xor", "^")) {
+        out->i = const_normalize_int(result_type, ua ^ ub);
+      } else if (const_op_is(bop, "shl", "<<") ||
+                 const_op_is(bop, "shr", ">>")) {
+        int left = const_op_is(bop, "shl", "<<");
+        if (flags & CONST_STRICT_SHIFTS) {
+          if (!const_shift_fits(node, optype, a.i, b.i, left, &out->i, bad))
+            return 0;
+        } else {
+          int count = (int)(b.i & 63);
+          if (left) {
+            out->i = const_normalize_int(result_type, ua << count);
+          } else if (uns) {
+            out->i = const_normalize_int(result_type, ua >> count);
+          } else {
+            out->i = const_normalize_int(result_type, (uint64_t)(a.i >> count));
+          }
+        }
+      } else if (const_op_is(bop, "eq", "==") || const_op_is(bop, "ne", "!=") ||
+                 const_op_is(bop, "lt", "<") || const_op_is(bop, "le", "<=") ||
+                 const_op_is(bop, "gt", ">") || const_op_is(bop, "ge", ">=")) {
+        int less, equal;
+        if (uns) {
+          less = ua < ub;
+          equal = ua == ub;
+        } else {
+          less = a.i < b.i;
+          equal = a.i == b.i;
+        }
+        if (const_op_is(bop, "eq", "=="))
+          out->i = equal;
+        else if (const_op_is(bop, "ne", "!="))
+          out->i = !equal;
+        else if (const_op_is(bop, "lt", "<"))
+          out->i = less;
+        else if (const_op_is(bop, "le", "<="))
+          out->i = less || equal;
+        else if (const_op_is(bop, "gt", ">"))
+          out->i = !less && !equal;
+        else
+          out->i = !less;
+      } else {
+        return const_fail(bad, node);
+      }
+      out->type = node->type;
+      out->is_float = 0;
+      return 1;
+    }
+  }
+  case NODE_TERNARY: {
+    ConstValue cond;
+    if (!node->c.cond || !node->c.ifnode || !node->c.elnode)
       return const_fail(bad, node);
+    if (!const_eval_node(node->c.cond, resolver, flags, &cond, bad))
+      return 0;
+    if (flags & CONST_TERNARY_SHORT) {
+      const Node *arm = (cond.is_float ? (cond.d != 0.0) : (cond.i != 0))
+                            ? node->c.ifnode
+                            : node->c.elnode;
+      return const_eval_node(arm, resolver, flags, out, bad);
+    } else {
+      ConstValue tv, ev;
+      if (!const_eval_node(node->c.ifnode, resolver, flags, &tv, bad))
+        return 0;
+      if (!const_eval_node(node->c.elnode, resolver, flags, &ev, bad))
+        return 0;
+      *out =
+          cond.is_float ? (cond.d != 0.0 ? tv : ev) : (cond.i != 0 ? tv : ev);
+      return 1;
+    }
+  }
+  default:
+    return const_fail(bad, node);
   }
 }
 
 static int const_eval_node(const Node *node, const ConstResolver *resolver,
-  unsigned flags, ConstValue *out, const Node **bad) {
+                           unsigned flags, ConstValue *out, const Node **bad) {
   if (!const_eval_raw(node, resolver, flags, out, bad))
     return 0;
   if (!node)
@@ -1120,7 +1185,7 @@ static int const_eval_node(const Node *node, const ConstResolver *resolver,
 }
 
 int const_eval_value(const Node *node, const ConstResolver *resolver,
-  unsigned flags, ConstValue *out, const Node **bad) {
+                     unsigned flags, ConstValue *out, const Node **bad) {
   const Node *local_bad = NULL;
   ConstValue value;
   if (bad)
@@ -1137,7 +1202,7 @@ int const_eval_value(const Node *node, const ConstResolver *resolver,
 }
 
 int const_eval_int(const Node *node, const ConstResolver *resolver,
-  unsigned flags, int64_t *out, const Node **bad) {
+                   unsigned flags, int64_t *out, const Node **bad) {
   ConstValue value;
   const Node *local_bad = NULL;
   if (!out)
@@ -1154,13 +1219,13 @@ int const_eval_int(const Node *node, const ConstResolver *resolver,
 }
 
 int const_eval_double(const Node *node, const ConstResolver *resolver,
-  unsigned flags, double *out, const Node **bad) {
+                      unsigned flags, double *out, const Node **bad) {
   ConstValue value;
   const Node *local_bad = NULL;
   if (!out)
     return 0;
   if (!const_eval_value(node, resolver, flags | CONST_ALLOW_FLOAT, &value,
-        &local_bad)) {
+                        &local_bad)) {
     if (bad)
       *bad = local_bad;
     return 0;

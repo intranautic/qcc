@@ -1,15 +1,15 @@
+#include "qcc/source.h"
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdarg.h>
-#include "qcc/source.h"
 
-Source* source_create(const char* path) {
-  FILE* file = fopen(path, "rb");
+Source *source_create(const char *path) {
+  FILE *file = fopen(path, "rb");
   if (!file)
     return 0;
 
-  Source* source = calloc(1, sizeof *source);
+  Source *source = calloc(1, sizeof *source);
   if (!source) {
     fclose(file);
     return 0;
@@ -21,9 +21,9 @@ Source* source_create(const char* path) {
   return source;
 }
 
-int source_fill(Source* source) {
+int source_fill(Source *source) {
   char chunk[8192];
-  char* contents = NULL;
+  char *contents = NULL;
   size_t size = 0;
   size_t capacity = 0;
   size_t count;
@@ -40,7 +40,7 @@ int source_fill(Source* source) {
   while ((count = fread(chunk, 1, sizeof chunk, source->file)) > 0) {
     size_t needed;
     size_t next;
-    char* grown;
+    char *grown;
 
     if (count > SIZE_MAX - size - 1) {
       free(contents);
@@ -84,8 +84,9 @@ int source_fill(Source* source) {
   return 1;
 }
 
-Source* source_create_memory(const char* path, const char* text, size_t length) {
-  Source* source = calloc(1, sizeof *source);
+Source *source_create_memory(const char *path, const char *text,
+                             size_t length) {
+  Source *source = calloc(1, sizeof *source);
   if (!source)
     return NULL;
   source->is_ready = true;
@@ -104,7 +105,7 @@ Source* source_create_memory(const char* path, const char* text, size_t length) 
   return source;
 }
 
-void source_destroy(Source* source) {
+void source_destroy(Source *source) {
   if (source) {
     if (source->file)
       fclose(source->file);
@@ -119,10 +120,10 @@ void source_destroy(Source* source) {
   return;
 }
 
-void source_dump(Source* source) {
+void source_dump(Source *source) {
   if (source) {
-    printf("Source {\n\tpath: %s\n\tcursor: %s\n\tline: %d\n}\n",
-      source->path, source->cursor, source->line);
+    printf("Source {\n\tpath: %s\n\tcursor: %s\n\tline: %d\n}\n", source->path,
+           source->cursor, source->line);
   }
   return;
 }
@@ -133,24 +134,24 @@ void source_dump(Source* source) {
  * `includer_path` the operand names a file of the current directory, the
  * same place `includer_path` itself came from.
  */
-char* source_resolve_quoted(const char* includer_path, const char* filename) {
+char *source_resolve_quoted(const char *includer_path, const char *filename) {
   if (!filename)
     return NULL;
   if (filename[0] == '/') {
     size_t n = strlen(filename) + 1;
-    char* absolute = malloc(n);
+    char *absolute = malloc(n);
     if (!absolute)
       return NULL;
     memcpy(absolute, filename, n);
     return absolute;
   }
 
-  const char* slash = NULL;
+  const char *slash = NULL;
   if (includer_path)
     slash = strrchr(includer_path, '/');
   size_t dir = slash ? (size_t)(slash - includer_path) + 1 : 0;
 
-  char* path = malloc(dir + strlen(filename) + 1);
+  char *path = malloc(dir + strlen(filename) + 1);
   if (!path)
     return NULL;
   if (dir > 0)
@@ -164,23 +165,33 @@ char* source_resolve_quoted(const char* includer_path, const char* filename) {
 /* third character of a trigraph -> its replacement, 0 when not a trigraph */
 static char source_trigraph(char c) {
   switch (c) {
-    case '=': return '#';
-    case '(': return '[';
-    case '/': return '\\';
-    case ')': return ']';
-    case '\'': return '^';
-    case '<': return '{';
-    case '!': return '|';
-    case '>': return '}';
-    case '-': return '~';
-    default: return 0;
+  case '=':
+    return '#';
+  case '(':
+    return '[';
+  case '/':
+    return '\\';
+  case ')':
+    return ']';
+  case '\'':
+    return '^';
+  case '<':
+    return '{';
+  case '!':
+    return '|';
+  case '>':
+    return '}';
+  case '-':
+    return '~';
+  default:
+    return 0;
   }
 }
 
 /* index the physical line starts so offsets map back to line/column */
-static int source_index_lines(Source* source) {
+static int source_index_lines(Source *source) {
   size_t n = source->size;
-  size_t* starts = malloc((n + 2) * sizeof(size_t));
+  size_t *starts = malloc((n + 2) * sizeof(size_t));
   if (!starts)
     return -1;
 
@@ -204,7 +215,7 @@ static int source_index_lines(Source* source) {
   return 0;
 }
 
-int source_translate(Source* source) {
+int source_translate(Source *source) {
   if (!source || !source->contents)
     return -1;
   if (source->logical)
@@ -213,9 +224,9 @@ int source_translate(Source* source) {
   size_t n = source->size;
 
   /* stage: line endings normalized and trigraphs replaced, splices still in */
-  char* stage = malloc(n + 2);
-  size_t* stage_start = malloc((n + 2) * sizeof(size_t));
-  size_t* stage_end = malloc((n + 2) * sizeof(size_t));
+  char *stage = malloc(n + 2);
+  size_t *stage_start = malloc((n + 2) * sizeof(size_t));
+  size_t *stage_end = malloc((n + 2) * sizeof(size_t));
   if (!stage || !stage_start || !stage_end) {
     free(stage);
     free(stage_start);
@@ -258,9 +269,9 @@ int source_translate(Source* source) {
     i += 1;
   }
 
-  char* logical = malloc(len + 2);
-  size_t* phys_start = malloc((len + 2) * sizeof(size_t));
-  size_t* phys_end = malloc((len + 2) * sizeof(size_t));
+  char *logical = malloc(len + 2);
+  size_t *phys_start = malloc((len + 2) * sizeof(size_t));
+  size_t *phys_end = malloc((len + 2) * sizeof(size_t));
   if (!logical || !phys_start || !phys_end) {
     free(stage);
     free(stage_start);
@@ -309,7 +320,7 @@ int source_translate(Source* source) {
   return source_index_lines(source);
 }
 
-void source_position(Source* source, size_t offset, int* line, int* column) {
+void source_position(Source *source, size_t offset, int *line, int *column) {
   int found_line = 1;
   int found_column = 1;
 
@@ -333,5 +344,3 @@ void source_position(Source* source, size_t offset, int* line, int* column) {
     *column = found_column;
   return;
 }
-
-

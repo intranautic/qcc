@@ -8,29 +8,29 @@
  * even where gcc would never evaluate them.
  */
 
-#include <stdbool.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <string.h>
 
 #include "qcc/literal.h"
 #include "qcc/preprocess.h"
 
 typedef struct {
-  unsigned long u;   /* the wrapped value */
-  bool is_unsigned;  /* participates unsigned in the usual conversions */
+  unsigned long u;  /* the wrapped value */
+  bool is_unsigned; /* participates unsigned in the usual conversions */
 } PpValue;
 
 typedef struct {
-  Lexer* lexer;
-  Source* source;
-  Token** toks;
+  Lexer *lexer;
+  Source *source;
+  Token **toks;
   size_t count;
   size_t pos;
 } PpEval;
 
-static int parse_conditional(PpEval* e, bool eval, PpValue* out);
+static int parse_conditional(PpEval *e, bool eval, PpValue *out);
 
-static bool punct(const Token* tok, const char* spelling) {
+static bool punct(const Token *tok, const char *spelling) {
   return tok->kind == TOKEN_PP_PUNCTUATOR && !strcmp(tok->spelling, spelling);
 }
 
@@ -48,20 +48,21 @@ static PpValue make_value(unsigned long u, bool is_unsigned) {
  * becomes unsigned long; a decimal one stays signed (6.4.4.1p5).
  * Returns 0 with *out set, a positive status otherwise.
  */
-static int parse_integer(PpEval* e, const Token* tok, PpValue* out) {
+static int parse_integer(PpEval *e, const Token *tok, PpValue *out) {
   LiteralIntInfo info;
   int status = literal_parse_int(tok->spelling, &info);
   if (status == LITERAL_INT_TOO_LARGE)
     return pp_located_error(e->source, tok, "integer constant too large");
   if (status == LITERAL_INT_FLOAT)
     return pp_located_error(e->source, tok,
-      "floating constant in controlling expression");
+                            "floating constant in controlling expression");
   if (status != LITERAL_INT_OK)
-    return pp_located_error(e->source, tok,
-      "invalid integer constant in controlling expression");
-  *out = make_value((unsigned long)info.value,
-    info.unsigned_suffix ||
-      (!info.decimal && info.value > (unsigned long long)LONG_MAX));
+    return pp_located_error(
+        e->source, tok, "invalid integer constant in controlling expression");
+  *out = make_value(
+      (unsigned long)info.value,
+      info.unsigned_suffix ||
+          (!info.decimal && info.value > (unsigned long long)LONG_MAX));
   return 0;
 }
 
@@ -69,54 +70,55 @@ static int parse_integer(PpEval* e, const Token* tok, PpValue* out) {
  * `defined X` and `defined(X)` (6.10.1p1): the operand was protected from
  * macro expansion by the caller, so its spelling is looked up verbatim.
  */
-static int parse_defined(PpEval* e, const Token* at, PpValue* out) {
-  const Token* name = NULL;
+static int parse_defined(PpEval *e, const Token *at, PpValue *out) {
+  const Token *name = NULL;
 
   if (e->pos < e->count && e->toks[e->pos]->kind == TOKEN_PP_IDENTIFIER) {
     name = e->toks[e->pos];
     e->pos += 1;
-  } else if (e->pos + 2 < e->count && punct(e->toks[e->pos], "(")
-    && e->toks[e->pos + 1]->kind == TOKEN_PP_IDENTIFIER
-    && punct(e->toks[e->pos + 2], ")")) {
+  } else if (e->pos + 2 < e->count && punct(e->toks[e->pos], "(") &&
+             e->toks[e->pos + 1]->kind == TOKEN_PP_IDENTIFIER &&
+             punct(e->toks[e->pos + 2], ")")) {
     name = e->toks[e->pos + 1];
     e->pos += 3;
   }
   if (!name)
     return pp_located_error(e->source, at,
-      "operator 'defined' requires an identifier");
+                            "operator 'defined' requires an identifier");
   /* a predefined name has no table entry but counts as defined (6.10.8) */
-  *out = make_value(
-    macro_table_find(e->lexer->pp_macros, name->spelling) != NULL
-      || pp_is_predefined_name(name->spelling),
-    false);
+  *out = make_value(macro_table_find(e->lexer->pp_macros, name->spelling) !=
+                            NULL ||
+                        pp_is_predefined_name(name->spelling),
+                    false);
   return 0;
 }
 
-static int parse_character(PpEval* e, const Token* tok, PpValue* out) {
+static int parse_character(PpEval *e, const Token *tok, PpValue *out) {
   int64_t value;
   int status = literal_decode_char(tok->spelling, &value);
   if (status == LITERAL_ERR_EMPTY)
-    return pp_located_error(e->source, tok,
-      "empty character constant in controlling expression");
+    return pp_located_error(
+        e->source, tok, "empty character constant in controlling expression");
   if (status == LITERAL_ERR_ESCAPE)
     return pp_located_error(e->source, tok,
-      "invalid escape in character constant");
+                            "invalid escape in character constant");
   if (status == LITERAL_ERR_UNTERMINATED)
-    return pp_located_error(e->source, tok,
-      "unterminated character constant in controlling expression");
+    return pp_located_error(
+        e->source, tok,
+        "unterminated character constant in controlling expression");
   if (status != LITERAL_OK)
-    return pp_located_error(e->source, tok,
-      "invalid character constant in controlling expression");
+    return pp_located_error(
+        e->source, tok, "invalid character constant in controlling expression");
   *out = make_value((unsigned long)value, false);
   return 0;
 }
 
-static int parse_primary(PpEval* e, bool eval, PpValue* out) {
+static int parse_primary(PpEval *e, bool eval, PpValue *out) {
   (void)eval;
   if (e->pos >= e->count)
     return pp_located_error(e->source, e->toks[e->count - 1],
-      "missing operand in controlling expression");
-  const Token* tok = e->toks[e->pos];
+                            "missing operand in controlling expression");
+  const Token *tok = e->toks[e->pos];
 
   if (tok->kind == TOKEN_PP_NUMBER) {
     e->pos += 1;
@@ -137,7 +139,7 @@ static int parse_primary(PpEval* e, bool eval, PpValue* out) {
       return status;
     if (e->pos >= e->count || !punct(e->toks[e->pos], ")"))
       return pp_located_error(e->source, tok,
-        "missing ')' in controlling expression");
+                              "missing ')' in controlling expression");
     e->pos += 1;
     return 0;
   }
@@ -146,12 +148,12 @@ static int parse_primary(PpEval* e, bool eval, PpValue* out) {
     return parse_character(e, tok, out);
   }
   return pp_located_error(e->source, tok,
-    "invalid token in controlling expression");
+                          "invalid token in controlling expression");
 }
 
-static int parse_unary(PpEval* e, bool eval, PpValue* out) {
+static int parse_unary(PpEval *e, bool eval, PpValue *out) {
   if (e->pos < e->count) {
-    const Token* tok = e->toks[e->pos];
+    const Token *tok = e->toks[e->pos];
     if (punct(tok, "+")) {
       e->pos += 1;
       return parse_unary(e, eval, out);
@@ -184,14 +186,14 @@ static int parse_unary(PpEval* e, bool eval, PpValue* out) {
   return parse_primary(e, eval, out);
 }
 
-static int parse_multiplicative(PpEval* e, bool eval, PpValue* out) {
+static int parse_multiplicative(PpEval *e, bool eval, PpValue *out) {
   int status = parse_unary(e, eval, out);
   if (status != 0)
     return status;
   for (;;) {
     if (e->pos >= e->count)
       return 0;
-    const Token* tok = e->toks[e->pos];
+    const Token *tok = e->toks[e->pos];
     char op = 0;
     if (punct(tok, "*"))
       op = '*';
@@ -213,7 +215,7 @@ static int parse_multiplicative(PpEval* e, bool eval, PpValue* out) {
       if (right.u == 0) {
         if (eval)
           return pp_located_error(e->source, tok,
-            "division by zero in controlling expression");
+                                  "division by zero in controlling expression");
         out->u = 0;
       } else
         out->u = op == '/' ? out->u / right.u : out->u % right.u;
@@ -222,14 +224,14 @@ static int parse_multiplicative(PpEval* e, bool eval, PpValue* out) {
   }
 }
 
-static int parse_additive(PpEval* e, bool eval, PpValue* out) {
+static int parse_additive(PpEval *e, bool eval, PpValue *out) {
   int status = parse_multiplicative(e, eval, out);
   if (status != 0)
     return status;
   for (;;) {
     if (e->pos >= e->count)
       return 0;
-    const Token* tok = e->toks[e->pos];
+    const Token *tok = e->toks[e->pos];
     char op = 0;
     if (punct(tok, "+"))
       op = '+';
@@ -247,14 +249,14 @@ static int parse_additive(PpEval* e, bool eval, PpValue* out) {
   }
 }
 
-static int parse_shift(PpEval* e, bool eval, PpValue* out) {
+static int parse_shift(PpEval *e, bool eval, PpValue *out) {
   int status = parse_additive(e, eval, out);
   if (status != 0)
     return status;
   for (;;) {
     if (e->pos >= e->count)
       return 0;
-    const Token* tok = e->toks[e->pos];
+    const Token *tok = e->toks[e->pos];
     bool left = punct(tok, "<<");
     if (!left && !punct(tok, ">>"))
       return 0;
@@ -264,27 +266,26 @@ static int parse_shift(PpEval* e, bool eval, PpValue* out) {
     if (status != 0)
       return status;
     if (eval && right.u >= 64)
-      return pp_located_error(e->source, tok,
-        "shift amount out of range");
+      return pp_located_error(e->source, tok, "shift amount out of range");
     if (left)
       out->u = eval ? out->u << right.u : 0;
     else
       out->u = (eval && !out->is_unsigned)
-        ? (unsigned long)((long)out->u >> (long)right.u)
-        : (eval ? out->u >> right.u : 0);
+                   ? (unsigned long)((long)out->u >> (long)right.u)
+                   : (eval ? out->u >> right.u : 0);
   }
 }
 
 /* comparisons convert to unsigned when either side is unsigned */
-static int parse_relational(PpEval* e, bool eval, PpValue* out) {
+static int parse_relational(PpEval *e, bool eval, PpValue *out) {
   int status = parse_shift(e, eval, out);
   if (status != 0)
     return status;
   for (;;) {
     if (e->pos >= e->count)
       return 0;
-    const Token* tok = e->toks[e->pos];
-    const char* op = NULL;
+    const Token *tok = e->toks[e->pos];
+    const char *op = NULL;
     if (punct(tok, "<"))
       op = "<";
     else if (punct(tok, ">"))
@@ -315,14 +316,14 @@ static int parse_relational(PpEval* e, bool eval, PpValue* out) {
   }
 }
 
-static int parse_equality(PpEval* e, bool eval, PpValue* out) {
+static int parse_equality(PpEval *e, bool eval, PpValue *out) {
   int status = parse_relational(e, eval, out);
   if (status != 0)
     return status;
   for (;;) {
     if (e->pos >= e->count)
       return 0;
-    const Token* tok = e->toks[e->pos];
+    const Token *tok = e->toks[e->pos];
     bool negate = punct(tok, "!=");
     if (!negate && !punct(tok, "=="))
       return 0;
@@ -332,13 +333,13 @@ static int parse_equality(PpEval* e, bool eval, PpValue* out) {
     if (status != 0)
       return status;
     bool either_unsigned = out->is_unsigned || right.is_unsigned;
-    bool equal = either_unsigned ? out->u == right.u
-      : (long)out->u == (long)right.u;
+    bool equal =
+        either_unsigned ? out->u == right.u : (long)out->u == (long)right.u;
     *out = make_value(negate ? !equal : equal, false);
   }
 }
 
-static int parse_bit_and(PpEval* e, bool eval, PpValue* out) {
+static int parse_bit_and(PpEval *e, bool eval, PpValue *out) {
   int status = parse_equality(e, eval, out);
   if (status != 0)
     return status;
@@ -354,7 +355,7 @@ static int parse_bit_and(PpEval* e, bool eval, PpValue* out) {
   return 0;
 }
 
-static int parse_bit_xor(PpEval* e, bool eval, PpValue* out) {
+static int parse_bit_xor(PpEval *e, bool eval, PpValue *out) {
   int status = parse_bit_and(e, eval, out);
   if (status != 0)
     return status;
@@ -370,7 +371,7 @@ static int parse_bit_xor(PpEval* e, bool eval, PpValue* out) {
   return 0;
 }
 
-static int parse_bit_or(PpEval* e, bool eval, PpValue* out) {
+static int parse_bit_or(PpEval *e, bool eval, PpValue *out) {
   int status = parse_bit_xor(e, eval, out);
   if (status != 0)
     return status;
@@ -386,7 +387,7 @@ static int parse_bit_or(PpEval* e, bool eval, PpValue* out) {
   return 0;
 }
 
-static int parse_logical_and(PpEval* e, bool eval, PpValue* out) {
+static int parse_logical_and(PpEval *e, bool eval, PpValue *out) {
   int status = parse_bit_or(e, eval, out);
   if (status != 0)
     return status;
@@ -407,7 +408,7 @@ static int parse_logical_and(PpEval* e, bool eval, PpValue* out) {
   return 0;
 }
 
-static int parse_logical_or(PpEval* e, bool eval, PpValue* out) {
+static int parse_logical_or(PpEval *e, bool eval, PpValue *out) {
   int status = parse_logical_and(e, eval, out);
   if (status != 0)
     return status;
@@ -427,13 +428,13 @@ static int parse_logical_or(PpEval* e, bool eval, PpValue* out) {
   return 0;
 }
 
-static int parse_conditional(PpEval* e, bool eval, PpValue* out) {
+static int parse_conditional(PpEval *e, bool eval, PpValue *out) {
   int status = parse_logical_or(e, eval, out);
   if (status != 0)
     return status;
   if (e->pos >= e->count || !punct(e->toks[e->pos], "?"))
     return 0;
-  const Token* question = e->toks[e->pos];
+  const Token *question = e->toks[e->pos];
   e->pos += 1;
 
   PpValue taken;
@@ -442,7 +443,7 @@ static int parse_conditional(PpEval* e, bool eval, PpValue* out) {
     return status;
   if (e->pos >= e->count || !punct(e->toks[e->pos], ":"))
     return pp_located_error(e->source, question,
-      "missing ':' in controlling expression");
+                            "missing ':' in controlling expression");
   e->pos += 1;
   PpValue other;
   status = parse_conditional(e, eval && out->u == 0, &other);
@@ -455,7 +456,7 @@ static int parse_conditional(PpEval* e, bool eval, PpValue* out) {
   return 0;
 }
 
-int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out) {
+int ppexpr_eval(Lexer *lexer, Token **toks, size_t count, long *out) {
   if (!lexer || !lexer->pp_source || !toks || !out || count == 0)
     return -1;
 
@@ -472,7 +473,7 @@ int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out) {
     return status;
   if (e.pos < count)
     return pp_located_error(e.source, toks[e.pos],
-      "trailing tokens in controlling expression");
+                            "trailing tokens in controlling expression");
   *out = (long)value.u;
   return 0;
 }

@@ -1,12 +1,12 @@
-#include <stdlib.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "qcc/symbol.h"
 #include "qcc/initalloc.h"
+#include "qcc/symbol.h"
 
-static Scope* scope_create(Scope* upref) {
-  Scope* scope = (Scope *)malloc(sizeof(Scope));
+static Scope *scope_create(Scope *upref) {
+  Scope *scope = (Scope *)malloc(sizeof(Scope));
   scope->lookup = hashmap_create();
   scope->typeref = hashmap_create();
   scope->upref = upref;
@@ -15,15 +15,15 @@ static Scope* scope_create(Scope* upref) {
 }
 
 // deallocates all children scopes as well
-static void scope_destroy(Scope* scope) {
+static void scope_destroy(Scope *scope) {
   if (!scope)
     return;
 
-  Scope* tmp=0;
+  Scope *tmp = 0;
   while (tmp = list_fpop(&scope->subscope)) {
     if (tmp == (Scope *)-1)
       break;
-    scope_destroy(tmp); 
+    scope_destroy(tmp);
   }
 
   hashmap_destroy(scope->lookup);
@@ -32,14 +32,12 @@ static void scope_destroy(Scope* scope) {
   return;
 }
 
-static int scope_typedef(Scope* scope, const char* name, Type* type) {
+static int scope_typedef(Scope *scope, const char *name, Type *type) {
   int result;
   if (!scope)
     return -1;
-  result = hashmap_insert(scope->typeref, &(Entry) {
-    .key = name,
-    .value = (void *)type
-  });
+  result = hashmap_insert(scope->typeref,
+                          &(Entry){.key = name, .value = (void *)type});
   return result < 0 ? -1 : 0;
 }
 
@@ -51,14 +49,15 @@ static int scope_typedef(Scope* scope, const char* name, Type* type) {
  * A scope lookup must compare whole names, so probe the same way
  * hashmap_insert() does and compare with strcmp().
  */
-static Entry* scope_entry(Hashmap* map, const char* key) {
+static Entry *scope_entry(Hashmap *map, const char *key) {
   hash_t index;
 
   if (!map || !key)
     return NULL;
 
   index = hashmap_hash(key, map->capacity);
-  for (size_t probes = 0; probes < map->capacity && map->entries[index].key; probes++) {
+  for (size_t probes = 0; probes < map->capacity && map->entries[index].key;
+       probes++) {
     if (map->entries[index].key != HASHMAP_TOMB &&
         strcmp(map->entries[index].key, key) == 0)
       return &map->entries[index];
@@ -68,15 +67,15 @@ static Entry* scope_entry(Hashmap* map, const char* key) {
 }
 
 /* --- public symbol object api --- */
-const char* symbol_name(const Token* ident) {
+const char *symbol_name(const Token *ident) {
   if (!ident)
     return NULL;
   // preprocessed tokens carry their name in `spelling`
   return ident->spelling ? ident->spelling : ident->value.ident;
 }
 
-Symbol* symbol_create(int store, Type* type, Token* ident) {
-  Symbol* symbol = (Symbol *)calloc(1, sizeof(Symbol));
+Symbol *symbol_create(int store, Type *type, Token *ident) {
+  Symbol *symbol = (Symbol *)calloc(1, sizeof(Symbol));
 
   if (!symbol)
     return NULL;
@@ -98,14 +97,14 @@ Symbol* symbol_create(int store, Type* type, Token* ident) {
   return symbol;
 }
 
-void symbol_destroy(Symbol* symbol) {
+void symbol_destroy(Symbol *symbol) {
   if (symbol)
     free(symbol);
   return;
 }
 
 /* --- public symbol table api --- */
-static void install_predicates(Scope* scope) {
+static void install_predicates(Scope *scope) {
   scope_typedef(scope, "void", pred_void);
   scope_typedef(scope, "_Bool", pred_bool);
   scope_typedef(scope, "char", pred_char);
@@ -135,8 +134,8 @@ static void install_predicates(Scope* scope) {
   return;
 }
 
-Symtab* symtab_create(void) {
-  Symtab* table = (Symtab *)malloc(sizeof(Symtab));
+Symtab *symtab_create(void) {
+  Symtab *table = (Symtab *)malloc(sizeof(Symtab));
   table->tag = scope_create(NULL);
   table->current = table->global = scope_create(NULL);
   table->symbols = NULL;
@@ -147,7 +146,7 @@ Symtab* symtab_create(void) {
   return table;
 }
 
-void symtab_reset(Symtab* table) {
+void symtab_reset(Symtab *table) {
   size_t i;
 
   if (!table)
@@ -168,7 +167,7 @@ void symtab_reset(Symtab* table) {
   return;
 }
 
-void symtab_destroy(Symtab* table) {
+void symtab_destroy(Symtab *table) {
   if (table) {
     size_t i;
 
@@ -184,25 +183,22 @@ void symtab_destroy(Symtab* table) {
   return;
 }
 
-void symtab_enter(Symtab* table) {
+void symtab_enter(Symtab *table) {
   if (table) {
-    list_fpush(
-      &table->current->subscope,
-      scope_create(table->current)
-    );
+    list_fpush(&table->current->subscope, scope_create(table->current));
     table->current = (Scope *)list_top(table->current->subscope);
   }
   return;
 }
 
-void symtab_leave(Symtab* table) {
+void symtab_leave(Symtab *table) {
   if (table)
     table->current = table->current->upref;
   return;
 }
 
-int symtab_install(Symtab* table, Symbol* symbol) {
-  const char* key;
+int symtab_install(Symtab *table, Symbol *symbol) {
+  const char *key;
   int index;
 
   if (!table || !symbol)
@@ -213,20 +209,15 @@ int symtab_install(Symtab* table, Symbol* symbol) {
     return -1;
 
   symbol->scope = table->current;
-  index = hashmap_insert(
-    table->current->lookup,
-    &(Entry) {
-      .key = key,
-      .value = symbol
-    }
-  );
+  index = hashmap_insert(table->current->lookup,
+                         &(Entry){.key = key, .value = symbol});
   if (index < 0)
     return -1;
 
   if (table->symbol_count == table->symbol_capacity) {
     size_t capacity = table->symbol_capacity ? table->symbol_capacity * 2 : 32;
-    Symbol** symbols =
-      (Symbol **)realloc(table->symbols, capacity * sizeof(Symbol *));
+    Symbol **symbols =
+        (Symbol **)realloc(table->symbols, capacity * sizeof(Symbol *));
     if (!symbols)
       return -1;
     table->symbols = symbols;
@@ -237,26 +228,23 @@ int symtab_install(Symtab* table, Symbol* symbol) {
   return index;
 }
 
-int symtab_remove(Symtab* table, Symbol* symbol) {
+int symtab_remove(Symtab *table, Symbol *symbol) {
   if (!table || !symbol)
     return -1;
 
-  return hashmap_remove(
-    table->current->lookup,
-    symbol_name(symbol->ident)
-  );
+  return hashmap_remove(table->current->lookup, symbol_name(symbol->ident));
 }
 
 /* lookup an identifier in `scope` only */
-Symbol* scope_lookup_local(Scope* scope, Token* ident) {
-  Entry* result = scope_entry(scope ? scope->lookup : NULL, symbol_name(ident));
+Symbol *scope_lookup_local(Scope *scope, Token *ident) {
+  Entry *result = scope_entry(scope ? scope->lookup : NULL, symbol_name(ident));
 
   return (result) ? (Symbol *)result->value : NULL;
 }
 
 /* lookup an identifier from a given scope, walking outwards */
-Symbol* scope_lookup(Scope* scope, Token* ident) {
-  Symbol* symbol;
+Symbol *scope_lookup(Scope *scope, Token *ident) {
+  Symbol *symbol;
 
   if (!scope)
     return NULL;
@@ -265,19 +253,19 @@ Symbol* scope_lookup(Scope* scope, Token* ident) {
   return (symbol) ? symbol : scope_lookup(scope->upref, ident);
 }
 
-int scope_typedef_install(Scope* scope, const char* name, Type* type) {
+int scope_typedef_install(Scope *scope, const char *name, Type *type) {
   if (!scope || !name || !*name || !type)
     return -1;
   return scope_typedef(scope, name, type);
 }
 
-Type* scope_typedef_lookup(Scope* scope, const char* name) {
+Type *scope_typedef_lookup(Scope *scope, const char *name) {
   if (!name)
     return NULL;
   for (; scope; scope = scope->upref) {
-    Entry* entry = scope_entry(scope->typeref, name);
+    Entry *entry = scope_entry(scope->typeref, name);
     if (entry)
-      return (Type*)entry->value;
+      return (Type *)entry->value;
   }
   return NULL;
 }

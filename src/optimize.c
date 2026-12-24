@@ -5,8 +5,8 @@
 #include "qcc/ssa.h"
 
 #include <limits.h>
-#include <stdio.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -121,8 +121,8 @@ int opt_registry_run_pipeline_with(Optreg *r, IrModule *m,
   return 0;
 }
 
-int opt_registry_run_pipeline(Optreg *r, IrModule *m,
-                              const char *const *names, size_t count) {
+int opt_registry_run_pipeline(Optreg *r, IrModule *m, const char *const *names,
+                              size_t count) {
   return opt_registry_run_pipeline_with(r, m, names, count, NULL);
 }
 
@@ -144,11 +144,11 @@ int opt_register_defaults(Optreg *r) {
 
 int opt_run_default(IrModule *m) {
   static const char *const pipeline[] = {
-    "cfg-simplify", "constfold", "instcombine", "copyprop",
-    "cfg-simplify", "mem2reg", "constfold", "instcombine", "copyprop",
-    "cfg-simplify", "constfold", "instcombine", "copyprop",
-    "dce", "loop-vectorize", "loop-unroll", "dce", "global-dce"
-  };
+      "cfg-simplify", "constfold",    "instcombine",    "copyprop",
+      "cfg-simplify", "mem2reg",      "constfold",      "instcombine",
+      "copyprop",     "cfg-simplify", "constfold",      "instcombine",
+      "copyprop",     "dce",          "loop-vectorize", "loop-unroll",
+      "dce",          "global-dce"};
   Optreg r;
   int status;
   if (!m)
@@ -158,7 +158,7 @@ int opt_run_default(IrModule *m) {
     return -1;
   }
   status = opt_registry_run_pipeline(&r, m, pipeline,
-    sizeof(pipeline) / sizeof(pipeline[0]));
+                                     sizeof(pipeline) / sizeof(pipeline[0]));
   opt_registry_release(&r);
   return status;
 }
@@ -176,7 +176,7 @@ static int value_same(IrValue a, IrValue b) {
     return a.temp == b.temp;
   if (a.global || b.global)
     return a.global && b.global && a.tls == b.tls &&
-      !strcmp(a.global, b.global);
+           !strcmp(a.global, b.global);
   return a.imm == b.imm;
 }
 
@@ -225,44 +225,64 @@ static int fold_binary(IrOp op, IrType type, int64_t av, int64_t bv,
   uint64_t ua = (uint64_t)av, ub = (uint64_t)bv;
   int wide = type != IR_W;
   switch (op) {
-  case IR_ADD: *out = norm_value(type, ua + ub); return 0;
-  case IR_SUB: *out = norm_value(type, ua - ub); return 0;
-  case IR_MUL: *out = norm_value(type, ua * ub); return 0;
+  case IR_ADD:
+    *out = norm_value(type, ua + ub);
+    return 0;
+  case IR_SUB:
+    *out = norm_value(type, ua - ub);
+    return 0;
+  case IR_MUL:
+    *out = norm_value(type, ua * ub);
+    return 0;
   case IR_DIV:
-    if (bv == 0) return -1;
+    if (bv == 0)
+      return -1;
     if (wide) {
-      if (av == INT64_MIN && bv == -1) return -1;
+      if (av == INT64_MIN && bv == -1)
+        return -1;
       *out = av / bv;
     } else {
       int32_t x = (int32_t)av, y = (int32_t)bv;
-      if (x == INT32_MIN && y == -1) return -1;
+      if (x == INT32_MIN && y == -1)
+        return -1;
       *out = x / y;
     }
     return 0;
   case IR_REM:
-    if (bv == 0) return -1;
+    if (bv == 0)
+      return -1;
     if (wide) {
-      if (av == INT64_MIN && bv == -1) return -1;
+      if (av == INT64_MIN && bv == -1)
+        return -1;
       *out = av % bv;
     } else {
       int32_t x = (int32_t)av, y = (int32_t)bv;
-      if (x == INT32_MIN && y == -1) return -1;
+      if (x == INT32_MIN && y == -1)
+        return -1;
       *out = x % y;
     }
     return 0;
   case IR_UDIV:
-    if (bv == 0) return -1;
-    *out = norm_value(type,
-      wide ? (uint64_t)(ua / ub) : (uint64_t)((uint32_t)ua / (uint32_t)ub));
+    if (bv == 0)
+      return -1;
+    *out = norm_value(type, wide ? (uint64_t)(ua / ub)
+                                 : (uint64_t)((uint32_t)ua / (uint32_t)ub));
     return 0;
   case IR_UREM:
-    if (bv == 0) return -1;
-    *out = norm_value(type,
-      wide ? (uint64_t)(ua % ub) : (uint64_t)((uint32_t)ua % (uint32_t)ub));
+    if (bv == 0)
+      return -1;
+    *out = norm_value(type, wide ? (uint64_t)(ua % ub)
+                                 : (uint64_t)((uint32_t)ua % (uint32_t)ub));
     return 0;
-  case IR_AND: *out = norm_value(type, ua & ub); return 0;
-  case IR_OR: *out = norm_value(type, ua | ub); return 0;
-  case IR_XOR: *out = norm_value(type, ua ^ ub); return 0;
+  case IR_AND:
+    *out = norm_value(type, ua & ub);
+    return 0;
+  case IR_OR:
+    *out = norm_value(type, ua | ub);
+    return 0;
+  case IR_XOR:
+    *out = norm_value(type, ua ^ ub);
+    return 0;
   case IR_SHL: {
     unsigned sh = (unsigned)bv & (wide ? 63u : 31u);
     *out = norm_value(type, ua << sh);
@@ -272,8 +292,10 @@ static int fold_binary(IrOp op, IrType type, int64_t av, int64_t bv,
   case IR_SAR: {
     unsigned sh = (unsigned)bv & (wide ? 63u : 31u);
     if (op == IR_SHR) {
-      if (wide) *out = norm_value(type, ua >> sh);
-      else *out = (int64_t)((uint32_t)ua >> sh);
+      if (wide)
+        *out = norm_value(type, ua >> sh);
+      else
+        *out = (int64_t)((uint32_t)ua >> sh);
     } else if (wide) {
       *out = av >> sh;
     } else {
@@ -294,17 +316,38 @@ static int fold_compare(IrOp op, IrType type, int64_t av, int64_t bv,
   uint32_t auw = (uint32_t)ua, buw = (uint32_t)ub;
   int r = 0;
   switch (op) {
-  case IR_EQ: r = av == bv; break;
-  case IR_NE: r = av != bv; break;
-  case IR_LT: r = wide ? av < bv : aw < bw; break;
-  case IR_LE: r = wide ? av <= bv : aw <= bw; break;
-  case IR_GT: r = wide ? av > bv : aw > bw; break;
-  case IR_GE: r = wide ? av >= bv : aw >= bw; break;
-  case IR_ULT: r = wide ? ua < ub : auw < buw; break;
-  case IR_ULE: r = wide ? ua <= ub : auw <= buw; break;
-  case IR_UGT: r = wide ? ua > ub : auw > buw; break;
-  case IR_UGE: r = wide ? ua >= ub : auw >= buw; break;
-  default: return -1;
+  case IR_EQ:
+    r = av == bv;
+    break;
+  case IR_NE:
+    r = av != bv;
+    break;
+  case IR_LT:
+    r = wide ? av < bv : aw < bw;
+    break;
+  case IR_LE:
+    r = wide ? av <= bv : aw <= bw;
+    break;
+  case IR_GT:
+    r = wide ? av > bv : aw > bw;
+    break;
+  case IR_GE:
+    r = wide ? av >= bv : aw >= bw;
+    break;
+  case IR_ULT:
+    r = wide ? ua < ub : auw < buw;
+    break;
+  case IR_ULE:
+    r = wide ? ua <= ub : auw <= buw;
+    break;
+  case IR_UGT:
+    r = wide ? ua > ub : auw > buw;
+    break;
+  case IR_UGE:
+    r = wide ? ua >= ub : auw >= buw;
+    break;
+  default:
+    return -1;
   }
   *out = r ? 1 : 0;
   return 0;
@@ -347,8 +390,10 @@ static int fold_inst(const IrInst *in, IrValue *out) {
     int64_t v;
     if (a.type != IR_W)
       return -1;
-    if (in->op == IR_EXT) v = (int32_t)a.imm;
-    else v = (uint32_t)a.imm;
+    if (in->op == IR_EXT)
+      v = (int32_t)a.imm;
+    else
+      v = (uint32_t)a.imm;
     *out = ir_imm(in->dest.type, v);
     return out->type == IR_INVALID ? -1 : 0;
   }
@@ -420,9 +465,9 @@ int opt_pass_instcombine(IrModule *m) {
           IrValue a = in->a, bv = in->b, repl;
           int have = 0;
           if (in->dest.temp) {
-            if (a.type != IR_S && a.type != IR_D &&
-                in->op >= IR_ADD && in->op <= IR_SAR &&
-                a.type == in->dest.type && bv.type == in->dest.type) {
+            if (a.type != IR_S && a.type != IR_D && in->op >= IR_ADD &&
+                in->op <= IR_SAR && a.type == in->dest.type &&
+                bv.type == in->dest.type) {
               int a0 = is_imm(a) && a.imm == 0;
               int b0 = is_imm(bv) && bv.imm == 0;
               int a1 = is_imm(a) && a.imm == 1;
@@ -432,61 +477,108 @@ int opt_pass_instcombine(IrModule *m) {
               int same = value_same(a, bv);
               switch (in->op) {
               case IR_ADD:
-                if (b0) { repl = a; have = 1; }
-                else if (a0) { repl = bv; have = 1; }
+                if (b0) {
+                  repl = a;
+                  have = 1;
+                } else if (a0) {
+                  repl = bv;
+                  have = 1;
+                }
                 break;
               case IR_SUB:
-                if (b0) { repl = a; have = 1; }
-                else if (same) { repl = zero_of(in->dest.type); have = 1; }
+                if (b0) {
+                  repl = a;
+                  have = 1;
+                } else if (same) {
+                  repl = zero_of(in->dest.type);
+                  have = 1;
+                }
                 break;
               case IR_MUL:
-                if (a0 || b0) { repl = zero_of(in->dest.type); have = 1; }
-                else if (b1) { repl = a; have = 1; }
-                else if (a1) { repl = bv; have = 1; }
+                if (a0 || b0) {
+                  repl = zero_of(in->dest.type);
+                  have = 1;
+                } else if (b1) {
+                  repl = a;
+                  have = 1;
+                } else if (a1) {
+                  repl = bv;
+                  have = 1;
+                }
                 break;
               case IR_DIV:
               case IR_UDIV:
-                if (b1) { repl = a; have = 1; }
+                if (b1) {
+                  repl = a;
+                  have = 1;
+                }
                 break;
               case IR_REM:
               case IR_UREM:
-                if (b1) { repl = zero_of(in->dest.type); have = 1; }
+                if (b1) {
+                  repl = zero_of(in->dest.type);
+                  have = 1;
+                }
                 break;
               case IR_AND:
-                if (a0 || b0) { repl = zero_of(in->dest.type); have = 1; }
-                else if (bm1) { repl = a; have = 1; }
-                else if (am1) { repl = bv; have = 1; }
-                else if (same) { repl = a; have = 1; }
+                if (a0 || b0) {
+                  repl = zero_of(in->dest.type);
+                  have = 1;
+                } else if (bm1) {
+                  repl = a;
+                  have = 1;
+                } else if (am1) {
+                  repl = bv;
+                  have = 1;
+                } else if (same) {
+                  repl = a;
+                  have = 1;
+                }
                 break;
               case IR_OR:
-                if (b0) { repl = a; have = 1; }
-                else if (a0) { repl = bv; have = 1; }
-                else if (same) { repl = a; have = 1; }
-                else if (am1 || bm1) {
-                  repl = ir_imm(in->dest.type, -1); have = 1;
+                if (b0) {
+                  repl = a;
+                  have = 1;
+                } else if (a0) {
+                  repl = bv;
+                  have = 1;
+                } else if (same) {
+                  repl = a;
+                  have = 1;
+                } else if (am1 || bm1) {
+                  repl = ir_imm(in->dest.type, -1);
+                  have = 1;
                 }
                 break;
               case IR_XOR:
-                if (b0) { repl = a; have = 1; }
-                else if (a0) { repl = bv; have = 1; }
-                else if (same) {
-                  repl = zero_of(in->dest.type); have = 1;
+                if (b0) {
+                  repl = a;
+                  have = 1;
+                } else if (a0) {
+                  repl = bv;
+                  have = 1;
+                } else if (same) {
+                  repl = zero_of(in->dest.type);
+                  have = 1;
                 }
                 break;
               case IR_SHL:
               case IR_SHR:
               case IR_SAR:
-                if (b0) { repl = a; have = 1; }
+                if (b0) {
+                  repl = a;
+                  have = 1;
+                }
                 break;
               default:
                 break;
               }
-            } else if (a.type != IR_S && a.type != IR_D &&
-                       in->op >= IR_EQ && in->op <= IR_UGE &&
-                       in->dest.type == IR_W && value_same(a, bv)) {
-              int truth = (in->op == IR_EQ || in->op == IR_LE ||
-                           in->op == IR_GE || in->op == IR_ULE ||
-                           in->op == IR_UGE);
+            } else if (a.type != IR_S && a.type != IR_D && in->op >= IR_EQ &&
+                       in->op <= IR_UGE && in->dest.type == IR_W &&
+                       value_same(a, bv)) {
+              int truth =
+                  (in->op == IR_EQ || in->op == IR_LE || in->op == IR_GE ||
+                   in->op == IR_ULE || in->op == IR_UGE);
               repl = ir_imm(IR_W, truth ? 1 : 0);
               have = 1;
             }
@@ -537,11 +629,11 @@ int opt_pass_copyprop(IrModule *m) {
 
 static int dce_is_root(IrOp op) {
   return op == IR_STORE || op == IR_CALL || op == IR_VASTART ||
-    op == IR_VAEND || op == IR_VAARG;
+         op == IR_VAEND || op == IR_VAARG;
 }
 
 static void dce_mark_value(IrValue v, unsigned char *live, size_t n,
-  size_t *stack, size_t *top) {
+                           size_t *stack, size_t *top) {
   size_t id;
   if (!v.temp || temp_id_of(v, n, &id) != 0)
     return;
@@ -552,7 +644,7 @@ static void dce_mark_value(IrValue v, unsigned char *live, size_t n,
 }
 
 static void dce_mark_uses(IrInst *in, unsigned char *live, size_t n,
-  size_t *stack, size_t *top) {
+                          size_t *stack, size_t *top) {
   if (in->op == IR_PHI) {
     for (size_t k = 0; k < in->nphi; k++)
       dce_mark_value(in->phi[k].value, live, n, stack, top);
@@ -605,8 +697,8 @@ int opt_pass_dce(IrModule *m) {
       while (in) {
         IrInst *next = in->next;
         size_t id;
-        int used = in->dest.temp && temp_id_of(in->dest, n, &id) == 0 &&
-          live[id];
+        int used =
+            in->dest.temp && temp_id_of(in->dest, n, &id) == 0 && live[id];
         if (!dce_is_root(in->op) && !used) {
           if (ir_erase_inst(b, in) != 0) {
             free(defs);
@@ -653,7 +745,7 @@ static int fanin_name_used(IrFunction *f, const char *name) {
 }
 
 static int split_block_fanin(IrFunction *f, IrBlock *s, IrBlock **group,
-  size_t ng) {
+                             size_t ng) {
   char name[64];
   unsigned serial = 0;
   IrBlock *m;
@@ -777,7 +869,10 @@ static int simplify_function(IrFunction *f) {
     for (IrBlock *b = f->first; b; b = b->next) {
       if (b->term == IR_JNZ) {
         if (b->target == b->otherwise) {
-          if (ir_fold_jnz(b, 1) != 0) { cfg_destroy(cfg); return -1; }
+          if (ir_fold_jnz(b, 1) != 0) {
+            cfg_destroy(cfg);
+            return -1;
+          }
           changed = 1;
         } else if (!b->value.temp && !b->value.global) {
           if (ir_fold_jnz(b, b->value.imm != 0) != 0) {
@@ -795,7 +890,10 @@ static int simplify_function(IrFunction *f) {
     if (cfg->reachable < cfg->count) {
       IrBlock **dead = qcc_malloc_array(cfg->count, sizeof(*dead));
       size_t ndead = 0;
-      if (!dead) { cfg_destroy(cfg); return -1; }
+      if (!dead) {
+        cfg_destroy(cfg);
+        return -1;
+      }
       for (size_t i = 0; i < cfg->count; i++)
         if (!cfg->nodes[i].reachable)
           dead[ndead++] = cfg->nodes[i].block;
@@ -867,8 +965,7 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
           s->promotable = 0;
         if (in->a.temp == addr) {
           s->used = 1;
-          if (in->mem_width == 1 || in->mem_width == 2 ||
-              in->mem_width == 8)
+          if (in->mem_width == 1 || in->mem_width == 2 || in->mem_width == 8)
             s->promotable = 0;
           slot_record_type(s, in->dest.type);
         }
@@ -880,8 +977,7 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
         }
         if (in->b.temp == addr) {
           s->used = 1;
-          if (in->mem_width == 1 || in->mem_width == 2 ||
-              in->mem_width == 8)
+          if (in->mem_width == 1 || in->mem_width == 2 || in->mem_width == 8)
             s->promotable = 0;
           slot_record_type(s, in->a.type);
         }
@@ -904,16 +1000,14 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
       if (in->a.temp == addr || in->b.temp == addr)
         s->promotable = 0;
     }
-    if ((b->term == IR_RET || b->term == IR_JNZ) &&
-        b->value.temp == addr)
+    if ((b->term == IR_RET || b->term == IR_JNZ) && b->value.temp == addr)
       s->promotable = 0;
   }
   if (s->promotable && s->used) {
     int64_t size = s->alloc ? s->alloc->b.imm : 0;
     if (s->type == IR_W && (size <= 0 || size > 4))
       s->promotable = 0;
-    else if ((s->type == IR_L || s->type == IR_PTR) &&
-             (size <= 0 || size > 8))
+    else if ((s->type == IR_L || s->type == IR_PTR) && (size <= 0 || size > 8))
       s->promotable = 0;
   }
 }
@@ -958,8 +1052,7 @@ static int mem2reg_function(IrFunction *f) {
       nlist++;
     }
   }
-  if (nlist &&
-      ssa_construct_function(f, list, nlist) != 0)
+  if (nlist && ssa_construct_function(f, list, nlist) != 0)
     goto done;
   rc = 0;
 
@@ -1011,8 +1104,8 @@ static void mark_reference(GlobalDce *ctx, const char *name) {
   if (!name)
     return;
   GlobalDef key = {.name = name};
-  GlobalDef *def = bsearch(&key, ctx->defs, ctx->count, sizeof *def,
-                          compare_global);
+  GlobalDef *def =
+      bsearch(&key, ctx->defs, ctx->count, sizeof *def, compare_global);
   if (def) /* References to definitions in other units need no traversal. */
     mark_global(ctx, def);
 }

@@ -1,0 +1,33 @@
+CompileFlags:
+  # Add flags if you don't have a compile_commands.json, or to override them
+  Add: 
+    - src/*.c
+    - -std=c99          # Set C standard (e.g., c11, c17, c23)
+    - -Wall             # Enable standard warnings
+    - -Wextra           # Enable extra warnings
+    - -Wpedantic        # Enforce strict ISO C compliance
+    - -Iinclude         # Add local header directory (relative to project root)
+  # Remove flags that clangd doesn't understand (useful if using GCC-specific flags)
+  Remove:
+    - -W*               # Example: strip incompatible warning flags if needed
+
+Diagnostics:
+  # Enable clang-tidy static analysis checks inside your editor
+  ClangTidy:
+    Add:
+      - bugprone-*
+      - cert-*
+      - readability-*
+    Remove:
+      - readability-magic-numbers
+      - bugprone-easily-swappable-parameters
+  # Suppress specific noisy warnings
+  Suppress:
+    - unused-includes
+
+InlayHints:
+  Enabled: Yes
+  ParameterNames: Yes
+  DeducedTypes: Yes
+  Designators: Yes      # Helpful for C99/C11 designated initializers (e.g., .x = 1)
+

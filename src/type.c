@@ -1,11 +1,11 @@
-#include <stdio.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "qcc/type.h"
-#include "qcc/target.h"
 #include "qcc/initalloc.h"
+#include "qcc/target.h"
+#include "qcc/type.h"
 
 /*
  * Canonical predicate types.
@@ -14,42 +14,43 @@
  * bound target profile by type_bind_target(), so that the target record
  * stays the single source of every type property.
  */
-Type* pred_void = &(Type) {.kind = TYPE_VOID};
-Type* pred_bool = &(Type) {.kind = TYPE_BOOL};
-Type* pred_enum = &(Type) {.kind = TYPE_ENUM};
+Type *pred_void = &(Type){.kind = TYPE_VOID};
+Type *pred_bool = &(Type){.kind = TYPE_BOOL};
+Type *pred_enum = &(Type){.kind = TYPE_ENUM};
 
-Type* pred_char = &(Type) {.kind = TYPE_CHAR, .sign = true};
-Type* pred_short = &(Type) {.kind = TYPE_SHORT, .sign = true};
-Type* pred_int = &(Type) {.kind = TYPE_INTEGER, .sign = true};
-Type* pred_long = &(Type) {.kind = TYPE_LONG, .sign = true};
-Type* pred_llong = &(Type) {.kind = TYPE_LLONG, .sign = true};
+Type *pred_char = &(Type){.kind = TYPE_CHAR, .sign = true};
+Type *pred_short = &(Type){.kind = TYPE_SHORT, .sign = true};
+Type *pred_int = &(Type){.kind = TYPE_INTEGER, .sign = true};
+Type *pred_long = &(Type){.kind = TYPE_LONG, .sign = true};
+Type *pred_llong = &(Type){.kind = TYPE_LLONG, .sign = true};
 
-Type* pred_uchar = &(Type) {.kind = TYPE_CHAR};
-Type* pred_ushort = &(Type) {.kind = TYPE_SHORT};
-Type* pred_uint = &(Type) {.kind = TYPE_INTEGER};
-Type* pred_ulong = &(Type) {.kind = TYPE_LONG};
-Type* pred_ullong = &(Type) {.kind = TYPE_LLONG};
+Type *pred_uchar = &(Type){.kind = TYPE_CHAR};
+Type *pred_ushort = &(Type){.kind = TYPE_SHORT};
+Type *pred_uint = &(Type){.kind = TYPE_INTEGER};
+Type *pred_ulong = &(Type){.kind = TYPE_LONG};
+Type *pred_ullong = &(Type){.kind = TYPE_LLONG};
 
-Type* pred_float = &(Type) {.kind = TYPE_FLOAT};
-Type* pred_double = &(Type) {.kind = TYPE_DOUBLE};
-Type* pred_ldouble = &(Type) {.kind = TYPE_LDOUBLE};
+Type *pred_float = &(Type){.kind = TYPE_FLOAT};
+Type *pred_double = &(Type){.kind = TYPE_DOUBLE};
+Type *pred_ldouble = &(Type){.kind = TYPE_LDOUBLE};
 
 /* SysV x86-64 va_list: array[1] of a 24-byte, 8-aligned element.  Declared
    as an array so ordinary expression/parameter rules decay it to a pointer,
    matching GCC's __builtin_va_list. */
 static Type va_list_struct = {
-  .kind = TYPE_STRUCT, .size = 24, .align = 8, .builtin = true
-};
-Type* pred_va_list = &(Type) {
-  .kind = TYPE_ARRAY, .size = 24, .align = 8, .builtin = true,
-  .ty_array = {.atype = &va_list_struct, .length = 1}
-};
+    .kind = TYPE_STRUCT, .size = 24, .align = 8, .builtin = true};
+Type *pred_va_list =
+    &(Type){.kind = TYPE_ARRAY,
+            .size = 24,
+            .align = 8,
+            .builtin = true,
+            .ty_array = {.atype = &va_list_struct, .length = 1}};
 
 /* the profile every predicate type is sized from */
-static const Target* bound_target = NULL;
+static const Target *bound_target = NULL;
 
-static void bind_pred(Type* type, TargetTypeId id) {
-  const TargetTypeInfo* info = target_type_info(bound_target, id);
+static void bind_pred(Type *type, TargetTypeId id) {
+  const TargetTypeInfo *info = target_type_info(bound_target, id);
 
   if (!type || !info)
     return;
@@ -59,7 +60,7 @@ static void bind_pred(Type* type, TargetTypeId id) {
   type->sign = info->is_signed;
 }
 
-void type_bind_target(const struct target* target) {
+void type_bind_target(const struct target *target) {
   if (!target || bound_target == target)
     return;
 
@@ -69,7 +70,8 @@ void type_bind_target(const struct target* target) {
   bind_pred(pred_bool, TARGET_TYPE_BOOL);
   bind_pred(pred_enum, TARGET_TYPE_ENUM);
   /* plain char takes its signedness from the target */
-  bind_pred(pred_char, target->char_is_signed ? TARGET_TYPE_CHAR : TARGET_TYPE_UCHAR);
+  bind_pred(pred_char,
+            target->char_is_signed ? TARGET_TYPE_CHAR : TARGET_TYPE_UCHAR);
   bind_pred(pred_uchar, TARGET_TYPE_UCHAR);
   bind_pred(pred_short, TARGET_TYPE_SHORT);
   bind_pred(pred_ushort, TARGET_TYPE_USHORT);
@@ -84,13 +86,13 @@ void type_bind_target(const struct target* target) {
   bind_pred(pred_ldouble, TARGET_TYPE_LDOUBLE);
 }
 
-const struct target* type_target(void) {
+const struct target *type_target(void) {
   if (!bound_target)
     type_bind_target(target_x86_64_linux());
   return bound_target;
 }
 
-static TargetTypeId type_target_id(const Type* type) {
+static TargetTypeId type_target_id(const Type *type) {
   if (!type)
     return TARGET_TYPE_VOID;
   if (type->kind & TYPE_VOID)
@@ -120,7 +122,7 @@ static TargetTypeId type_target_id(const Type* type) {
   return TARGET_TYPE_VOID;
 }
 
-const char* type_name(const Type* type) {
+const char *type_name(const Type *type) {
   if (!type)
     return "<none>";
   if (type->kind & TYPE_VOID)
@@ -158,24 +160,22 @@ const char* type_name(const Type* type) {
   return "<type>";
 }
 
-int type_rank(const Type* type) {
-  const TargetTypeInfo* info =
-    target_type_info(type_target(), type_target_id(type));
+int type_rank(const Type *type) {
+  const TargetTypeInfo *info =
+      target_type_info(type_target(), type_target_id(type));
   return info ? info->rank : 0;
 }
 
 /* --- public type api --- */
-void type_destroy(Type* type) {
-  (void)type;
-}
+void type_destroy(Type *type) { (void)type; }
 
-void type_free(Type* type) {
+void type_free(Type *type) {
   if (!type)
     return;
   if (type->kind & (TYPE_STRUCT | TYPE_UNION)) {
-    Field* f = type->ty_comp.fields;
+    Field *f = type->ty_comp.fields;
     while (f) {
-      Field* next = f->next;
+      Field *next = f->next;
       free(f);
       f = next;
     }
@@ -184,50 +184,42 @@ void type_free(Type* type) {
   free(type);
 }
 
-bool type_ischar(Type* type) { return type->kind & TYPE_CHAR; }
-bool type_isshort(Type* type) { return type->kind & TYPE_SHORT; }
-bool type_isint(Type* type) { return type->kind & TYPE_INTEGER; }
-bool type_islong(Type* type) { return type->kind & TYPE_LONG; }
-bool type_isunsign(const Type* type) { return !type->sign; }
-bool type_isnum(Type* type) {
-  return type && (
-    type_ischar(type) ||
-    type_isshort(type) ||
-    type_isint(type) ||
-    type_islong(type) ||
-    (type->kind & TYPE_LLONG)
-  );
+bool type_ischar(Type *type) { return type->kind & TYPE_CHAR; }
+bool type_isshort(Type *type) { return type->kind & TYPE_SHORT; }
+bool type_isint(Type *type) { return type->kind & TYPE_INTEGER; }
+bool type_islong(Type *type) { return type->kind & TYPE_LONG; }
+bool type_isunsign(const Type *type) { return !type->sign; }
+bool type_isnum(Type *type) {
+  return type && (type_ischar(type) || type_isshort(type) || type_isint(type) ||
+                  type_islong(type) || (type->kind & TYPE_LLONG));
 }
 
-bool type_isptr(Type* type) { return type && (type->kind & TYPE_POINTER); }
-bool type_isfunc(Type* type) { return type && (type->kind & TYPE_FUNCTION); }
-bool type_isvoid(Type* type) { return type && (type->kind & TYPE_VOID); }
+bool type_isptr(Type *type) { return type && (type->kind & TYPE_POINTER); }
+bool type_isfunc(Type *type) { return type && (type->kind & TYPE_FUNCTION); }
+bool type_isvoid(Type *type) { return type && (type->kind & TYPE_VOID); }
 
-Type* type_ptrto(Type* type) {
-  const TargetTypeInfo* info =
-    target_type_info(type_target(), TARGET_TYPE_POINTER);
+Type *type_ptrto(Type *type) {
+  const TargetTypeInfo *info =
+      target_type_info(type_target(), TARGET_TYPE_POINTER);
 
-  return (type)
-    ? INIT_ALLOC(Type, {
-      .kind = TYPE_POINTER,
-      .size = info ? info->size : 0,
-      .align = info ? info->align : 0,
-      .ty_ptr = type
-    })
-    : NULL;
+  return (type) ? INIT_ALLOC(Type, {.kind = TYPE_POINTER,
+                                    .size = info ? info->size : 0,
+                                    .align = info ? info->align : 0,
+                                    .ty_ptr = type})
+                : NULL;
 }
 
-Type* type_ptrfrom(Type* type) {
+Type *type_ptrfrom(Type *type) {
   return (type_isptr(type)) ? type->ty_ptr : NULL;
 }
 
-Type* type_atomic(Type* type) {
-  Type* copy;
+Type *type_atomic(Type *type) {
+  Type *copy;
   if (!type || type->is_atomic)
     return type;
   if (type->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ARRAY | TYPE_FUNCTION))
     return type;
-  copy = (Type*)malloc(sizeof *copy);
+  copy = (Type *)malloc(sizeof *copy);
   if (!copy)
     return NULL;
   *copy = *type;
@@ -237,37 +229,32 @@ Type* type_atomic(Type* type) {
   return copy;
 }
 
-bool type_isatomic(const Type* type) {
-  return type && type->is_atomic;
+bool type_isatomic(const Type *type) { return type && type->is_atomic; }
+
+Type *type_array(Type *type, int length) {
+  return (type) ? INIT_ALLOC(Type, {.kind = TYPE_ARRAY,
+                                    .size = type->size * length,
+                                    .align = type->align,
+                                    .ty_array.atype = type,
+                                    .ty_array.length = length})
+                : NULL;
 }
 
-Type* type_array(Type* type, int length) {
-  return (type)
-    ? INIT_ALLOC(Type, {
-      .kind = TYPE_ARRAY,
-      .size = type->size * length,
-      .align = type->align,
-      .ty_array.atype = type,
-      .ty_array.length = length
-    })
-    : NULL;
-}
-
-Type* type_struct(void) {
-  Type* type = (Type*)calloc(1, sizeof(Type));
+Type *type_struct(void) {
+  Type *type = (Type *)calloc(1, sizeof(Type));
 
   if (type)
     type->kind = TYPE_STRUCT;
   return type;
 }
 
-Type* type_func(Type* rtype, Type** params, int count, int has_prototype) {
-  Type* type;
+Type *type_func(Type *rtype, Type **params, int count, int has_prototype) {
+  Type *type;
 
   if (!rtype || count < 0)
     return NULL;
 
-  type = (Type*)calloc(1, sizeof(Type));
+  type = (Type *)calloc(1, sizeof(Type));
   if (!type)
     return NULL;
 
@@ -277,19 +264,19 @@ Type* type_func(Type* rtype, Type** params, int count, int has_prototype) {
   type->param_count = count;
 
   if (count > 0 && params) {
-    type->param_types = (Type**)calloc((size_t)count, sizeof(Type*));
+    type->param_types = (Type **)calloc((size_t)count, sizeof(Type *));
     if (!type->param_types) {
       free(type);
       return NULL;
     }
-    memcpy(type->param_types, params, (size_t)count * sizeof(Type*));
+    memcpy(type->param_types, params, (size_t)count * sizeof(Type *));
   }
 
   /* a function type is not an object type: size and align stay zero */
   return type;
 }
 
-int type_iseq(Type* t1, Type* t2) {
+int type_iseq(Type *t1, Type *t2) {
   int i;
 
   if (t1 == t2)
@@ -328,7 +315,7 @@ int type_iseq(Type* t1, Type* t2) {
   return 1;
 }
 
-static Type* type_unsigned_of(Type* type) {
+static Type *type_unsigned_of(Type *type) {
   if (type == pred_char)
     return pred_uchar;
   if (type == pred_short)
@@ -346,9 +333,9 @@ static Type* type_unsigned_of(Type* type) {
  * Usual arithmetic conversions (6.3.1.8).  Ranks come from the target, so a
  * type that is wider on some other profile does not silently win here.
  */
-Type* type_conv(Type* t1, Type* t2) {
-  Type* s;
-  Type* u;
+Type *type_conv(Type *t1, Type *t2) {
+  Type *s;
+  Type *u;
 
   if (!t1 || !t2)
     return t1 ? t1 : t2;
@@ -377,7 +364,7 @@ Type* type_conv(Type* t1, Type* t2) {
   return type_unsigned_of(s);
 }
 
-static const char* kind_tostr(int kind) {
+static const char *kind_tostr(int kind) {
   if (kind & TYPE_CHAR)
     return "TYPE_CHAR";
   if (kind & TYPE_SHORT)
@@ -413,15 +400,11 @@ static const char* kind_tostr(int kind) {
   return "TYPE_ERROR";
 }
 
-void type_dump(Type* type) {
+void type_dump(Type *type) {
   if (!type)
     return;
 
   printf("Type {\n\tkind: %s\n\tsize: %d\n\talign: %d\n\tsign: %d\n}\n",
-    kind_tostr(type->kind),
-    type->size,
-    type->align,
-    type->sign
-  );
+         kind_tostr(type->kind), type->size, type->align, type->sign);
   return;
 }

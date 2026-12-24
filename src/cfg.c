@@ -147,14 +147,14 @@ static int add_edge(Cfg *cfg, size_t fi, size_t ti) {
     free(pred);
     return -1;
   }
-  if (push_block(&from->succ_list, &from->nsuccs, &from->succ_cap,
-        to->block) != 0) {
+  if (push_block(&from->succ_list, &from->nsuccs, &from->succ_cap, to->block) !=
+      0) {
     free(succ);
     free(pred);
     return -1;
   }
-  if (push_block(&to->pred_list, &to->npreds, &to->pred_cap,
-        from->block) != 0) {
+  if (push_block(&to->pred_list, &to->npreds, &to->pred_cap, from->block) !=
+      0) {
     from->nsuccs--;
     free(succ);
     free(pred);
@@ -222,8 +222,7 @@ int cfg_create(IrFunction *f, Cfg **out) {
     } else if (b->term == IR_JNZ) {
       size_t ti = cfg_node_index(cfg, b->target);
       size_t fi = cfg_node_index(cfg, b->otherwise);
-      if (ti == (size_t)-1 || fi == (size_t)-1 ||
-          add_edge(cfg, i, ti) != 0 ||
+      if (ti == (size_t)-1 || fi == (size_t)-1 || add_edge(cfg, i, ti) != 0 ||
           add_edge(cfg, i, fi) != 0) {
         cfg_destroy(cfg);
         return -1;
@@ -249,8 +248,7 @@ int cfg_create(IrFunction *f, Cfg **out) {
     size_t *post;
     size_t sp = 0, order_count = 0;
     size_t entry = cfg_node_index(cfg, f->first);
-    if (entry == (size_t)-1 ||
-        qcc_size_mul(cfg->count, 4, &slots_count) != 0) {
+    if (entry == (size_t)-1 || qcc_size_mul(cfg->count, 4, &slots_count) != 0) {
       cfg_destroy(cfg);
       return -1;
     }
@@ -382,15 +380,14 @@ int cfg_dominators(const Cfg *cfg, size_t **idom_out) {
   return 0;
 }
 
-int cfg_dominates(const Cfg *cfg, const size_t *idom, IrBlock *a,
-                  IrBlock *b) {
+int cfg_dominates(const Cfg *cfg, const size_t *idom, IrBlock *a, IrBlock *b) {
   size_t ai, bi;
   if (!cfg || !idom || !a || !b)
     return 0;
   ai = cfg_node_index(cfg, a);
   bi = cfg_node_index(cfg, b);
-  if (ai == (size_t)-1 || bi == (size_t)-1 ||
-      !cfg->nodes[ai].reachable || !cfg->nodes[bi].reachable)
+  if (ai == (size_t)-1 || bi == (size_t)-1 || !cfg->nodes[ai].reachable ||
+      !cfg->nodes[bi].reachable)
     return 0;
   for (;;) {
     if (bi == ai)
@@ -440,13 +437,9 @@ int cfg_sort_blocks(IrFunction *f) {
   return 0;
 }
 
-size_t cfg_pred_count(const CfgNode *node) {
-  return node ? node->npreds : 0;
-}
+size_t cfg_pred_count(const CfgNode *node) { return node ? node->npreds : 0; }
 
-size_t cfg_succ_count(const CfgNode *node) {
-  return node ? node->nsuccs : 0;
-}
+size_t cfg_succ_count(const CfgNode *node) { return node ? node->nsuccs : 0; }
 
 IrBlock *cfg_pred_at(const CfgNode *node, size_t index) {
   if (!node || index >= node->npreds)
@@ -537,8 +530,8 @@ int cfg_dump(const Cfg *cfg, FILE *out) {
     return -1;
   for (size_t i = 0; i < cfg->count; i++) {
     const CfgNode *node = &cfg->nodes[i];
-    fprintf(out, "@%s rpo=%d%s preds:", node->block->name,
-      node->rpo_index, node->reachable ? "" : " unreachable");
+    fprintf(out, "@%s rpo=%d%s preds:", node->block->name, node->rpo_index,
+            node->reachable ? "" : " unreachable");
     for (size_t k = 0; k < node->npreds; k++)
       fprintf(out, " @%s", node->pred_list[k]->name);
     fputc('\n', out);

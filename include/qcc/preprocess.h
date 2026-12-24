@@ -11,7 +11,7 @@
  * Directive handling lives in preprocess_run; the legacy path does not
  * run it, so this hook is a no-op.
  */
-int preprocess_directive(Lexer* lexer);
+int preprocess_directive(Lexer *lexer);
 
 /* --- shared preprocessing internals ------------------------------------
  * Small building blocks used by the driver in preprocess.c, the expansion
@@ -20,34 +20,34 @@ int preprocess_directive(Lexer* lexer);
 
 /* growing array of owned preprocessing tokens */
 typedef struct pp_token_list {
-  Token** items; /* owned */
+  Token **items; /* owned */
   size_t count;
   size_t capacity;
 } PpTokenList;
 
 /* -1 when out of memory; the list takes ownership of `token` */
-int pp_token_list_push(PpTokenList* list, Token* token);
-void pp_token_list_destroy(PpTokenList* list);
+int pp_token_list_push(PpTokenList *list, Token *token);
+void pp_token_list_destroy(PpTokenList *list);
 
 /* names disabled while a replacement list is being rescanned (6.10.3.4) */
 typedef struct pp_hide_set {
-  const char* name; /* borrowed */
-  const struct pp_hide_set* next; /* borrowed */
+  const char *name;               /* borrowed */
+  const struct pp_hide_set *next; /* borrowed */
 } PpHideSet;
 
-bool pp_hide_set_contains(const PpHideSet* set, const char* name);
+bool pp_hide_set_contains(const PpHideSet *set, const char *name);
 
 /* shared token predicates over the preprocessing token spellings */
-bool pp_is_hash_token(const Token* token);   /* # or %: */
-bool pp_is_lparen_token(const Token* token); /* ( */
-bool pp_is_paste_token(const Token* token);  /* ## or %:%: */
+bool pp_is_hash_token(const Token *token);   /* # or %: */
+bool pp_is_lparen_token(const Token *token); /* ( */
+bool pp_is_paste_token(const Token *token);  /* ## or %:%: */
 
 /* the predefined macro names (6.10.8p3); `defined`, #ifdef and #ifndef
    must see them as defined even though they have no table entry */
-bool pp_is_predefined_name(const char* name);
+bool pp_is_predefined_name(const char *name);
 
 /* located diagnostic at the token, always returning a positive status */
-int pp_located_error(Source* source, const Token* at, const char* message);
+int pp_located_error(Source *source, const Token *at, const char *message);
 
 /*
  * Directive dispatch (src/directive.c): the directive line
@@ -56,8 +56,8 @@ int pp_located_error(Source* source, const Token* at, const char* message);
  * success, a positive status after a located diagnostic, -1 on a
  * programming error.
  */
-int directive_handle(Lexer* lexer, Source* source, Token** toks,
-  size_t begin, size_t end);
+int directive_handle(Lexer *lexer, Source *source, Token **toks, size_t begin,
+                     size_t end);
 
 /*
  * Macro expansion (src/expand.c): expand toks[begin, end) into `out`,
@@ -73,9 +73,9 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks,
  * token.  Returns 0 on success, a positive status after a located
  * diagnostic, -1 on a programming error.
  */
-int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
-  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth,
-  const Token* use);
+int expand_range(Lexer *lexer, Token **toks, size_t begin, size_t end,
+                 const PpHideSet *set, PpTokenList *out, size_t *next,
+                 unsigned depth, const Token *use);
 
 /*
  * Conditional-group state (src/directive.c).  The driver resets it before
@@ -84,14 +84,14 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
  */
 void conditional_reset(void);
 bool conditional_active(void);
-int conditional_finish(Source* source);
+int conditional_finish(Source *source);
 
 /*
  * Controlling-expression evaluator (src/ppexpr.c): evaluates toks[0, count)
  * as a #if/#elif constant expression.  Returns 0 and writes the value to
  * *out on success, a positive status after a located diagnostic.
  */
-int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
+int ppexpr_eval(Lexer *lexer, Token **toks, size_t count, long *out);
 
 /*
  * Run C99 translation phase 4 over the current scan: directives are
@@ -105,9 +105,9 @@ int ppexpr_eval(Lexer* lexer, Token** toks, size_t count, long* out);
  * scan and 0 is returned; a positive status follows a located diagnostic,
  * -1 marks a programming error.
  */
-int preprocess_run(Lexer* lexer);
+int preprocess_run(Lexer *lexer);
 
 /* splice preprocessed header streams recorded by #include processing */
-int include_splice(Lexer* lexer);
+int include_splice(Lexer *lexer);
 
 #endif // PREPROCESS_H_

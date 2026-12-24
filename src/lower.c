@@ -7,8 +7,8 @@
 #include <string.h>
 
 #include "qcc/error.h"
-#include "qcc/lower.h"
 #include "qcc/literal.h"
+#include "qcc/lower.h"
 
 typedef struct Slot {
   IrValue addr;
@@ -57,13 +57,13 @@ typedef struct Lower {
   size_t anon_counter;
 } Lower;
 static IrValue lower_atomic_load_at(Lower *l, IrValue addr, Type *type,
-  Node *at);
+                                    Node *at);
 static int lower_atomic_store_at(Lower *l, IrValue val, IrValue addr,
-  Type *type, Node *at);
+                                 Type *type, Node *at);
 static IrValue lower_atomic_assign(Lower *l, Node *node, IrValue addr,
-  Type *type);
+                                   Type *type);
 static IrValue lower_atomic_incdec(Lower *l, Node *node, IrValue addr,
-  Type *type, int is_dec, int postfix);
+                                   Type *type, int is_dec, int postfix);
 static IrValue lower_zero_ir(Lower *l, IrType type, const Node *where);
 static IrValue lower_expr(Lower *l, Node *node);
 static IrValue lower_value(Lower *l, Node *node);
@@ -131,7 +131,7 @@ static int slot_add(Lower *l, int id, IrValue addr) {
     if (!indexes)
       return -1;
     memset(indexes + l->slot_index_cap, 0,
-      (cap - l->slot_index_cap) * sizeof *indexes);
+           (cap - l->slot_index_cap) * sizeof *indexes);
     l->slot_index = indexes;
     l->slot_index_cap = cap;
   }
@@ -223,7 +223,7 @@ static IrValue float_bits_value(IrType type, double d) {
 }
 
 static IrValue convert_value(Lower *l, IrValue v, const Type *target,
-  const Type *source, const Node *where) {
+                             const Type *source, const Node *where) {
   IrType want = ir_type_of(target);
   if (want == IR_INVALID) {
     fail_at(l, where, "unsupported type in IR lowering");
@@ -265,8 +265,8 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
     }
     return dest;
   }
-  if (want == IR_W && target && TYPE_IS_INTEGER(target) &&
-      target->size > 0 && target->size < 4) {
+  if (want == IR_W && target && TYPE_IS_INTEGER(target) && target->size > 0 &&
+      target->size < 4) {
     int width = target->size;
     int is_unsigned = type_isunsign(target);
     if (v.type != IR_W) {
@@ -324,8 +324,8 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
   if (want == IR_S || want == IR_D) {
     if (v.type == IR_S || v.type == IR_D) {
       IrValue dest = ir_temp(l->fn, want);
-      int status = want == IR_D ? ir_fext(l->cur, dest, v)
-                                : ir_ftrunc(l->cur, dest, v);
+      int status =
+          want == IR_D ? ir_fext(l->cur, dest, v) : ir_ftrunc(l->cur, dest, v);
       if (status != 0) {
         fail_at(l, where, "cannot lower floating precision conversion");
         return ir_none();
@@ -439,7 +439,7 @@ static int lower_mem_type(Type *type, int *width, int *is_signed) {
 }
 
 static IrValue lower_load_typed(Lower *l, IrValue addr, Type *type,
-  const Node *at) {
+                                const Node *at) {
   IrType it = ir_type_of(type);
   IrValue val;
   int width = 4, sgn = 1;
@@ -456,7 +456,7 @@ static IrValue lower_load_typed(Lower *l, IrValue addr, Type *type,
 }
 
 static int lower_store_typed(Lower *l, IrValue val, IrValue addr, Type *type,
-  const Node *at) {
+                             const Node *at) {
   int width = 4, sgn = 1;
   if (lower_mem_type(type, &width, &sgn) != 0) {
     fail_at(l, at, "unsupported store type in IR lowering");
@@ -522,7 +522,7 @@ static IrValue lower_value(Lower *l, Node *node) {
     return ir_none();
   if (!node || node->conv_kind != SEM_CONV_VALUE || !node->conv_type) {
     fail_at(l, node,
-      "internal error: missing conversion annotation in IR lowering");
+            "internal error: missing conversion annotation in IR lowering");
     return ir_none();
   }
   return lower_expr(l, node);
@@ -532,8 +532,7 @@ static IrValue lower_truth(Lower *l, Node *node) {
   if (l->failed)
     return ir_none();
   if (!node || node->conv_kind != SEM_CONV_TRUTH || !node->conv_type) {
-    fail_at(l, node,
-      "internal error: missing truth annotation in IR lowering");
+    fail_at(l, node, "internal error: missing truth annotation in IR lowering");
     return ir_none();
   }
   return lower_expr(l, node);
@@ -541,8 +540,11 @@ static IrValue lower_truth(Lower *l, Node *node) {
 
 static int eval_const_int(Node *node, int64_t *out) {
   return const_eval_int(node, NULL,
-    CONST_ALLOW_CASTS | CONST_ALLOW_COMMA | CONST_LC_SHORT |
-    CONST_TERNARY_SHORT | CONST_ALLOW_FLOAT, out, NULL) ? 0 : -1;
+                        CONST_ALLOW_CASTS | CONST_ALLOW_COMMA | CONST_LC_SHORT |
+                            CONST_TERNARY_SHORT | CONST_ALLOW_FLOAT,
+                        out, NULL)
+             ? 0
+             : -1;
 }
 
 static IrValue lower_expr(Lower *l, Node *node);
@@ -551,8 +553,8 @@ static IrValue lower_string(Lower *l, Node *node);
 static IrValue lower_zero_ir(Lower *l, IrType type, const Node *where);
 static IrValue lower_zero_ir(Lower *l, IrType type, const Node *where);
 static size_t static_type_size(Type *type, Node *init);
-static int emit_static_object_for(IrModule *m, const char *name,
-  Type *type, Node *init);
+static int emit_static_object_for(IrModule *m, const char *name, Type *type,
+                                  Node *init);
 static int is_aggregate_type(const Type *t);
 static void lower_stmt_list(Lower *l, Node *node);
 
@@ -562,8 +564,8 @@ static int alloc_local_slot(Lower *l, Node *node, Type *type, int id) {
   IrValue addr;
 
   if (type->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ARRAY)) {
-    size_t bytes = static_type_size(type,
-      node && node->kind == NODE_OBJECT ? node->decl.init : NULL);
+    size_t bytes = static_type_size(
+        type, node && node->kind == NODE_OBJECT ? node->decl.init : NULL);
     if (bytes == 0)
       bytes = 1;
     if (bytes > 65536) {
@@ -640,10 +642,9 @@ static void collect_locals(Lower *l, Node *node) {
       collect_locals(l, n->c.ifnode);
       break;
     case NODE_FOR:
-      if (n->loop.init &&
-          (n->loop.init->kind == NODE_OBJECT ||
-           n->loop.init->kind == NODE_PROTOTYPE ||
-           n->loop.init->kind == NODE_FUNCTION))
+      if (n->loop.init && (n->loop.init->kind == NODE_OBJECT ||
+                           n->loop.init->kind == NODE_PROTOTYPE ||
+                           n->loop.init->kind == NODE_FUNCTION))
         collect_locals(l, n->loop.init);
       collect_locals(l, n->loop.body);
       break;
@@ -700,7 +701,7 @@ static IrValue lower_logical(Lower *l, Node *node, int is_and) {
   l->cur = short_b;
   short_val = ir_temp(l->fn, IR_W);
   if (ir_append(l->cur, IR_COPY, short_val, ir_imm(IR_W, is_and ? 0 : 1),
-        ir_none()) != 0) {
+                ir_none()) != 0) {
     fail_at(l, node, "cannot lower logical expression");
     return ir_none();
   }
@@ -724,25 +725,44 @@ static IrValue lower_logical(Lower *l, Node *node, int is_and) {
 }
 
 static IrOp op_for_name(const char *name) {
-  if (!name) return IR_COPY;
-  if (!strcmp(name, "add")) return IR_ADD;
-  if (!strcmp(name, "sub")) return IR_SUB;
-  if (!strcmp(name, "mul")) return IR_MUL;
-  if (!strcmp(name, "div")) return IR_DIV;
-  if (!strcmp(name, "mod")) return IR_REM;
-  if (!strcmp(name, "udiv")) return IR_UDIV;
-  if (!strcmp(name, "umod")) return IR_UREM;
-  if (!strcmp(name, "and")) return IR_AND;
-  if (!strcmp(name, "or")) return IR_OR;
-  if (!strcmp(name, "xor")) return IR_XOR;
-  if (!strcmp(name, "shl")) return IR_SHL;
-  if (!strcmp(name, "shr")) return IR_SAR;
-  if (!strcmp(name, "eq")) return IR_EQ;
-  if (!strcmp(name, "ne")) return IR_NE;
-  if (!strcmp(name, "lt")) return IR_LT;
-  if (!strcmp(name, "le")) return IR_LE;
-  if (!strcmp(name, "gt")) return IR_GT;
-  if (!strcmp(name, "ge")) return IR_GE;
+  if (!name)
+    return IR_COPY;
+  if (!strcmp(name, "add"))
+    return IR_ADD;
+  if (!strcmp(name, "sub"))
+    return IR_SUB;
+  if (!strcmp(name, "mul"))
+    return IR_MUL;
+  if (!strcmp(name, "div"))
+    return IR_DIV;
+  if (!strcmp(name, "mod"))
+    return IR_REM;
+  if (!strcmp(name, "udiv"))
+    return IR_UDIV;
+  if (!strcmp(name, "umod"))
+    return IR_UREM;
+  if (!strcmp(name, "and"))
+    return IR_AND;
+  if (!strcmp(name, "or"))
+    return IR_OR;
+  if (!strcmp(name, "xor"))
+    return IR_XOR;
+  if (!strcmp(name, "shl"))
+    return IR_SHL;
+  if (!strcmp(name, "shr"))
+    return IR_SAR;
+  if (!strcmp(name, "eq"))
+    return IR_EQ;
+  if (!strcmp(name, "ne"))
+    return IR_NE;
+  if (!strcmp(name, "lt"))
+    return IR_LT;
+  if (!strcmp(name, "le"))
+    return IR_LE;
+  if (!strcmp(name, "gt"))
+    return IR_GT;
+  if (!strcmp(name, "ge"))
+    return IR_GE;
   return IR_COPY;
 }
 
@@ -765,7 +785,7 @@ static int pointer_elem_size(const Type *type) {
 }
 
 static IrValue ptr_index(Lower *l, IrValue index, Type *ptr_type,
-  const Node *where) {
+                         const Node *where) {
   IrValue off;
   IrType it;
   int size = pointer_elem_size(ptr_type);
@@ -862,15 +882,14 @@ static IrValue lower_binary(Lower *l, Node *node) {
         fail_at(l, node->e.lhs, "unsupported pointer operand in IR lowering");
         return ir_none();
       }
-      if (ir_append(l->cur, !strcmp(name, "sub") ? IR_SUB : IR_ADD, dest,
-            lhs, off) != 0) {
+      if (ir_append(l->cur, !strcmp(name, "sub") ? IR_SUB : IR_ADD, dest, lhs,
+                    off) != 0) {
         fail_at(l, node, "cannot lower pointer arithmetic");
         return ir_none();
       }
       return dest;
     }
-    if (pointer_like(rt) && TYPE_IS_INTEGER(lt) &&
-        !strcmp(name, "add")) {
+    if (pointer_like(rt) && TYPE_IS_INTEGER(lt) && !strcmp(name, "add")) {
       IrValue off = ptr_index(l, lhs, rt, node->e.lhs);
       IrValue dest = ir_temp(l->fn, IR_PTR);
       if (l->failed)
@@ -899,10 +918,14 @@ static IrValue lower_binary(Lower *l, Node *node) {
   }
   if (is_cmp_op(op)) {
     if (type_is_unsigned(common)) {
-      if (op == IR_LT) op = IR_ULT;
-      else if (op == IR_LE) op = IR_ULE;
-      else if (op == IR_GT) op = IR_UGT;
-      else if (op == IR_GE) op = IR_UGE;
+      if (op == IR_LT)
+        op = IR_ULT;
+      else if (op == IR_LE)
+        op = IR_ULE;
+      else if (op == IR_GT)
+        op = IR_UGT;
+      else if (op == IR_GE)
+        op = IR_UGE;
     }
     rtype = IR_W;
   } else if (!strcmp(name, "shl") || !strcmp(name, "shr")) {
@@ -911,8 +934,10 @@ static IrValue lower_binary(Lower *l, Node *node) {
     rtype = ir_type_of(common);
   } else {
     if (type_is_unsigned(common)) {
-      if (op == IR_DIV) op = IR_UDIV;
-      else if (op == IR_REM) op = IR_UREM;
+      if (op == IR_DIV)
+        op = IR_UDIV;
+      else if (op == IR_REM)
+        op = IR_UREM;
     }
     rtype = ir_type_of(common);
   }
@@ -929,18 +954,18 @@ static IrValue lower_binary(Lower *l, Node *node) {
 }
 
 static void local_static_name(Lower *l, const Symbol *sym, char *buf,
-  size_t cap) {
+                              size_t cap) {
   snprintf(buf, cap, ".ls.%s.%d", l->fn ? l->fn->name : "g",
-    sym && sym->id ? sym->id : 0);
+           sym && sym->id ? sym->id : 0);
 }
 
 static IrValue lower_lvalue_addr(Lower *l, Node *node, Type **type_out,
-  int *binding_out);
+                                 int *binding_out);
 static IrValue lower_lvalue_addr_ex(Lower *l, Node *node, Type **type_out,
-  int *binding_out, Field **field_out);
+                                    int *binding_out, Field **field_out);
 
 static Field *lower_find_field(Type *comp, const Token *member,
-  int *offset_out) {
+                               int *offset_out) {
   if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member ||
       !member->spelling)
     return NULL;
@@ -951,8 +976,7 @@ static Field *lower_find_field(Type *comp, const Token *member,
         *offset_out += f->offset;
       return f;
     }
-    if (!f->name && f->type &&
-        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+    if (!f->name && f->type && (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
       int nested = 0;
       Field *found = lower_find_field(f->type, member, &nested);
       if (found) {
@@ -965,8 +989,8 @@ static Field *lower_find_field(Type *comp, const Token *member,
   return NULL;
 }
 
-static int lower_convert_ir(Lower *l, IrValue v, IrType want,
-  const Type *from, Node *at, IrValue *out) {
+static int lower_convert_ir(Lower *l, IrValue v, IrType want, const Type *from,
+                            Node *at, IrValue *out) {
   if (v.type == want) {
     *out = v;
     return 0;
@@ -1007,8 +1031,7 @@ static int is_aggregate_type(const Type *t) {
   return t && (t->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ARRAY));
 }
 
-static IrValue lower_add_imm(Lower *l, IrValue base, size_t offset,
-  Node *at) {
+static IrValue lower_add_imm(Lower *l, IrValue base, size_t offset, Node *at) {
   IrType bt = base.type;
   IrValue off, dest;
   if (offset == 0)
@@ -1026,19 +1049,20 @@ static IrValue lower_add_imm(Lower *l, IrValue base, size_t offset,
   return dest;
 }
 
-static int lower_store_bitfield_init(Lower *l, IrValue addr,
-  Field *field, Node *value, Node *at) {
+static int lower_store_bitfield_init(Lower *l, IrValue addr, Field *field,
+                                     Node *value, Node *at) {
   int width = field->bitfield.length;
   int boff = field->bitfield.offset;
   int size = field->type && field->type->size > 0 ? field->type->size : 4;
   int base_bits = size * 8;
   IrType it = size == 8 ? IR_L : IR_W;
-  unsigned long long type_mask = size == 8
-    ? ~0ULL : ((size == 4) ? 0xffffffffULL : ((1ULL << base_bits) - 1ULL));
+  unsigned long long type_mask =
+      size == 8 ? ~0ULL
+                : ((size == 4) ? 0xffffffffULL : ((1ULL << base_bits) - 1ULL));
   unsigned long long field_mask, clear_mask;
   IrValue v, raw, masked, placed, cleared, out;
-  if ((size != 1 && size != 2 && size != 4 && size != 8) ||
-      width <= 0 || width > 64 || boff < 0 || boff + width > base_bits)
+  if ((size != 1 && size != 2 && size != 4 && size != 8) || width <= 0 ||
+      width > 64 || boff < 0 || boff + width > base_bits)
     return -1;
   v = lower_value(l, value);
   if (l->failed)
@@ -1049,8 +1073,9 @@ static int lower_store_bitfield_init(Lower *l, IrValue addr,
       return -1;
     v = conv;
   }
-  field_mask = width == 64 ? ~0ULL
-    : (width >= base_bits ? type_mask : ((1ULL << width) - 1ULL));
+  field_mask =
+      width == 64 ? ~0ULL
+                  : (width >= base_bits ? type_mask : ((1ULL << width) - 1ULL));
   clear_mask = ~(field_mask << boff) & type_mask;
   raw = ir_temp(l->fn, it);
   if (ir_load_ext(l->cur, raw, addr, size, 0) != 0) {
@@ -1058,15 +1083,14 @@ static int lower_store_bitfield_init(Lower *l, IrValue addr,
     return -1;
   }
   masked = ir_temp(l->fn, it);
-  if (ir_append(l->cur, IR_AND, masked, v,
-        ir_imm(it, (int64_t)field_mask)) != 0) {
+  if (ir_append(l->cur, IR_AND, masked, v, ir_imm(it, (int64_t)field_mask)) !=
+      0) {
     fail_at(l, at, "cannot mask bit-field value");
     return -1;
   }
   if (boff) {
     placed = ir_temp(l->fn, it);
-    if (ir_append(l->cur, IR_SHL, placed, masked,
-          ir_imm(it, boff)) != 0) {
+    if (ir_append(l->cur, IR_SHL, placed, masked, ir_imm(it, boff)) != 0) {
       fail_at(l, at, "cannot place bit-field value");
       return -1;
     }
@@ -1075,7 +1099,7 @@ static int lower_store_bitfield_init(Lower *l, IrValue addr,
   }
   cleared = ir_temp(l->fn, it);
   if (ir_append(l->cur, IR_AND, cleared, raw,
-        ir_imm(it, (int64_t)clear_mask)) != 0) {
+                ir_imm(it, (int64_t)clear_mask)) != 0) {
     fail_at(l, at, "cannot clear bit-field storage");
     return -1;
   }
@@ -1092,19 +1116,18 @@ static int lower_store_bitfield_init(Lower *l, IrValue addr,
 }
 
 static IrValue lower_load_bitfield(Lower *l, IrValue addr, const Field *field,
-  const Node *at) {
+                                   const Node *at) {
   int width = field ? field->bitfield.length : 0;
   int boff = field ? field->bitfield.offset : 0;
-  int size = (field && field->type && field->type->size > 0)
-    ? field->type->size : 4;
+  int size =
+      (field && field->type && field->type->size > 0) ? field->type->size : 4;
   int base_bits = size * 8;
   IrType it = size == 8 ? IR_L : IR_W;
   unsigned long long field_mask;
   IrValue raw, shifted, masked, res;
   if (!l || !field || !field->type ||
-      (size != 1 && size != 2 && size != 4 && size != 8) ||
-      width <= 0 || width > base_bits ||
-      boff < 0 || boff + width > base_bits) {
+      (size != 1 && size != 2 && size != 4 && size != 8) || width <= 0 ||
+      width > base_bits || boff < 0 || boff + width > base_bits) {
     fail_at(l, at, "invalid bit-field access");
     return ir_none();
   }
@@ -1122,12 +1145,13 @@ static IrValue lower_load_bitfield(Lower *l, IrValue addr, const Field *field,
     }
   }
   field_mask = width == 64 || width >= base_bits
-    ? (size == 8 ? ~0ULL
-       : (size == 4 ? 0xffffffffULL : ((1ULL << base_bits) - 1ULL)))
-    : ((1ULL << width) - 1ULL);
+                   ? (size == 8 ? ~0ULL
+                                : (size == 4 ? 0xffffffffULL
+                                             : ((1ULL << base_bits) - 1ULL)))
+                   : ((1ULL << width) - 1ULL);
   masked = ir_temp(l->fn, it);
   if (ir_append(l->cur, IR_AND, masked, shifted,
-        ir_imm(it, (int64_t)field_mask)) != 0) {
+                ir_imm(it, (int64_t)field_mask)) != 0) {
     fail_at(l, at, "cannot mask bit-field value");
     return ir_none();
   }
@@ -1148,19 +1172,18 @@ static IrValue lower_load_bitfield(Lower *l, IrValue addr, const Field *field,
 }
 
 static int lower_store_bitfield(Lower *l, IrValue addr, const Field *field,
-  IrValue val, Node *at) {
+                                IrValue val, Node *at) {
   int width = field ? field->bitfield.length : 0;
   int boff = field ? field->bitfield.offset : 0;
-  int size = (field && field->type && field->type->size > 0)
-    ? field->type->size : 4;
+  int size =
+      (field && field->type && field->type->size > 0) ? field->type->size : 4;
   int base_bits = size * 8;
   IrType it = size == 8 ? IR_L : IR_W;
   unsigned long long type_mask, field_mask, clear_mask;
   IrValue v, raw, masked, placed, cleared, out;
   if (!l || !field || !field->type ||
-      (size != 1 && size != 2 && size != 4 && size != 8) ||
-      width <= 0 || width > base_bits ||
-      boff < 0 || boff + width > base_bits) {
+      (size != 1 && size != 2 && size != 4 && size != 8) || width <= 0 ||
+      width > base_bits || boff < 0 || boff + width > base_bits) {
     fail_at(l, at, "invalid bit-field store");
     return -1;
   }
@@ -1171,10 +1194,11 @@ static int lower_store_bitfield(Lower *l, IrValue addr, const Field *field,
       return -1;
     v = conv;
   }
-  type_mask = size == 8 ? ~0ULL
-    : (size == 4 ? 0xffffffffULL : ((1ULL << base_bits) - 1ULL));
-  field_mask = width == 64 || width >= base_bits
-    ? type_mask : ((1ULL << width) - 1ULL);
+  type_mask = size == 8
+                  ? ~0ULL
+                  : (size == 4 ? 0xffffffffULL : ((1ULL << base_bits) - 1ULL));
+  field_mask =
+      width == 64 || width >= base_bits ? type_mask : ((1ULL << width) - 1ULL);
   clear_mask = ~(field_mask << boff) & type_mask;
   raw = ir_temp(l->fn, it);
   if (ir_load_ext(l->cur, raw, addr, size, 0) != 0) {
@@ -1182,23 +1206,22 @@ static int lower_store_bitfield(Lower *l, IrValue addr, const Field *field,
     return -1;
   }
   masked = ir_temp(l->fn, it);
-  if (ir_append(l->cur, IR_AND, masked, v,
-        ir_imm(it, (int64_t)field_mask)) != 0) {
+  if (ir_append(l->cur, IR_AND, masked, v, ir_imm(it, (int64_t)field_mask)) !=
+      0) {
     fail_at(l, at, "cannot mask bit-field value");
     return -1;
   }
   placed = masked;
   if (boff) {
     placed = ir_temp(l->fn, it);
-    if (ir_append(l->cur, IR_SHL, placed, masked,
-          ir_imm(it, boff)) != 0) {
+    if (ir_append(l->cur, IR_SHL, placed, masked, ir_imm(it, boff)) != 0) {
       fail_at(l, at, "cannot place bit-field value");
       return -1;
     }
   }
   cleared = ir_temp(l->fn, it);
   if (ir_append(l->cur, IR_AND, cleared, raw,
-        ir_imm(it, (int64_t)clear_mask)) != 0) {
+                ir_imm(it, (int64_t)clear_mask)) != 0) {
     fail_at(l, at, "cannot clear bit-field storage");
     return -1;
   }
@@ -1215,14 +1238,14 @@ static int lower_store_bitfield(Lower *l, IrValue addr, const Field *field,
 }
 
 static IrValue lower_load_lvalue(Lower *l, IrValue addr, Type *type,
-  Field *field, const Node *at) {
+                                 Field *field, const Node *at) {
   if (field && field->bitfield.length > 0)
     return lower_load_bitfield(l, addr, field, at);
   return lower_load_typed(l, addr, type, at);
 }
 
 static int lower_store_lvalue(Lower *l, IrValue val, IrValue addr, Type *type,
-  Field *field, Node *at, IrValue *result) {
+                              Field *field, Node *at, IrValue *result) {
   if (field && field->bitfield.length > 0) {
     if (lower_store_bitfield(l, addr, field, val, at) != 0)
       return -1;
@@ -1254,7 +1277,7 @@ static IrValue lower_alloc_temp(Lower *l, size_t bytes, Node *at) {
 }
 
 static int lower_call_external(Lower *l, const char *name, size_t nargs,
-  IrValue *args, IrType result_type, Node *at) {
+                               IrValue *args, IrType result_type, Node *at) {
   IrValue result = ir_none();
   if (result_type != IR_VOID) {
     result = ir_temp(l->fn, result_type);
@@ -1267,7 +1290,7 @@ static int lower_call_external(Lower *l, const char *name, size_t nargs,
 }
 
 static int lower_memcpy(Lower *l, IrValue dst, IrValue src, size_t bytes,
-  Node *at) {
+                        Node *at) {
   IrValue args[3];
   if (bytes == 0)
     return 0;
@@ -1288,13 +1311,13 @@ static int lower_memzero(Lower *l, IrValue dst, size_t bytes, Node *at) {
 }
 
 static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
-  Node *at);
+                           Node *at);
 static int lower_init_designator(Lower *l, IrValue base, Type *type,
-  Node *value, Node *des, Node *at);
+                                 Node *value, Node *des, Node *at);
 
 static int field_is_unnamed_bitfield(const Field *f) {
   return f && !f->name && f->type &&
-    !(f->type->kind & (TYPE_STRUCT | TYPE_UNION));
+         !(f->type->kind & (TYPE_STRUCT | TYPE_UNION));
 }
 
 static Field *first_initializable_field(Field *f) {
@@ -1304,7 +1327,7 @@ static Field *first_initializable_field(Field *f) {
 }
 
 static int lower_init_value(Lower *l, IrValue base, Type *type, Node *value,
-  Node *at) {
+                            Node *at) {
   if (!type || l->failed)
     return -1;
   if (!value)
@@ -1315,8 +1338,7 @@ static int lower_init_value(Lower *l, IrValue base, Type *type, Node *value,
     Type *vt = value->type;
     if (value->kind == NODE_INITIALIZER && vt == NULL)
       return lower_init_into(l, base, type, value, at);
-    if (type->kind & TYPE_ARRAY &&
-        value->kind == NODE_STRING)
+    if (type->kind & TYPE_ARRAY && value->kind == NODE_STRING)
       return lower_init_into(l, base, type, value, at);
     if (vt && (vt->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION))) {
       IrValue src = lower_expr(l, value);
@@ -1363,7 +1385,7 @@ static int lower_init_value(Lower *l, IrValue base, Type *type, Node *value,
 }
 
 static int lower_init_designator(Lower *l, IrValue base, Type *type,
-  Node *value, Node *des, Node *at) {
+                                 Node *value, Node *des, Node *at) {
   if (!des)
     return lower_init_value(l, base, type, value, at);
   if (des->kind == NODE_ACCESS) {
@@ -1412,7 +1434,7 @@ static int lower_init_designator(Lower *l, IrValue base, Type *type,
 }
 
 static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
-  Node *at) {
+                           Node *at) {
   if (!type || l->failed)
     return -1;
   if (!init)
@@ -1436,7 +1458,8 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
       size_t copy;
       IrValue src;
       if (literal_decode_string(init->v.value ? init->v.value->spelling : NULL,
-            &decoded) != LITERAL_OK || decoded.wide) {
+                                &decoded) != LITERAL_OK ||
+          decoded.wide) {
         literal_decoded_string_free(&decoded);
         fail_at(l, at, "invalid string initializer in IR lowering");
         return -1;
@@ -1460,7 +1483,8 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
       size_t copy;
       IrValue src;
       if (literal_decode_string(init->v.value ? init->v.value->spelling : NULL,
-            &decoded) != LITERAL_OK || !decoded.wide) {
+                                &decoded) != LITERAL_OK ||
+          !decoded.wide) {
         literal_decoded_string_free(&decoded);
         fail_at(l, at, "invalid wide string initializer in IR lowering");
         return -1;
@@ -1502,7 +1526,7 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
           return -1;
         if (rest) {
           if (lower_init_designator(l, eaddr, elem, elt->init.value, rest,
-                at) != 0)
+                                    at) != 0)
             return -1;
         } else {
           if (lower_init_value(l, eaddr, elem, elt->init.value, at) != 0)
@@ -1533,8 +1557,9 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
             return -1;
           }
           f = cursor;
-          cursor = (type->kind & TYPE_UNION) ? NULL
-            : first_initializable_field(f->next);
+          cursor = (type->kind & TYPE_UNION)
+                       ? NULL
+                       : first_initializable_field(f->next);
           faddr = lower_add_imm(l, base, (size_t)f->offset, at);
           if (l->failed)
             return -1;
@@ -1554,7 +1579,7 @@ static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
 
 static IrValue lower_access_addr(Lower *l, Node *node, Field **field_out) {
   int arrow = node->access.op && node->access.op->spelling &&
-    strcmp(node->access.op->spelling, "->") == 0;
+              strcmp(node->access.op->spelling, "->") == 0;
   Type *comp = NULL;
   IrValue base;
   Field *field;
@@ -1576,11 +1601,12 @@ static IrValue lower_access_addr(Lower *l, Node *node, Field **field_out) {
   } else {
     Type *ot = NULL;
     Node *obj = node->access.object;
-    int lvalue_obj = obj && (obj->kind == NODE_IDENT ||
-      obj->kind == NODE_ACCESS || obj->kind == NODE_SUBSCRIPT ||
-      (obj->kind == NODE_INITIALIZER && obj->type) ||
-      (obj->kind == NODE_UNARY && obj->sem_op &&
-       strcmp(obj->sem_op, "deref") == 0));
+    int lvalue_obj =
+        obj && (obj->kind == NODE_IDENT || obj->kind == NODE_ACCESS ||
+                obj->kind == NODE_SUBSCRIPT ||
+                (obj->kind == NODE_INITIALIZER && obj->type) ||
+                (obj->kind == NODE_UNARY && obj->sem_op &&
+                 strcmp(obj->sem_op, "deref") == 0));
     if (lvalue_obj)
       base = lower_lvalue_addr(l, obj, &ot, NULL);
     else {
@@ -1608,11 +1634,11 @@ static IrValue lower_access_addr(Lower *l, Node *node, Field **field_out) {
         return ir_none();
       }
       off = ir_imm(bt, field_offset);
-    dest = ir_temp(l->fn, bt);
-    if (ir_append(l->cur, IR_ADD, dest, base, off) != 0) {
-      fail_at(l, node, "cannot lower member address");
-      return ir_none();
-    }
+      dest = ir_temp(l->fn, bt);
+      if (ir_append(l->cur, IR_ADD, dest, base, off) != 0) {
+        fail_at(l, node, "cannot lower member address");
+        return ir_none();
+      }
       base = dest;
     }
   }
@@ -1669,14 +1695,14 @@ static IrValue lower_subscript_addr(Lower *l, Node *node) {
 }
 
 static IrValue lower_global_addr(const char *name, const Symbol *sym,
-  IrType type) {
+                                 IrType type) {
   if (sym && sym->is_thread_local)
     return ir_global_tls(name, type);
   return ir_global(name, type);
 }
 
 static IrValue lower_lvalue_addr_ex(Lower *l, Node *node, Type **type_out,
-  int *binding_out, Field **field_out) {
+                                    int *binding_out, Field **field_out) {
   if (field_out)
     *field_out = NULL;
   if (node && node->kind == NODE_UNARY && node->sem_op &&
@@ -1739,10 +1765,10 @@ static IrValue lower_lvalue_addr_ex(Lower *l, Node *node, Type **type_out,
       *binding_out = id;
     return addr;
   }
-  if (node->symbol->linkage != SYMBOL_LINKAGE_NONE &&
-      node->symbol->ident && node->symbol->ident->spelling) {
-    addr = lower_global_addr(node->symbol->ident->spelling, node->symbol,
-      IR_PTR);
+  if (node->symbol->linkage != SYMBOL_LINKAGE_NONE && node->symbol->ident &&
+      node->symbol->ident->spelling) {
+    addr =
+        lower_global_addr(node->symbol->ident->spelling, node->symbol, IR_PTR);
     if (type_out)
       *type_out = node->type;
     if (binding_out)
@@ -1768,7 +1794,7 @@ static IrValue lower_lvalue_addr_ex(Lower *l, Node *node, Type **type_out,
 }
 
 static IrValue lower_lvalue_addr(Lower *l, Node *node, Type **type_out,
-  int *binding_out) {
+                                 int *binding_out) {
   return lower_lvalue_addr_ex(l, node, type_out, binding_out, NULL);
 }
 
@@ -1791,16 +1817,16 @@ static IrValue lower_assignment(Lower *l, Node *node) {
       rhs = lower_expr(l, node->e.rhs);
       if (l->failed)
         return ir_none();
-      if (lower_memcpy(l, addr, rhs, static_type_size(lhs_type, NULL),
-            node) != 0)
+      if (lower_memcpy(l, addr, rhs, static_type_size(lhs_type, NULL), node) !=
+          0)
         return ir_none();
       return addr;
     }
     rhs = lower_value(l, node->e.rhs);
     if (l->failed)
       return ir_none();
-    if (lower_store_lvalue(l, rhs, addr, lhs_type, lhs_field, node,
-          &stored) != 0)
+    if (lower_store_lvalue(l, rhs, addr, lhs_type, lhs_field, node, &stored) !=
+        0)
       return ir_none();
     return stored;
   }
@@ -1818,10 +1844,10 @@ static IrValue lower_assignment(Lower *l, Node *node) {
     if (lhs_type && (lhs_type->kind & TYPE_POINTER)) {
       IrType it = ir_type_of(lhs_type);
       long delta = (lhs_type->ty_ptr && lhs_type->ty_ptr->size > 0)
-        ? lhs_type->ty_ptr->size : 1;
+                       ? lhs_type->ty_ptr->size
+                       : 1;
       result = ir_temp(l->fn, it);
-      if (ir_append(l->cur, bop, result, old,
-            ir_imm(it, delta)) != 0) {
+      if (ir_append(l->cur, bop, result, old, ir_imm(it, delta)) != 0) {
         fail_at(l, node, "cannot lower increment");
         return ir_none();
       }
@@ -1834,8 +1860,8 @@ static IrValue lower_assignment(Lower *l, Node *node) {
         return ir_none();
       neu_c = ir_temp(l->fn, ot);
       if (ir_append(l->cur, bop, neu_c, old_c,
-            (ot == IR_S || ot == IR_D) ? float_bits_value(ot, 1.0)
-                                       : ir_imm(ot, 1)) != 0) {
+                    (ot == IR_S || ot == IR_D) ? float_bits_value(ot, 1.0)
+                                               : ir_imm(ot, 1)) != 0) {
         fail_at(l, node, "cannot lower increment");
         return ir_none();
       }
@@ -1848,29 +1874,39 @@ static IrValue lower_assignment(Lower *l, Node *node) {
     {
       IrValue stored;
       if (lower_store_lvalue(l, result, addr, lhs_type, lhs_field, node,
-            &stored) != 0)
+                             &stored) != 0)
         return ir_none();
       return stored;
     }
   }
 
-  if (op && !strcmp(op, "add_assign")) bop = IR_ADD;
-  else if (op && !strcmp(op, "sub_assign")) bop = IR_SUB;
-  else if (op && !strcmp(op, "mul_assign")) bop = IR_MUL;
-  else if (op && !strcmp(op, "div_assign")) bop = IR_DIV;
-  else if (op && !strcmp(op, "mod_assign")) bop = IR_REM;
-  else if (op && !strcmp(op, "shl_assign")) bop = IR_SHL;
-  else if (op && !strcmp(op, "shr_assign")) bop = IR_SAR;
-  else if (op && !strcmp(op, "and_assign")) bop = IR_AND;
-  else if (op && !strcmp(op, "or_assign")) bop = IR_OR;
-  else if (op && !strcmp(op, "xor_assign")) bop = IR_XOR;
+  if (op && !strcmp(op, "add_assign"))
+    bop = IR_ADD;
+  else if (op && !strcmp(op, "sub_assign"))
+    bop = IR_SUB;
+  else if (op && !strcmp(op, "mul_assign"))
+    bop = IR_MUL;
+  else if (op && !strcmp(op, "div_assign"))
+    bop = IR_DIV;
+  else if (op && !strcmp(op, "mod_assign"))
+    bop = IR_REM;
+  else if (op && !strcmp(op, "shl_assign"))
+    bop = IR_SHL;
+  else if (op && !strcmp(op, "shr_assign"))
+    bop = IR_SAR;
+  else if (op && !strcmp(op, "and_assign"))
+    bop = IR_AND;
+  else if (op && !strcmp(op, "or_assign"))
+    bop = IR_OR;
+  else if (op && !strcmp(op, "xor_assign"))
+    bop = IR_XOR;
   else {
     fail_at(l, node, "unsupported assignment operator in IR lowering");
     return ir_none();
   }
   if (!node->op_type) {
     fail_at(l, node,
-      "internal error: missing compound assignment operation type");
+            "internal error: missing compound assignment operation type");
     return ir_none();
   }
   old = lower_load_lvalue(l, addr, lhs_type, lhs_field, node);
@@ -1883,7 +1919,8 @@ static IrValue lower_assignment(Lower *l, Node *node) {
       (bop == IR_ADD || bop == IR_SUB)) {
     IrType pt = ir_type_of(lhs_type);
     int scale = (lhs_type->ty_ptr && lhs_type->ty_ptr->size > 0)
-      ? lhs_type->ty_ptr->size : 1;
+                    ? lhs_type->ty_ptr->size
+                    : 1;
     IrValue lv = rhs, scaled = rhs, converted;
     if (lv.type != IR_L) {
       if (lower_convert_ir(l, lv, IR_L, pred_long, node, &lv) != 0)
@@ -1904,7 +1941,7 @@ static IrValue lower_assignment(Lower *l, Node *node) {
       return ir_none();
     }
     if (lower_store_lvalue(l, result, addr, lhs_type, lhs_field, node,
-          &result) != 0)
+                           &result) != 0)
       return ir_none();
     return result;
   } else {
@@ -1914,9 +1951,12 @@ static IrValue lower_assignment(Lower *l, Node *node) {
     if (l->failed)
       return ir_none();
     if (type_is_unsigned(common)) {
-      if (bop == IR_DIV) bop = IR_UDIV;
-      else if (bop == IR_REM) bop = IR_UREM;
-      else if (bop == IR_SAR) bop = IR_SHR;
+      if (bop == IR_DIV)
+        bop = IR_UDIV;
+      else if (bop == IR_REM)
+        bop = IR_UREM;
+      else if (bop == IR_SAR)
+        bop = IR_SHR;
     }
     result_c = ir_temp(l->fn, ir_type_of(common));
     if (ir_append(l->cur, bop, result_c, old_c, rhs) != 0) {
@@ -1930,7 +1970,7 @@ static IrValue lower_assignment(Lower *l, Node *node) {
   {
     IrValue stored;
     if (lower_store_lvalue(l, result, addr, lhs_type, lhs_field, node,
-          &stored) != 0)
+                           &stored) != 0)
       return ir_none();
     return stored;
   }
@@ -1943,8 +1983,8 @@ static IrValue lower_unary(Lower *l, Node *node) {
 
   if (op && !strcmp(op, "addr")) {
     Type *lt = NULL;
-    if (node->e.lhs && node->e.lhs->kind == NODE_IDENT &&
-        node->e.lhs->symbol && node->e.lhs->symbol->kind == SYMBOL_FUNCTION)
+    if (node->e.lhs && node->e.lhs->kind == NODE_IDENT && node->e.lhs->symbol &&
+        node->e.lhs->symbol->kind == SYMBOL_FUNCTION)
       return ir_global(node->e.lhs->symbol->ident->spelling, IR_PTR);
     return lower_lvalue_addr(l, node->e.lhs, &lt, NULL);
   }
@@ -1972,26 +2012,26 @@ static IrValue lower_unary(Lower *l, Node *node) {
     IrValue addr, old, neu, stored;
     int postfix = (node->kind == NODE_POSTFIX);
     long delta = 1;
-    addr = lower_lvalue_addr_ex(l, node->e.lhs, &lhs_type, NULL,
-      &lhs_field);
+    addr = lower_lvalue_addr_ex(l, node->e.lhs, &lhs_type, NULL, &lhs_field);
     if (l->failed)
       return ir_none();
     if (lhs_type && type_isatomic(lhs_type))
-      return lower_atomic_incdec(l, node, addr, lhs_type,
-        !strcmp(op, "dec"), postfix);
+      return lower_atomic_incdec(l, node, addr, lhs_type, !strcmp(op, "dec"),
+                                 postfix);
     if (!op_type) {
       fail_at(l, node, "internal error: missing increment operation type");
       return ir_none();
     }
     if (lhs_type && (lhs_type->kind & TYPE_POINTER)) {
       delta = lhs_type->ty_ptr && lhs_type->ty_ptr->size > 0
-        ? lhs_type->ty_ptr->size : 1;
+                  ? lhs_type->ty_ptr->size
+                  : 1;
       old = lower_load_lvalue(l, addr, lhs_type, lhs_field, node);
       if (l->failed)
         return ir_none();
       neu = ir_temp(l->fn, IR_PTR);
       if (ir_append(l->cur, !strcmp(op, "inc") ? IR_ADD : IR_SUB, neu, old,
-            ir_imm(IR_PTR, delta)) != 0) {
+                    ir_imm(IR_PTR, delta)) != 0) {
         fail_at(l, node, "cannot lower increment");
         return ir_none();
       }
@@ -2005,9 +2045,9 @@ static IrValue lower_unary(Lower *l, Node *node) {
       if (l->failed)
         return ir_none();
       neu_c = ir_temp(l->fn, ot);
-      if (ir_append(l->cur, !strcmp(op, "inc") ? IR_ADD : IR_SUB, neu_c,
-            old_c, (ot == IR_S || ot == IR_D)
-              ? float_bits_value(ot, 1.0) : ir_imm(ot, 1)) != 0) {
+      if (ir_append(l->cur, !strcmp(op, "inc") ? IR_ADD : IR_SUB, neu_c, old_c,
+                    (ot == IR_S || ot == IR_D) ? float_bits_value(ot, 1.0)
+                                               : ir_imm(ot, 1)) != 0) {
         fail_at(l, node, "cannot lower increment");
         return ir_none();
       }
@@ -2016,8 +2056,8 @@ static IrValue lower_unary(Lower *l, Node *node) {
         return ir_none();
       neu = converted;
     }
-    if (lower_store_lvalue(l, neu, addr, lhs_type, lhs_field, node,
-          &stored) != 0)
+    if (lower_store_lvalue(l, neu, addr, lhs_type, lhs_field, node, &stored) !=
+        0)
       return ir_none();
     return postfix ? old : stored;
   }
@@ -2061,7 +2101,8 @@ static IrValue lower_unary(Lower *l, Node *node) {
 
 static IrValue lower_ternary(Lower *l, Node *node) {
   IrValue cond = lower_truth(l, node->c.cond);
-  IrBlock *then_b = new_block(l), *else_b = new_block(l), *merge_b = new_block(l);
+  IrBlock *then_b = new_block(l), *else_b = new_block(l),
+          *merge_b = new_block(l);
   IrBlock *then_pred, *else_pred;
   IrValue tv, ev, result;
   Type *rt = node->type;
@@ -2072,8 +2113,7 @@ static IrValue lower_ternary(Lower *l, Node *node) {
     fail_at(l, node, "out of memory while lowering");
     return ir_none();
   }
-  if (l->cur->term == IR_OPEN &&
-      ir_jnz(l->cur, cond, then_b, else_b) != 0) {
+  if (l->cur->term == IR_OPEN && ir_jnz(l->cur, cond, then_b, else_b) != 0) {
     fail_at(l, node, "cannot lower conditional expression");
     return ir_none();
   }
@@ -2095,16 +2135,14 @@ static IrValue lower_ternary(Lower *l, Node *node) {
 
   int agg = is_aggregate_type(rt);
   l->cur = then_b;
-  tv = agg ? lower_expr(l, node->c.ifnode)
-           : lower_value(l, node->c.ifnode);
+  tv = agg ? lower_expr(l, node->c.ifnode) : lower_value(l, node->c.ifnode);
   if (l->failed)
     return ir_none();
   emit_jmp(l, merge_b);
   then_pred = l->cur;
 
   l->cur = else_b;
-  ev = agg ? lower_expr(l, node->c.elnode)
-           : lower_value(l, node->c.elnode);
+  ev = agg ? lower_expr(l, node->c.elnode) : lower_value(l, node->c.elnode);
   if (l->failed)
     return ir_none();
   emit_jmp(l, merge_b);
@@ -2175,7 +2213,7 @@ static IrValue lower_atomic_order(Lower *l, Node *arg, Node *at) {
 }
 
 static int lower_atomic_call(Lower *l, const char *name, size_t nargs,
-  IrValue *args, IrType rt, IrValue *out, Node *at) {
+                             IrValue *args, IrType rt, IrValue *out, Node *at) {
   if (rt == IR_VOID) {
     if (ir_call(l->cur, ir_none(), name, nargs, args) != 0) {
       fail_at(l, at, "cannot lower atomic operation");
@@ -2196,7 +2234,7 @@ static int lower_atomic_call(Lower *l, const char *name, size_t nargs,
 }
 
 static int lower_atomic_result(Lower *l, IrValue v, Type *vt, int width,
-  IrValue *out, Node *at) {
+                               IrValue *out, Node *at) {
   IrType it = ir_type_of(vt);
   if (it == IR_INVALID) {
     fail_at(l, at, "unsupported atomic result type");
@@ -2241,7 +2279,7 @@ static int lower_atomic_result(Lower *l, IrValue v, Type *vt, int width,
     }
     if (ir_append(l->cur, IR_SHL, left, v, ir_imm(IR_W, shift)) != 0 ||
         ir_append(l->cur, sign ? IR_SAR : IR_SHR, right, left,
-          ir_imm(IR_W, shift)) != 0) {
+                  ir_imm(IR_W, shift)) != 0) {
       fail_at(l, at, "cannot extend atomic result");
       return -1;
     }
@@ -2253,7 +2291,7 @@ static int lower_atomic_result(Lower *l, IrValue v, Type *vt, int width,
 }
 
 static IrValue lower_atomic_load_at(Lower *l, IrValue addr, Type *type,
-  Node *at) {
+                                    Node *at) {
   int width = atomic_width_of(type);
   char name[64];
   IrValue order = ir_imm(IR_W, 5);
@@ -2266,8 +2304,8 @@ static IrValue lower_atomic_load_at(Lower *l, IrValue addr, Type *type,
   args[0] = addr;
   args[1] = order;
   snprintf(name, sizeof name, "__atomic_load_%d", width);
-  if (lower_atomic_call(l, name, 2, args, width <= 4 ? IR_W : IR_L, &raw,
-        at) != 0)
+  if (lower_atomic_call(l, name, 2, args, width <= 4 ? IR_W : IR_L, &raw, at) !=
+      0)
     return ir_none();
   if (lower_atomic_result(l, raw, type, width, &out, at) != 0)
     return ir_none();
@@ -2275,7 +2313,7 @@ static IrValue lower_atomic_load_at(Lower *l, IrValue addr, Type *type,
 }
 
 static int lower_atomic_store_at(Lower *l, IrValue val, IrValue addr,
-  Type *type, Node *at) {
+                                 Type *type, Node *at) {
   int width = atomic_width_of(type);
   char name[64];
   IrValue args[3];
@@ -2291,8 +2329,8 @@ static int lower_atomic_store_at(Lower *l, IrValue val, IrValue addr,
   return lower_atomic_call(l, name, 3, args, IR_VOID, &raw, at);
 }
 
-static IrValue lower_atomic_fetch_at(Lower *l, const char *which,
-  IrValue addr, Type *type, IrValue val, Node *at) {
+static IrValue lower_atomic_fetch_at(Lower *l, const char *which, IrValue addr,
+                                     Type *type, IrValue val, Node *at) {
   int width = atomic_width_of(type);
   char name[64];
   IrValue args[3];
@@ -2305,8 +2343,8 @@ static IrValue lower_atomic_fetch_at(Lower *l, const char *which,
   args[1] = val;
   args[2] = ir_imm(IR_W, 5);
   snprintf(name, sizeof name, "__atomic_fetch_%s_%d", which, width);
-  if (lower_atomic_call(l, name, 3, args, width <= 4 ? IR_W : IR_L, &raw,
-        at) != 0)
+  if (lower_atomic_call(l, name, 3, args, width <= 4 ? IR_W : IR_L, &raw, at) !=
+      0)
     return ir_none();
   if (lower_atomic_result(l, raw, type, width, &out, at) != 0)
     return ir_none();
@@ -2314,7 +2352,7 @@ static IrValue lower_atomic_fetch_at(Lower *l, const char *which,
 }
 
 static IrValue lower_atomic_normalize(Lower *l, IrValue v, Type *type,
-  Node *at) {
+                                      Node *at) {
   int width = atomic_width_of(type);
   IrValue out;
   if (width < 0) {
@@ -2327,11 +2365,12 @@ static IrValue lower_atomic_normalize(Lower *l, IrValue v, Type *type,
 }
 
 static IrValue lower_atomic_cas_rmw(Lower *l, IrValue addr, Type *type,
-  Type *op_type, IrOp bop, IrValue rhs, Node *at) {
+                                    Type *op_type, IrOp bop, IrValue rhs,
+                                    Node *at) {
   int width = atomic_width_of(type);
   IrValue expected_slot;
   IrValue old, loop_old, loop_old_c, newval_c, newval, normalized, raw, masked,
-    ok;
+      ok;
   IrValue args[6];
   IrBlock *loop, *retry, *done;
   char name[64];
@@ -2405,7 +2444,7 @@ static IrValue lower_atomic_cas_rmw(Lower *l, IrValue addr, Type *type,
 }
 
 static IrValue lower_atomic_incdec(Lower *l, Node *node, IrValue addr,
-  Type *type, int is_dec, int postfix) {
+                                   Type *type, int is_dec, int postfix) {
   IrType it = ir_type_of(type);
   IrValue step, old, neu, normalized;
   long delta = 1;
@@ -2415,8 +2454,8 @@ static IrValue lower_atomic_incdec(Lower *l, Node *node, IrValue addr,
     step = ir_imm(IR_L, delta);
   else
     step = ir_imm(it, delta);
-  old = lower_atomic_fetch_at(l, is_dec ? "sub" : "add", addr, type, step,
-    node);
+  old =
+      lower_atomic_fetch_at(l, is_dec ? "sub" : "add", addr, type, step, node);
   if (l->failed)
     return ir_none();
   if (postfix)
@@ -2443,7 +2482,7 @@ static IrValue lower_atomic_incdec(Lower *l, Node *node, IrValue addr,
 }
 
 static IrValue lower_atomic_assign(Lower *l, Node *node, IrValue addr,
-  Type *type) {
+                                   Type *type) {
   const char *op = node->sem_op;
   IrValue rhs, old, result;
   IrOp bop = IR_COPY;
@@ -2458,18 +2497,28 @@ static IrValue lower_atomic_assign(Lower *l, Node *node, IrValue addr,
   if (!strcmp(op, "inc") || !strcmp(op, "dec")) {
     int postfix = node->kind == NODE_POSTFIX;
     return lower_atomic_incdec(l, node, addr, type, !strcmp(op, "dec"),
-      postfix);
+                               postfix);
   }
-  if (op && !strcmp(op, "add_assign")) bop = IR_ADD;
-  else if (op && !strcmp(op, "sub_assign")) bop = IR_SUB;
-  else if (op && !strcmp(op, "mul_assign")) bop = IR_MUL;
-  else if (op && !strcmp(op, "div_assign")) bop = IR_DIV;
-  else if (op && !strcmp(op, "mod_assign")) bop = IR_REM;
-  else if (op && !strcmp(op, "shl_assign")) bop = IR_SHL;
-  else if (op && !strcmp(op, "shr_assign")) bop = IR_SAR;
-  else if (op && !strcmp(op, "and_assign")) bop = IR_AND;
-  else if (op && !strcmp(op, "or_assign")) bop = IR_OR;
-  else if (op && !strcmp(op, "xor_assign")) bop = IR_XOR;
+  if (op && !strcmp(op, "add_assign"))
+    bop = IR_ADD;
+  else if (op && !strcmp(op, "sub_assign"))
+    bop = IR_SUB;
+  else if (op && !strcmp(op, "mul_assign"))
+    bop = IR_MUL;
+  else if (op && !strcmp(op, "div_assign"))
+    bop = IR_DIV;
+  else if (op && !strcmp(op, "mod_assign"))
+    bop = IR_REM;
+  else if (op && !strcmp(op, "shl_assign"))
+    bop = IR_SHL;
+  else if (op && !strcmp(op, "shr_assign"))
+    bop = IR_SAR;
+  else if (op && !strcmp(op, "and_assign"))
+    bop = IR_AND;
+  else if (op && !strcmp(op, "or_assign"))
+    bop = IR_OR;
+  else if (op && !strcmp(op, "xor_assign"))
+    bop = IR_XOR;
   else {
     fail_at(l, node, "unsupported atomic assignment operator");
     return ir_none();
@@ -2489,8 +2538,8 @@ static IrValue lower_atomic_assign(Lower *l, Node *node, IrValue addr,
         return ir_none();
       }
       {
-        int scale = (type->ty_ptr && type->ty_ptr->size > 0)
-          ? type->ty_ptr->size : 1;
+        int scale =
+            (type->ty_ptr && type->ty_ptr->size > 0) ? type->ty_ptr->size : 1;
         IrValue lv = rhs, scaled = rhs;
         bop = IR_ADD;
         if (lv.type != IR_L) {
@@ -2530,16 +2579,22 @@ static IrValue lower_atomic_assign(Lower *l, Node *node, IrValue addr,
       }
     }
     if (type_is_unsigned(op_type)) {
-      if (bop == IR_DIV) bop = IR_UDIV;
-      else if (bop == IR_REM) bop = IR_UREM;
-      else if (bop == IR_SAR) bop = IR_SHR;
+      if (bop == IR_DIV)
+        bop = IR_UDIV;
+      else if (bop == IR_REM)
+        bop = IR_UREM;
+      else if (bop == IR_SAR)
+        bop = IR_SHR;
     }
     if (!type_iseq(op_type, type))
       return lower_atomic_cas_rmw(l, addr, type, op_type, bop, rhs, node);
-    if (bop == IR_ADD || bop == IR_SUB || bop == IR_AND ||
-        bop == IR_OR || bop == IR_XOR) {
-      const char *which = bop == IR_ADD ? "add" : bop == IR_SUB ? "sub" :
-        bop == IR_AND ? "and" : bop == IR_OR ? "or" : "xor";
+    if (bop == IR_ADD || bop == IR_SUB || bop == IR_AND || bop == IR_OR ||
+        bop == IR_XOR) {
+      const char *which = bop == IR_ADD   ? "add"
+                          : bop == IR_SUB ? "sub"
+                          : bop == IR_AND ? "and"
+                          : bop == IR_OR  ? "or"
+                                          : "xor";
       old = lower_atomic_fetch_at(l, which, addr, type, rhs, node);
       if (l->failed)
         return ir_none();
@@ -2554,8 +2609,7 @@ static IrValue lower_atomic_assign(Lower *l, Node *node, IrValue addr,
   }
 }
 
-static IrValue lower_atomic_builtin(Lower *l, Node *node,
-  const char *op) {
+static IrValue lower_atomic_builtin(Lower *l, Node *node, const char *op) {
   Node *a = node->f.args;
   Node *b = a ? a->next : NULL;
   Node *c = b ? b->next : NULL;
@@ -2574,9 +2628,9 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
       return ir_none();
     args[0] = order;
     if (lower_atomic_call(l,
-          !strcmp(op, "thread_fence") ? "atomic_thread_fence"
-                                      : "atomic_signal_fence",
-          1, args, IR_VOID, &ptr, node) != 0)
+                          !strcmp(op, "thread_fence") ? "atomic_thread_fence"
+                                                      : "atomic_signal_fence",
+                          1, args, IR_VOID, &ptr, node) != 0)
       return ir_none();
     return ir_none();
   }
@@ -2618,8 +2672,8 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
     {
       char name[64];
       snprintf(name, sizeof name, "__atomic_load_%d", width);
-      if (lower_atomic_call(l, name, 2, args,
-            width <= 4 ? IR_W : IR_L, &raw, node) != 0)
+      if (lower_atomic_call(l, name, 2, args, width <= 4 ? IR_W : IR_L, &raw,
+                            node) != 0)
         return ir_none();
     }
     if (lower_atomic_result(l, raw, vt, width, &out, node) != 0)
@@ -2662,7 +2716,7 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
     args[1] = zero;
     args[2] = order;
     if (lower_atomic_call(l, "__atomic_store_1", 3, args, IR_VOID, &raw,
-          node) != 0)
+                          node) != 0)
       return ir_none();
     return ir_none();
   }
@@ -2677,7 +2731,7 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
     args[1] = one;
     args[2] = order;
     if (lower_atomic_call(l, "__atomic_exchange_1", 3, args, IR_W, &raw,
-          node) != 0)
+                          node) != 0)
       return ir_none();
     if (lower_atomic_result(l, raw, vt, 1, &normalized, node) != 0)
       return ir_none();
@@ -2708,8 +2762,8 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
     {
       char name[64];
       snprintf(name, sizeof name, "__atomic_exchange_%d", width);
-      if (lower_atomic_call(l, name, 3, args,
-            width <= 4 ? IR_W : IR_L, &raw, node) != 0)
+      if (lower_atomic_call(l, name, 3, args, width <= 4 ? IR_W : IR_L, &raw,
+                            node) != 0)
         return ir_none();
     }
     if (lower_atomic_result(l, raw, vt, width, &out, node) != 0)
@@ -2725,11 +2779,16 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
       fail_at(l, node, "atomic fetch operation is missing a value");
       return ir_none();
     }
-    if (!strcmp(op, "fetch_add")) which = "add";
-    else if (!strcmp(op, "fetch_sub")) which = "sub";
-    else if (!strcmp(op, "fetch_or")) which = "or";
-    else if (!strcmp(op, "fetch_xor")) which = "xor";
-    else if (!strcmp(op, "fetch_and")) which = "and";
+    if (!strcmp(op, "fetch_add"))
+      which = "add";
+    else if (!strcmp(op, "fetch_sub"))
+      which = "sub";
+    else if (!strcmp(op, "fetch_or"))
+      which = "or";
+    else if (!strcmp(op, "fetch_xor"))
+      which = "xor";
+    else if (!strcmp(op, "fetch_and"))
+      which = "and";
     else {
       fail_at(l, node, "unsupported atomic fetch operation");
       return ir_none();
@@ -2746,8 +2805,8 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
     {
       char name[64];
       snprintf(name, sizeof name, "__atomic_fetch_%s_%d", which, width);
-      if (lower_atomic_call(l, name, 3, args,
-            width <= 4 ? IR_W : IR_L, &raw, node) != 0)
+      if (lower_atomic_call(l, name, 3, args, width <= 4 ? IR_W : IR_L, &raw,
+                            node) != 0)
         return ir_none();
     }
     if (lower_atomic_result(l, raw, vt, width, &out, node) != 0)
@@ -2790,10 +2849,8 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node,
          cannot leak into the IR value. */
       masked = ir_temp(l->fn, IR_W);
       result = ir_temp(l->fn, IR_W);
-      if (ir_append(l->cur, IR_AND, masked, raw,
-            ir_imm(IR_W, 0xff)) != 0 ||
-          ir_append(l->cur, IR_NE, result, masked,
-            ir_imm(IR_W, 0)) != 0) {
+      if (ir_append(l->cur, IR_AND, masked, raw, ir_imm(IR_W, 0xff)) != 0 ||
+          ir_append(l->cur, IR_NE, result, masked, ir_imm(IR_W, 0)) != 0) {
         fail_at(l, node, "cannot normalize atomic compare-exchange result");
         return ir_none();
       }
@@ -2843,8 +2900,7 @@ static IrValue lower_call(Lower *l, Node *node) {
       return ir_none();
     }
     it = ir_type_of(target);
-    if (it != IR_W && it != IR_L && it != IR_PTR && it != IR_S &&
-        it != IR_D) {
+    if (it != IR_W && it != IR_L && it != IR_PTR && it != IR_S && it != IR_D) {
       fail_at(l, node, "unsupported va_arg type in IR lowering");
       return ir_none();
     }
@@ -2907,22 +2963,22 @@ static IrValue lower_call(Lower *l, Node *node) {
     fail_at(l, node, "called object is not a function in IR lowering");
     return ir_none();
   }
-  if (node->f.name && node->f.name->kind == NODE_IDENT && node->f.name->symbol &&
-      node->f.name->symbol->kind == SYMBOL_FUNCTION) {
+  if (node->f.name && node->f.name->kind == NODE_IDENT &&
+      node->f.name->symbol && node->f.name->symbol->kind == SYMBOL_FUNCTION) {
     direct = 1;
-    callee = node->f.name->symbol->ident
-      ? node->f.name->symbol->ident->spelling : NULL;
+    callee = node->f.name->symbol->ident ? node->f.name->symbol->ident->spelling
+                                         : NULL;
   } else if (node->f.name && node->f.name->kind == NODE_IDENT) {
-    builtin = (node->f.name->ident.name)
-      ? node->f.name->ident.name->spelling : NULL;
+    builtin =
+        (node->f.name->ident.name) ? node->f.name->ident.name->spelling : NULL;
     direct = 0;
   }
   for (arg = node->f.args; arg; arg = arg->next)
     nargs++;
   ret_agg = is_aggregate_type(node->type);
   variadic = ftype->ty_func.is_variadic ? 1 : 0;
-  named = (ret_agg ? 1u : 0u) + (ftype->ty_func.has_prototype
-    ? (size_t)ftype->param_count : 0u);
+  named = (ret_agg ? 1u : 0u) +
+          (ftype->ty_func.has_prototype ? (size_t)ftype->param_count : 0u);
   vals = (IrValue *)calloc(nargs + (ret_agg ? 1u : 0u), sizeof *vals);
   if (!vals) {
     fail_at(l, node, "out of memory while lowering call");
@@ -2938,15 +2994,20 @@ static IrValue lower_call(Lower *l, Node *node) {
   }
   for (arg = node->f.args; arg; arg = arg->next, k++) {
     size_t idx = k + (ret_agg ? 1u : 0u);
-    int fixed = ftype->ty_func.has_prototype &&
-      (int)k < ftype->param_count;
+    int fixed = ftype->ty_func.has_prototype && (int)k < ftype->param_count;
     if (fixed && is_aggregate_type(ftype->param_types[k])) {
       IrValue pv = lower_expr(l, arg);
-      if (l->failed) { free(vals); return ir_none(); }
+      if (l->failed) {
+        free(vals);
+        return ir_none();
+      }
       vals[idx] = pv;
     } else {
       IrValue v = lower_value(l, arg);
-      if (l->failed) { free(vals); return ir_none(); }
+      if (l->failed) {
+        free(vals);
+        return ir_none();
+      }
       vals[idx] = v;
     }
   }
@@ -2961,7 +3022,8 @@ static IrValue lower_call(Lower *l, Node *node) {
       if (!ret_agg && node->type &&
           !(node->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
         IrType it = ir_type_of(node->type);
-        if (it != IR_VOID) result = ir_temp(l->fn, it);
+        if (it != IR_VOID)
+          result = ir_temp(l->fn, it);
       }
       if (variadic) {
         if (ir_call_variadic(l->cur, result, callee, named, total, vals) != 0) {
@@ -2978,13 +3040,19 @@ static IrValue lower_call(Lower *l, Node *node) {
       }
     } else {
       IrValue cv = lower_expr(l, node->f.name);
-      if (l->failed) { free(vals); return ir_none(); }
-      if (!ret_agg && node->type && !(node->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      if (l->failed) {
+        free(vals);
+        return ir_none();
+      }
+      if (!ret_agg && node->type &&
+          !(node->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
         IrType it = ir_type_of(node->type);
-        if (it != IR_VOID) result = ir_temp(l->fn, it);
+        if (it != IR_VOID)
+          result = ir_temp(l->fn, it);
       }
       if (variadic) {
-        if (ir_call_indirect_variadic(l->cur, result, cv, named, total, vals) != 0) {
+        if (ir_call_indirect_variadic(l->cur, result, cv, named, total, vals) !=
+            0) {
           free(vals);
           fail_at(l, node, "cannot lower indirect variadic call");
           return ir_none();
@@ -3057,8 +3125,7 @@ static IrValue lower_expr_raw(Lower *l, Node *node) {
       return ir_global(name, IR_PTR);
     }
     if (node->sem_flags & SEM_DESIGNATOR) {
-      if (node->symbol && node->symbol->ident &&
-          node->symbol->ident->spelling)
+      if (node->symbol && node->symbol->ident && node->symbol->ident->spelling)
         return ir_global(node->symbol->ident->spelling, IR_PTR);
       fail_at(l, node, "function designator without a symbol in IR lowering");
       return ir_none();
@@ -3081,7 +3148,7 @@ static IrValue lower_expr_raw(Lower *l, Node *node) {
     } else if (node->symbol->linkage != SYMBOL_LINKAGE_NONE &&
                node->symbol->ident && node->symbol->ident->spelling) {
       addr = lower_global_addr(node->symbol->ident->spelling, node->symbol,
-        IR_PTR);
+                               IR_PTR);
     } else if (node->symbol->duration == SYMBOL_DURATION_STATIC) {
       char name[128];
       const char *owned;
@@ -3096,8 +3163,8 @@ static IrValue lower_expr_raw(Lower *l, Node *node) {
       fail_at(l, node, "local variable has no stack slot in IR lowering");
       return ir_none();
     }
-    if (node->type && (node->type->kind &
-        (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION)))
+    if (node->type &&
+        (node->type->kind & (TYPE_ARRAY | TYPE_STRUCT | TYPE_UNION)))
       return addr;
     if (node->type && type_isatomic(node->type))
       return lower_atomic_load_at(l, addr, node->type, node);
@@ -3175,7 +3242,8 @@ static IrValue lower_expr_raw(Lower *l, Node *node) {
     IrType it;
     if (node->sem_op && strcmp(node->sem_op, "offsetof") == 0) {
       it = ir_type_of(node->type);
-      if (it == IR_INVALID) it = IR_L;
+      if (it == IR_INVALID)
+        it = IR_L;
       return ir_imm(it, node->binding_id);
     }
     if (!t && node->e.lhs)
@@ -3186,7 +3254,8 @@ static IrValue lower_expr_raw(Lower *l, Node *node) {
     }
     size = t->size;
     it = ir_type_of(node->type);
-    if (it == IR_INVALID) it = IR_L;
+    if (it == IR_INVALID)
+      it = IR_L;
     return ir_imm(it, size);
   }
   case NODE_TYPECAST: {
@@ -3235,8 +3304,8 @@ static void lower_object(Lower *l, Node *n) {
       local_static_name(l, n->symbol, name, sizeof name);
       owned = ir_data_lookup(l->module, name);
       if (!owned) {
-        if (emit_static_object_for(l->module, name, n->type,
-              n->decl.init) != 0) {
+        if (emit_static_object_for(l->module, name, n->type, n->decl.init) !=
+            0) {
           fail_at(l, n, "cannot define static local in IR lowering");
           return;
         }
@@ -3256,9 +3325,8 @@ static void lower_object(Lower *l, Node *n) {
     return;
   }
   if (n->decl.init) {
-    if (is_aggregate_type(n->type) ||
-        (n->decl.init->kind == NODE_INITIALIZER &&
-         n->decl.init->type == NULL)) {
+    if (is_aggregate_type(n->type) || (n->decl.init->kind == NODE_INITIALIZER &&
+                                       n->decl.init->type == NULL)) {
       if (lower_init_into(l, addr, n->type, n->decl.init, n) != 0)
         return;
     } else {
@@ -3446,7 +3514,7 @@ static void lower_stmt(Lower *l, Node *node) {
         if (l->failed)
           return;
         if (lower_memcpy(l, l->sret_addr, src,
-              static_type_size(l->return_type, NULL), node) != 0)
+                         static_type_size(l->return_type, NULL), node) != 0)
           return;
         if (ir_ret(l->cur, ir_none()) != 0)
           fail_at(l, node, "cannot lower return statement");
@@ -3500,7 +3568,8 @@ static void lower_stmt(Lower *l, Node *node) {
     return;
   }
   case NODE_WHILE: {
-    IrBlock *cond_b = new_block(l), *body_b = new_block(l), *end_b = new_block(l);
+    IrBlock *cond_b = new_block(l), *body_b = new_block(l),
+            *end_b = new_block(l);
     if (!cond_b || !body_b || !end_b) {
       fail_at(l, node, "out of memory while lowering while statement");
       return;
@@ -3510,8 +3579,7 @@ static void lower_stmt(Lower *l, Node *node) {
     IrValue cond = lower_truth(l, node->c.cond);
     if (l->failed)
       return;
-    if (l->cur->term == IR_OPEN &&
-        ir_jnz(l->cur, cond, body_b, end_b) != 0) {
+    if (l->cur->term == IR_OPEN && ir_jnz(l->cur, cond, body_b, end_b) != 0) {
       fail_at(l, node, "cannot lower while condition");
       return;
     }
@@ -3527,7 +3595,8 @@ static void lower_stmt(Lower *l, Node *node) {
     return;
   }
   case NODE_DO: {
-    IrBlock *body_b = new_block(l), *cond_b = new_block(l), *end_b = new_block(l);
+    IrBlock *body_b = new_block(l), *cond_b = new_block(l),
+            *end_b = new_block(l);
     if (!body_b || !cond_b || !end_b) {
       fail_at(l, node, "out of memory while lowering do statement");
       return;
@@ -3547,8 +3616,7 @@ static void lower_stmt(Lower *l, Node *node) {
     IrValue cond = lower_truth(l, node->c.cond);
     if (l->failed)
       return;
-    if (l->cur->term == IR_OPEN &&
-        ir_jnz(l->cur, cond, body_b, end_b) != 0) {
+    if (l->cur->term == IR_OPEN && ir_jnz(l->cur, cond, body_b, end_b) != 0) {
       fail_at(l, node, "cannot lower do condition");
       return;
     }
@@ -3578,8 +3646,7 @@ static void lower_stmt(Lower *l, Node *node) {
       IrValue cond = lower_truth(l, node->loop.cond);
       if (l->failed)
         return;
-      if (l->cur->term == IR_OPEN &&
-          ir_jnz(l->cur, cond, body_b, end_b) != 0) {
+      if (l->cur->term == IR_OPEN && ir_jnz(l->cur, cond, body_b, end_b) != 0) {
         fail_at(l, node, "cannot lower for condition");
         return;
       }
@@ -3739,7 +3806,8 @@ static int lower_function(Lower *l, Node *node) {
     }
     pt = is_aggregate_type(param->type) ? IR_PTR : ir_type_of(param->type);
     pname = param->decl.name ? param->decl.name->spelling : NULL;
-    if ((pt != IR_W && pt != IR_L && pt != IR_PTR && pt != IR_S && pt != IR_D) ||
+    if ((pt != IR_W && pt != IR_L && pt != IR_PTR && pt != IR_S &&
+         pt != IR_D) ||
         !pname) {
       fail_at(l, param, "unsupported parameter type in IR lowering");
       return -1;
@@ -3779,7 +3847,8 @@ static int lower_function(Lower *l, Node *node) {
     if (is_aggregate_type(param->type)) {
       size_t bytes = static_type_size(param->type, NULL);
       int alloc = (int)((bytes + 15u) & ~15u);
-      if (alloc <= 0) alloc = 16;
+      if (alloc <= 0)
+        alloc = 16;
       addr = ir_temp(fn, IR_PTR);
       if (ir_alloc(entry, addr, alloc) != 0 || slot_add(l, id, addr) != 0) {
         fail_at(l, param, "cannot allocate aggregate parameter in IR lowering");
@@ -3791,10 +3860,10 @@ static int lower_function(Lower *l, Node *node) {
       IrType it = ir_type_of(param->type);
       int size = it == IR_W || it == IR_S ? 4 : 8;
       addr = ir_temp(fn, IR_PTR);
-      if (ir_alloc(entry, addr, size) != 0 ||
-          slot_add(l, id, addr) != 0 ||
-          ir_store_width(entry, pv, addr, param->type->size > 0
-            ? param->type->size : size) != 0) {
+      if (ir_alloc(entry, addr, size) != 0 || slot_add(l, id, addr) != 0 ||
+          ir_store_width(entry, pv, addr,
+                         param->type->size > 0 ? param->type->size : size) !=
+              0) {
         fail_at(l, param, "cannot store parameter in IR lowering");
         return -1;
       }
@@ -3864,7 +3933,8 @@ static int static_array_count(Type *elem, Node *init) {
     DecodedString decoded;
     int count;
     if (literal_decode_string(init->v.value ? init->v.value->spelling : NULL,
-          &decoded) != LITERAL_OK || decoded.wide) {
+                              &decoded) != LITERAL_OK ||
+        decoded.wide) {
       literal_decoded_string_free(&decoded);
       return 0;
     }
@@ -3878,7 +3948,8 @@ static int static_array_count(Type *elem, Node *init) {
     DecodedString decoded;
     int count;
     if (literal_decode_string(init->v.value->spelling, &decoded) !=
-          LITERAL_OK || !decoded.wide) {
+            LITERAL_OK ||
+        !decoded.wide) {
       literal_decoded_string_free(&decoded);
       return 0;
     }
@@ -3910,8 +3981,9 @@ static size_t static_type_size(Type *type, Node *init) {
     int len = type->ty_array.length;
     size_t elem = static_type_size(type->ty_array.atype, NULL);
     if (elem == 0 && type->ty_array.atype)
-      elem = (size_t)(type->ty_array.atype->size > 0
-        ? type->ty_array.atype->size : 1);
+      elem =
+          (size_t)(type->ty_array.atype->size > 0 ? type->ty_array.atype->size
+                                                  : 1);
     if (len <= 0)
       len = static_array_count(type->ty_array.atype, init);
     return elem * (size_t)(len > 0 ? len : 0);
@@ -3922,7 +3994,7 @@ static size_t static_type_size(Type *type, Node *init) {
 }
 
 static void static_patch_add(StaticInitCtx *ctx, size_t offset,
-  const char *symbol, int64_t addend) {
+                             const char *symbol, int64_t addend) {
   DataPatchLocal *p;
   if (!ctx || !symbol)
     return;
@@ -3944,10 +4016,11 @@ static void static_patch_add(StaticInitCtx *ctx, size_t offset,
 }
 
 static void static_write_le(StaticInitCtx *ctx, size_t offset, int width,
-  int64_t value) {
+                            int64_t value) {
   unsigned long long u = (unsigned long long)value;
   if (!ctx || offset + (size_t)width > ctx->size) {
-    if (ctx) ctx->failed = 1;
+    if (ctx)
+      ctx->failed = 1;
     return;
   }
   for (int i = 0; i < width; i++) {
@@ -3956,7 +4029,7 @@ static void static_write_le(StaticInitCtx *ctx, size_t offset, int width,
 }
 
 static int static_write_bitfield(StaticInitCtx *ctx, const Field *field,
-  Node *init, size_t offset) {
+                                 Node *init, size_t offset) {
   int width, boff, base_bits;
   int64_t v = 0;
   Node *n = init;
@@ -3991,13 +4064,13 @@ static int static_write_bitfield(StaticInitCtx *ctx, const Field *field,
   return 0;
 }
 
-static int static_write_designator(StaticInitCtx *ctx, Type *type,
-  Node *value, size_t offset, Node *des);
+static int static_write_designator(StaticInitCtx *ctx, Type *type, Node *value,
+                                   size_t offset, Node *des);
 static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
-  size_t offset);
+                              size_t offset);
 
-static int static_write_designator(StaticInitCtx *ctx, Type *type,
-  Node *value, size_t offset, Node *des) {
+static int static_write_designator(StaticInitCtx *ctx, Type *type, Node *value,
+                                   size_t offset, Node *des) {
   if (!des)
     return static_write_value(ctx, type, value, offset);
   if (des->kind == NODE_ACCESS) {
@@ -4011,11 +4084,10 @@ static int static_write_designator(StaticInitCtx *ctx, Type *type,
     if (field->bitfield.length > 0) {
       if (des->next)
         return -1;
-      return static_write_bitfield(ctx, field, value,
-        offset + (size_t)foff);
+      return static_write_bitfield(ctx, field, value, offset + (size_t)foff);
     }
     return static_write_designator(ctx, field->type, value,
-      offset + (size_t)foff, des->next);
+                                   offset + (size_t)foff, des->next);
   }
   if (des->kind == NODE_SUBSCRIPT) {
     int64_t iv = 0;
@@ -4031,17 +4103,17 @@ static int static_write_designator(StaticInitCtx *ctx, Type *type,
       es = (size_t)(elem->size > 0 ? elem->size : 1);
     if (type->ty_array.length > 0 && iv >= type->ty_array.length)
       return -1;
-    return static_write_designator(ctx, elem, value,
-      offset + (size_t)iv * es, des->next);
+    return static_write_designator(ctx, elem, value, offset + (size_t)iv * es,
+                                   des->next);
   }
   return -1;
 }
 
 static int emit_anon_static(StaticInitCtx *ctx, Type *type, Node *init,
-  const char **sym_out);
+                            const char **sym_out);
 
 static int static_lvalue_addr(StaticInitCtx *ctx, Node *node,
-  const char **sym_out, int64_t *off_out) {
+                              const char **sym_out, int64_t *off_out) {
   Node *n = node;
   while (n && n->kind == NODE_TYPECAST && n->e.lhs)
     n = n->e.lhs;
@@ -4058,8 +4130,7 @@ static int static_lvalue_addr(StaticInitCtx *ctx, Node *node,
     *off_out = 0;
     return 0;
   }
-  if (n->kind == NODE_UNARY && n->sem_op &&
-      strcmp(n->sem_op, "addr") == 0)
+  if (n->kind == NODE_UNARY && n->sem_op && strcmp(n->sem_op, "addr") == 0)
     return static_lvalue_addr(ctx, n->e.lhs, sym_out, off_out);
   if (n->kind == NODE_ACCESS) {
     int foff = 0;
@@ -4068,7 +4139,7 @@ static int static_lvalue_addr(StaticInitCtx *ctx, Node *node,
     int64_t boff = 0;
     Field *field;
     int arrow = n->access.op && n->access.op->spelling &&
-      strcmp(n->access.op->spelling, "->") == 0;
+                strcmp(n->access.op->spelling, "->") == 0;
     if (arrow || !obj_type || !(obj_type->kind & (TYPE_STRUCT | TYPE_UNION)))
       return -1;
     if (static_lvalue_addr(ctx, n->access.object, &base, &boff) != 0)
@@ -4112,12 +4183,13 @@ static int static_lvalue_addr(StaticInitCtx *ctx, Node *node,
     DecodedString decoded;
     const char *name;
     if (literal_decode_string(n->v.value ? n->v.value->spelling : NULL,
-          &decoded) != LITERAL_OK || decoded.wide) {
+                              &decoded) != LITERAL_OK ||
+        decoded.wide) {
       literal_decoded_string_free(&decoded);
       return -1;
     }
     name = ir_data_string(ctx->module, (const char *)decoded.data,
-      decoded.units + 1);
+                          decoded.units + 1);
     literal_decoded_string_free(&decoded);
     if (!name)
       return -1;
@@ -4130,12 +4202,16 @@ static int static_lvalue_addr(StaticInitCtx *ctx, Node *node,
 
 static int eval_const_double(Node *node, double *out) {
   return const_eval_double(node, NULL,
-    CONST_ALLOW_CASTS | CONST_ALLOW_COMMA | CONST_LC_SHORT |
-    CONST_TERNARY_SHORT | CONST_ALLOW_FLOAT, out, NULL) ? 0 : -1;
+                           CONST_ALLOW_CASTS | CONST_ALLOW_COMMA |
+                               CONST_LC_SHORT | CONST_TERNARY_SHORT |
+                               CONST_ALLOW_FLOAT,
+                           out, NULL)
+             ? 0
+             : -1;
 }
 
 static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
-  size_t offset) {
+                              size_t offset) {
   if (!ctx || ctx->failed || !type)
     return -1;
   if (!init)
@@ -4148,20 +4224,24 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
       int alen = type->ty_array.length;
       size_t es = static_type_size(elem, NULL);
       size_t total, copy;
-      if (es == 0) es = 1;
+      if (es == 0)
+        es = 1;
       if (literal_decode_string(init->v.value ? init->v.value->spelling : NULL,
-            &decoded) != LITERAL_OK || decoded.wide) {
+                                &decoded) != LITERAL_OK ||
+          decoded.wide) {
         literal_decoded_string_free(&decoded);
         return -1;
       }
-      if (alen <= 0) alen = (int)decoded.units + 1;
+      if (alen <= 0)
+        alen = (int)decoded.units + 1;
       total = es * (size_t)alen;
       copy = decoded.units < total ? decoded.units : total;
       if (offset + total > ctx->size) {
         literal_decoded_string_free(&decoded);
         return -1;
       }
-      if (copy) memcpy(ctx->bytes + offset, decoded.data, copy);
+      if (copy)
+        memcpy(ctx->bytes + offset, decoded.data, copy);
       if (total > copy && copy < total)
         ctx->bytes[offset + copy] = 0;
       literal_decoded_string_free(&decoded);
@@ -4174,21 +4254,26 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
       int alen = type->ty_array.length;
       size_t es = static_type_size(elem, NULL);
       size_t total, copy;
-      if (es == 0) es = 4;
+      if (es == 0)
+        es = 4;
       if (literal_decode_string(init->v.value->spelling, &decoded) !=
-            LITERAL_OK || !decoded.wide) {
+              LITERAL_OK ||
+          !decoded.wide) {
         literal_decoded_string_free(&decoded);
         return -1;
       }
-      if (alen <= 0) alen = (int)decoded.units + 1;
+      if (alen <= 0)
+        alen = (int)decoded.units + 1;
       total = es * (size_t)alen;
       copy = (decoded.units + 1) * 4;
-      if (copy > total) copy = total;
+      if (copy > total)
+        copy = total;
       if (offset + total > ctx->size) {
         literal_decoded_string_free(&decoded);
         return -1;
       }
-      if (copy) memcpy(ctx->bytes + offset, decoded.data, copy);
+      if (copy)
+        memcpy(ctx->bytes + offset, decoded.data, copy);
       literal_decoded_string_free(&decoded);
       return 0;
     }
@@ -4213,7 +4298,8 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
         if (type->ty_array.length > 0 && idx >= type->ty_array.length)
           return -1;
         eoff = offset + (size_t)idx * es;
-        if (static_write_designator(ctx, elem, elt->init.value, eoff, rest) != 0)
+        if (static_write_designator(ctx, elem, elt->init.value, eoff, rest) !=
+            0)
           return -1;
         cursor = idx + 1;
       }
@@ -4247,10 +4333,10 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
           }
           if (f->bitfield.length > 0) {
             if (static_write_bitfield(ctx, f, value,
-                  offset + (size_t)f->offset) != 0)
+                                      offset + (size_t)f->offset) != 0)
               return -1;
           } else if (static_write_value(ctx, f->type, value,
-                offset + (size_t)f->offset) != 0) {
+                                        offset + (size_t)f->offset) != 0) {
             return -1;
           }
         }
@@ -4294,12 +4380,13 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
       DecodedString decoded;
       const char *name;
       if (literal_decode_string(n->v.value ? n->v.value->spelling : NULL,
-            &decoded) != LITERAL_OK || decoded.wide) {
+                                &decoded) != LITERAL_OK ||
+          decoded.wide) {
         literal_decoded_string_free(&decoded);
         return -1;
       }
       name = ir_data_string(ctx->module, (const char *)decoded.data,
-        decoded.units + 1);
+                            decoded.units + 1);
       literal_decoded_string_free(&decoded);
       if (!name)
         return -1;
@@ -4326,8 +4413,7 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
         return 0;
       }
     }
-    if (n->kind == NODE_UNARY && n->sem_op &&
-        strcmp(n->sem_op, "addr") == 0) {
+    if (n->kind == NODE_UNARY && n->sem_op && strcmp(n->sem_op, "addr") == 0) {
       const char *sym = NULL;
       int64_t off = 0;
       if (static_lvalue_addr(ctx, n->e.lhs, &sym, &off) != 0)
@@ -4363,15 +4449,15 @@ static int static_write_value(StaticInitCtx *ctx, Type *type, Node *init,
     int64_t v = 0;
     if (eval_const_int(init, &v) != 0)
       return -1;
-    static_write_le(ctx, offset, type->size > 0 && type->size <= 8
-      ? type->size : 4, v);
+    static_write_le(ctx, offset,
+                    type->size > 0 && type->size <= 8 ? type->size : 4, v);
     return 0;
   }
   return -1;
 }
 
 static int emit_static_data_object(StaticInitCtx *parent, const char *name,
-  Type *type, Node *init) {
+                                   Type *type, Node *init) {
   StaticInitCtx ctx;
   size_t size;
   int align;
@@ -4399,8 +4485,10 @@ static int emit_static_data_object(StaticInitCtx *parent, const char *name,
     return -1;
   }
   align = type->align > 0 ? type->align : 1;
-  if (align > 16) align = 16;
-  if (ir_data_blob(ctx.module, name, align, (const char *)ctx.bytes, size) != 0) {
+  if (align > 16)
+    align = 16;
+  if (ir_data_blob(ctx.module, name, align, (const char *)ctx.bytes, size) !=
+      0) {
     while (ctx.patches) {
       patch = ctx.patches;
       ctx.patches = patch->next;
@@ -4412,7 +4500,7 @@ static int emit_static_data_object(StaticInitCtx *parent, const char *name,
   }
   for (patch = ctx.patches; patch; patch = patch->next) {
     if (ir_data_patch(ctx.module, name, patch->offset, patch->symbol,
-          patch->addend) != 0)
+                      patch->addend) != 0)
       ctx.failed = 1;
   }
   while (ctx.patches) {
@@ -4425,8 +4513,8 @@ static int emit_static_data_object(StaticInitCtx *parent, const char *name,
   return ctx.failed ? -1 : 0;
 }
 
-static int emit_static_object_for(IrModule *m, const char *name,
-  Type *type, Node *init) {
+static int emit_static_object_for(IrModule *m, const char *name, Type *type,
+                                  Node *init) {
   StaticInitCtx ctx;
   size_t counter = 0;
   memset(&ctx, 0, sizeof ctx);
@@ -4436,7 +4524,7 @@ static int emit_static_object_for(IrModule *m, const char *name,
 }
 
 static int emit_anon_static(StaticInitCtx *ctx, Type *type, Node *init,
-  const char **sym_out) {
+                            const char **sym_out) {
   char name[64];
   for (;;) {
     snprintf(name, sizeof name, ".cl%zu", (*ctx->anon_counter)++);
@@ -4510,8 +4598,7 @@ int lower_unit(Unit *unit, IrModule **out) {
     if (!g) {
       if (global_count == global_cap) {
         size_t cap = global_cap ? global_cap * 2 : 8;
-        GlobalEnt *grown = (GlobalEnt *)realloc(globals,
-          cap * sizeof *grown);
+        GlobalEnt *grown = (GlobalEnt *)realloc(globals, cap * sizeof *grown);
         if (!grown) {
           fail_at(&l, n, "out of memory while lowering");
           break;
@@ -4529,7 +4616,8 @@ int lower_unit(Unit *unit, IrModule **out) {
     if (n->decl.init)
       g->init = n->decl.init;
     if (n->symbol->duration == SYMBOL_DURATION_STATIC && !g->init &&
-        globals == NULL) { /* unreachable, keeps structure explicit */ }
+        globals == NULL) { /* unreachable, keeps structure explicit */
+    }
   }
   for (size_t k = 0; k < global_count && !l.failed; k++) {
     StaticInitCtx ctx;
@@ -4537,13 +4625,13 @@ int lower_unit(Unit *unit, IrModule **out) {
     ctx.module = l.module;
     ctx.anon_counter = &l.anon_counter;
     if (emit_static_data_object(&ctx, globals[k].symbol->ident->spelling,
-          globals[k].type, globals[k].init) != 0) {
+                                globals[k].type, globals[k].init) != 0) {
       fail_at(&l, NULL, "cannot define global variable in IR lowering");
       break;
     }
     if (globals[k].symbol->is_thread_local &&
-        ir_data_thread_local(l.module,
-          globals[k].symbol->ident->spelling) != 0) {
+        ir_data_thread_local(l.module, globals[k].symbol->ident->spelling) !=
+            0) {
       fail_at(&l, NULL, "cannot mark global variable thread-local");
       break;
     }

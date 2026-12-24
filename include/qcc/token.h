@@ -7,7 +7,6 @@
 #include "qcc/keyword.h"
 #include "qcc/source.h"
 
-
 /*
  * C token classes assigned by lexer_classify (C99 6.4).  The probe names of
  * these classes are the stable lowercase names used by tests/pp_dump.c.
@@ -126,48 +125,48 @@ struct token {
     TOKEN_NONE = 0
   } kind;
   int length;
-  char* loc;
+  char *loc;
   int line;
   union {
     char c;
-    char* s;
+    char *s;
     long i;
     double f;
-    char* ident;
-    Keyword* keyword;
+    char *ident;
+    Keyword *keyword;
   } value;
 
   /* --- preprocessing token location, only set by lexer_scan_pp --- */
-  char* spelling;      /* owned NUL terminated copy of the token spelling */
-  size_t phys_start;   /* offset in Source.contents of the first character */
-  size_t phys_end;     /* offset in Source.contents just past the last one */
-  int column;          /* 1-based physical column of the first character */
-  int end_line;        /* physical line of phys_end */
-  int end_column;      /* physical column of phys_end */
-  bool leading_space;  /* white space or a comment preceded this token */
-  bool line_start;     /* first preprocessing token of its logical line */
-  Source* origin;      /* borrowed source this token was scanned from */
+  char *spelling;     /* owned NUL terminated copy of the token spelling */
+  size_t phys_start;  /* offset in Source.contents of the first character */
+  size_t phys_end;    /* offset in Source.contents just past the last one */
+  int column;         /* 1-based physical column of the first character */
+  int end_line;       /* physical line of phys_end */
+  int end_column;     /* physical column of phys_end */
+  bool leading_space; /* white space or a comment preceded this token */
+  bool line_start;    /* first preprocessing token of its logical line */
+  Source *origin;     /* borrowed source this token was scanned from */
 
   /* --- C token classification, only set by lexer_classify --- */
-  int cclass;          /* TokenClass of this preprocessing token */
-  bool is_keyword;     /* identifier spelling is a C99 keyword */
+  int cclass;      /* TokenClass of this preprocessing token */
+  bool is_keyword; /* identifier spelling is a C99 keyword */
 };
 
 /* token constructor/destructor methods */
-Token* token_create(int kind, char* loc, int line, int length);
-Token* token_construct(Token* token);
-void token_destroy(Token* token);
+Token *token_create(int kind, char *loc, int line, int length);
+Token *token_construct(Token *token);
+void token_destroy(Token *token);
 
 /* preprocessing token constructor, owns a copy of `spelling` */
-Token* token_create_pp(int kind, const char* spelling, size_t length);
+Token *token_create_pp(int kind, const char *spelling, size_t length);
 
 /* debugging routines for token */
-int token_compare(Token* token, const char* string);
-void token_printlit(Token* token);
-const char* token_tostring(int kind);
+int token_compare(Token *token, const char *string);
+void token_printlit(Token *token);
+const char *token_tostring(int kind);
 /* lowercase, stable probe name of a preprocessing token kind */
-const char* token_ppname(int kind);
+const char *token_ppname(int kind);
 /* lowercase, stable probe name of a C token class (TokenClass) */
-const char* token_classname(int cclass);
-void token_dump(Token* token);
+const char *token_classname(int cclass);
+void token_dump(Token *token);
 #endif // TOKEN_H_

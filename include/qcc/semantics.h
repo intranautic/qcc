@@ -14,6 +14,6 @@
  * Returns 0 when the unit is consistent and a positive status after a
  * diagnostic has been written to stderr.
  */
-int semantics_check(Unit* unit);
+int semantics_check(Unit *unit);
 
 #endif /* SEMANTICS_H_ */

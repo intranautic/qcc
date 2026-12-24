@@ -14,39 +14,59 @@
  */
 
 struct QbeType {
-  char* name;       /* NULL for base types */
+  char *name;       /* NULL for base types */
   QbeTypeKind kind; /* meaningful for base types only */
   int align;        /* 0 = default alignment */
   struct QbeField {
-    const QbeType* type;
+    const QbeType *type;
     unsigned long count;
-  }* fields;
+  } *fields;
   size_t nfields, fieldcap;
 };
 
-enum { QBE_ITEM_STR, QBE_ITEM_W, QBE_ITEM_L, QBE_ITEM_Z, QBE_ITEM_B, QBE_ITEM_SYM };
+enum {
+  QBE_ITEM_STR,
+  QBE_ITEM_W,
+  QBE_ITEM_L,
+  QBE_ITEM_Z,
+  QBE_ITEM_B,
+  QBE_ITEM_SYM
+};
 
 typedef struct QbeItem {
   int kind;
-  char* str;   /* QBE_ITEM_STR or QBE_ITEM_SYM symbol name */
+  char *str; /* QBE_ITEM_STR or QBE_ITEM_SYM symbol name */
   size_t len;
   int64_t num; /* w/l value, z byte count, b value, or symbol addend */
 } QbeItem;
 
 struct QbeData {
-  char* name;
+  char *name;
   int align;
   int export_;
   int thread_;
-  QbeItem* items;
+  QbeItem *items;
   size_t nitems, itemcap;
 };
 
 typedef enum {
-  QBE_I_BINOP, QBE_I_CMP, QBE_I_COPY, QBE_I_NEG,
-  QBE_I_LOAD, QBE_I_STORE, QBE_I_ALLOC, QBE_I_EXT, QBE_I_CONV,
-  QBE_I_CALL, QBE_I_PHI, QBE_I_VASTART, QBE_I_VAARG,
-  QBE_I_JMP, QBE_I_JNZ, QBE_I_RET, QBE_I_HLT
+  QBE_I_BINOP,
+  QBE_I_CMP,
+  QBE_I_COPY,
+  QBE_I_NEG,
+  QBE_I_LOAD,
+  QBE_I_STORE,
+  QBE_I_ALLOC,
+  QBE_I_EXT,
+  QBE_I_CONV,
+  QBE_I_CALL,
+  QBE_I_PHI,
+  QBE_I_VASTART,
+  QBE_I_VAARG,
+  QBE_I_JMP,
+  QBE_I_JNZ,
+  QBE_I_RET,
+  QBE_I_HLT
 } QbeInstrKind;
 
 typedef struct QbeInstr QbeInstr;
@@ -56,57 +76,57 @@ struct QbeInstr {
   int op;             /* QbeOp/QbeCmp/QbeLoad/QbeStore/QbeAlloc/QbeExt */
   QbeVal res;         /* defined temp for value-producing instructions */
   QbeVal a, b;        /* operands; store uses a=value, b=address */
-  const char* label;  /* jmp target */
-  const char* tlabel; /* jnz true label */
-  const char* flabel; /* jnz false label */
+  const char *label;  /* jmp target */
+  const char *tlabel; /* jnz true label */
+  const char *flabel; /* jnz false label */
   int has_val;        /* ret carries a value */
   QbeVal retval;
-  const char* callee;
+  const char *callee;
   QbeVal callee_val;
   int indirect;
   int variadic;
   size_t named_args;
-  QbeVal* args;       /* call arguments */
+  QbeVal *args; /* call arguments */
   size_t nargs;
-  QbePhiArg* phi;     /* phi arguments */
+  QbePhiArg *phi; /* phi arguments */
   size_t nphi;
 };
 
 struct QbeBlock {
-  char* name;
-  QbeInstr* instrs;
+  char *name;
+  QbeInstr *instrs;
   size_t ninstrs, instrcap;
   int terminated;
 };
 
 typedef struct QbeTemp {
-  const QbeType* type;
-  char* name;
+  const QbeType *type;
+  char *name;
 } QbeTemp;
 
 /* Open-addressed string -> index+1 table; keys are borrowed from the
    owning module/function objects and stay alive until teardown. */
 typedef struct NameSlot {
-  const char* key;
+  const char *key;
   size_t value;
 } NameSlot;
 
 typedef struct NameMap {
-  NameSlot* slots;
+  NameSlot *slots;
   size_t capacity;
   size_t count;
 } NameMap;
 
 struct QbeFunc {
-  char* name;
-  const QbeType* ret; /* NULL = no return value */
+  char *name;
+  const QbeType *ret; /* NULL = no return value */
   int export_;
   int variadic;
-  QbeTemp* params;
+  QbeTemp *params;
   size_t nparams, paramcap;
-  QbeTemp* temps;
+  QbeTemp *temps;
   size_t ntemps, tempcap;
-  QbeBlock** blocks;
+  QbeBlock **blocks;
   size_t nblocks, blockcap;
   NameMap temp_names;
   NameMap block_names;
@@ -115,63 +135,52 @@ struct QbeFunc {
 struct QbeModule {
   int failed;
   char err[512];
-  QbeType** types;
+  QbeType **types;
   size_t ntypes, typecap;
-  QbeData** datas;
+  QbeData **datas;
   size_t ndatas, datacap;
-  QbeFunc** funcs;
+  QbeFunc **funcs;
   size_t nfuncs, funccap;
   NameMap type_names;
   NameMap data_names;
   NameMap func_names;
 };
 
-static const char* const op_names[] = {
-  "add", "sub", "mul", "div", "rem", "udiv", "urem",
-  "and", "or", "xor", "shl", "sar", "shr"
-};
+static const char *const op_names[] = {"add",  "sub",  "mul", "div", "rem",
+                                       "udiv", "urem", "and", "or",  "xor",
+                                       "shl",  "sar",  "shr"};
 
-static const char* const cmp_names[] = {
-  "ceq", "cne", "cslt", "csle", "csgt", "csge",
-  "cult", "cule", "cugt", "cuge",
-  "ceq", "cne", "clt", "cle", "cgt", "cge"
-};
+static const char *const cmp_names[] = {
+    "ceq",  "cne",  "cslt", "csle", "csgt", "csge", "cult", "cule",
+    "cugt", "cuge", "ceq",  "cne",  "clt",  "cle",  "cgt",  "cge"};
 
-static const char* const load_names[] = {
-  "loadw", "loadl", "loads", "loadd",
-  "loadsb", "loadub", "loadsh", "loaduh", "loadsw", "loaduw"
-};
+static const char *const load_names[] = {"loadw",  "loadl",  "loads",  "loadd",
+                                         "loadsb", "loadub", "loadsh", "loaduh",
+                                         "loadsw", "loaduw"};
 
-static const char* const store_names[] = {
-  "storeb", "storeh", "storew", "storel", "stores", "stored"
-};
+static const char *const store_names[] = {"storeb", "storeh", "storew",
+                                          "storel", "stores", "stored"};
 
-static const char* const alloc_names[] = {
-  "alloc2", "alloc4", "alloc8", "alloc16"
-};
+static const char *const alloc_names[] = {"alloc2", "alloc4", "alloc8",
+                                          "alloc16"};
 
-static const char* const ext_names[] = {
-  "extsb", "extub", "extsh", "extuh", "extsw", "extuw"
-};
+static const char *const ext_names[] = {"extsb", "extub", "extsh",
+                                        "extuh", "extsw", "extuw"};
 
-static const char* const conv_names[] = {
-  "exts", "truncd",
-  "stosi", "stoui", "dtosi", "dtoui",
-  "swtof", "uwtof", "sltof", "ultof"
-};
+static const char *const conv_names[] = {"exts",  "truncd", "stosi", "stoui",
+                                         "dtosi", "dtoui",  "swtof", "uwtof",
+                                         "sltof", "ultof"};
 
 /* Base type singletons; aggregates are heap allocated. */
-static struct QbeType base_types[4] = {
-  { NULL, QBE_W, 0, NULL, 0, 0 },
-  { NULL, QBE_L, 0, NULL, 0, 0 },
-  { NULL, QBE_S, 0, NULL, 0, 0 },
-  { NULL, QBE_D, 0, NULL, 0, 0 }
-};
+static struct QbeType base_types[4] = {{NULL, QBE_W, 0, NULL, 0, 0},
+                                       {NULL, QBE_L, 0, NULL, 0, 0},
+                                       {NULL, QBE_S, 0, NULL, 0, 0},
+                                       {NULL, QBE_D, 0, NULL, 0, 0}};
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
 
-static int fail(QbeModule* m, const char* fmt, ...) {
+static int fail(QbeModule *m, const char *fmt, ...) {
   va_list ap;
   if (m == NULL || m->failed)
     return -1;
@@ -183,14 +192,13 @@ static int fail(QbeModule* m, const char* fmt, ...) {
 }
 
 static int name_char(int c, int first) {
-  if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-      c == '.')
+  if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '.')
     return 1;
   return !first && c >= '0' && c <= '9';
 }
 
-static int name_ok(const char* s) {
-  const unsigned char* p = (const unsigned char*)s;
+static int name_ok(const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
   if (s == NULL || *p == '\0' || !name_char(*p, 1))
     return 0;
   for (p++; *p; p++)
@@ -199,50 +207,44 @@ static int name_ok(const char* s) {
   return 1;
 }
 
-static char* xstrdup(const char* s) {
+static char *xstrdup(const char *s) {
   size_t n = strlen(s) + 1;
-  char* p = malloc(n);
+  char *p = malloc(n);
   if (p != NULL)
     memcpy(p, s, n);
   return p;
 }
 
-static void* grow(void* p, size_t* cap, size_t esize) {
+static void *grow(void *p, size_t *cap, size_t esize) {
   size_t n = *cap ? *cap * 2 : 8;
   p = realloc(p, n * esize);
   *cap = n;
   return p;
 }
 
-static int is_base(const QbeType* t) {
-  return t != NULL && t->name == NULL;
-}
+static int is_base(const QbeType *t) { return t != NULL && t->name == NULL; }
 
-static char kind_char(QbeTypeKind k) {
-  return "wlsd"[k];
-}
+static char kind_char(QbeTypeKind k) { return "wlsd"[k]; }
 
-static int align_ok(int a) {
-  return a > 0 && (a & (a - 1)) == 0;
-}
+static int align_ok(int a) { return a > 0 && (a & (a - 1)) == 0; }
 
-static size_t name_hash(const char* key) {
+static size_t name_hash(const char *key) {
   size_t hash = (size_t)1469598103934665603ull;
-  for (const unsigned char* p = (const unsigned char*)key; *p; p++) {
+  for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
     hash ^= *p;
     hash *= (size_t)1099511628211ull;
   }
   return hash;
 }
 
-static void name_map_destroy(NameMap* map) {
+static void name_map_destroy(NameMap *map) {
   free(map->slots);
   map->slots = NULL;
   map->capacity = 0;
   map->count = 0;
 }
 
-static int name_map_get(const NameMap* map, const char* key, size_t* index) {
+static int name_map_get(const NameMap *map, const char *key, size_t *index) {
   size_t mask;
   size_t slot;
   if (!map->slots || map->capacity == 0)
@@ -260,8 +262,8 @@ static int name_map_get(const NameMap* map, const char* key, size_t* index) {
   return 0;
 }
 
-static int name_map_rehash(NameMap* map, size_t capacity) {
-  NameSlot* slots = calloc(capacity, sizeof *slots);
+static int name_map_rehash(NameMap *map, size_t capacity) {
+  NameSlot *slots = calloc(capacity, sizeof *slots);
   size_t mask;
   if (!slots)
     return -1;
@@ -281,7 +283,7 @@ static int name_map_rehash(NameMap* map, size_t capacity) {
   return 0;
 }
 
-static int name_map_put(NameMap* map, const char* key, size_t index) {
+static int name_map_put(NameMap *map, const char *key, size_t index) {
   size_t mask;
   size_t slot;
   if (map->capacity == 0) {
@@ -307,35 +309,35 @@ static int name_map_put(NameMap* map, const char* key, size_t index) {
   return 0;
 }
 
-static QbeType* find_type(QbeModule* m, const char* name) {
+static QbeType *find_type(QbeModule *m, const char *name) {
   size_t index;
   if (!name_map_get(&m->type_names, name, &index) || index >= m->ntypes)
     return NULL;
   return m->types[index];
 }
 
-static QbeData* find_data(QbeModule* m, const char* name) {
+static QbeData *find_data(QbeModule *m, const char *name) {
   size_t index;
   if (!name_map_get(&m->data_names, name, &index) || index >= m->ndatas)
     return NULL;
   return m->datas[index];
 }
 
-static QbeFunc* find_func(QbeModule* m, const char* name) {
+static QbeFunc *find_func(QbeModule *m, const char *name) {
   size_t index;
   if (!name_map_get(&m->func_names, name, &index) || index >= m->nfuncs)
     return NULL;
   return m->funcs[index];
 }
 
-static QbeBlock* find_block(QbeFunc* f, const char* name) {
+static QbeBlock *find_block(QbeFunc *f, const char *name) {
   size_t index;
   if (!name_map_get(&f->block_names, name, &index) || index >= f->nblocks)
     return NULL;
   return f->blocks[index];
 }
 
-static QbeTemp* find_temp(QbeFunc* f, const char* name) {
+static QbeTemp *find_temp(QbeFunc *f, const char *name) {
   size_t index;
   if (!name_map_get(&f->temp_names, name, &index) || index >= f->ntemps)
     return NULL;
@@ -348,7 +350,7 @@ static QbeVal dupval(QbeVal v) {
   return v;
 }
 
-static QbeVal mkres(const char* res, const QbeType* type) {
+static QbeVal mkres(const char *res, const QbeType *type) {
   QbeVal v;
   v.kind = QBE_VAL_TEMP;
   v.type = type;
@@ -361,7 +363,7 @@ static QbeVal mkres(const char* res, const QbeType* type) {
 /* ------------------------------------------------------------------ */
 /* operands                                                            */
 
-QbeVal qbe_temp(const QbeType* type, const char* name) {
+QbeVal qbe_temp(const QbeType *type, const char *name) {
   QbeVal v;
   v.kind = QBE_VAL_TEMP;
   v.type = type;
@@ -391,7 +393,7 @@ QbeVal qbe_imm_l(int64_t value) {
   return v;
 }
 
-QbeVal qbe_global(const char* name) {
+QbeVal qbe_global(const char *name) {
   QbeVal v;
   v.kind = QBE_VAL_GLOBAL;
   v.type = &base_types[QBE_L];
@@ -401,7 +403,7 @@ QbeVal qbe_global(const char* name) {
   return v;
 }
 
-QbeVal qbe_global_tls(const char* name) {
+QbeVal qbe_global_tls(const char *name) {
   QbeVal v = qbe_global(name);
   v.tls = 1;
   return v;
@@ -410,44 +412,42 @@ QbeVal qbe_global_tls(const char* name) {
 /* ------------------------------------------------------------------ */
 /* module lifecycle                                                    */
 
-QbeModule* qbe_module_new(void) {
-  return calloc(1, sizeof(QbeModule));
-}
+QbeModule *qbe_module_new(void) { return calloc(1, sizeof(QbeModule)); }
 
-static void instr_free(QbeInstr* i) {
+static void instr_free(QbeInstr *i) {
   size_t k;
-  free((void*)i->res.name);
-  free((void*)i->a.name);
-  free((void*)i->b.name);
-  free((void*)i->retval.name);
-  free((void*)i->label);
-  free((void*)i->tlabel);
-  free((void*)i->flabel);
-  free((void*)i->callee);
-  free((void*)i->callee_val.name);
+  free((void *)i->res.name);
+  free((void *)i->a.name);
+  free((void *)i->b.name);
+  free((void *)i->retval.name);
+  free((void *)i->label);
+  free((void *)i->tlabel);
+  free((void *)i->flabel);
+  free((void *)i->callee);
+  free((void *)i->callee_val.name);
   for (k = 0; k < i->nargs; k++)
-    free((void*)i->args[k].name);
+    free((void *)i->args[k].name);
   free(i->args);
   for (k = 0; k < i->nphi; k++) {
-    free((void*)i->phi[k].label);
-    free((void*)i->phi[k].val.name);
+    free((void *)i->phi[k].label);
+    free((void *)i->phi[k].val.name);
   }
   free(i->phi);
 }
 
-void qbe_module_destroy(QbeModule* m) {
+void qbe_module_destroy(QbeModule *m) {
   size_t i, j, k;
   if (m == NULL)
     return;
   for (i = 0; i < m->ntypes; i++) {
-    QbeType* t = m->types[i];
+    QbeType *t = m->types[i];
     free(t->fields);
     free(t->name);
     free(t);
   }
   free(m->types);
   for (i = 0; i < m->ndatas; i++) {
-    QbeData* d = m->datas[i];
+    QbeData *d = m->datas[i];
     for (j = 0; j < d->nitems; j++)
       free(d->items[j].str);
     free(d->items);
@@ -456,11 +456,11 @@ void qbe_module_destroy(QbeModule* m) {
   }
   free(m->datas);
   for (i = 0; i < m->nfuncs; i++) {
-    QbeFunc* f = m->funcs[i];
+    QbeFunc *f = m->funcs[i];
     name_map_destroy(&f->temp_names);
     name_map_destroy(&f->block_names);
     for (j = 0; j < f->nblocks; j++) {
-      QbeBlock* b = f->blocks[j];
+      QbeBlock *b = f->blocks[j];
       for (k = 0; k < b->ninstrs; k++)
         instr_free(&b->instrs[k]);
       free(b->instrs);
@@ -484,7 +484,7 @@ void qbe_module_destroy(QbeModule* m) {
   free(m);
 }
 
-const char* qbe_error(const QbeModule* m) {
+const char *qbe_error(const QbeModule *m) {
   if (m == NULL || !m->failed)
     return NULL;
   return m->err;
@@ -493,15 +493,14 @@ const char* qbe_error(const QbeModule* m) {
 /* ------------------------------------------------------------------ */
 /* types                                                               */
 
-const QbeType* qbe_type_base(QbeTypeKind kind) {
+const QbeType *qbe_type_base(QbeTypeKind kind) {
   if ((unsigned)kind > QBE_D)
     return NULL;
   return &base_types[kind];
 }
 
-const QbeType* qbe_type_aggregate(QbeModule* m, const char* name,
-                                  int align) {
-  QbeType* t;
+const QbeType *qbe_type_aggregate(QbeModule *m, const char *name, int align) {
+  QbeType *t;
   if (m == NULL || m->failed)
     return NULL;
   if (!name_ok(name)) {
@@ -529,7 +528,7 @@ const QbeType* qbe_type_aggregate(QbeModule* m, const char* name,
   }
   t->align = align;
   if (m->ntypes == m->typecap) {
-    void* grown = grow(m->types, &m->typecap, sizeof *m->types);
+    void *grown = grow(m->types, &m->typecap, sizeof *m->types);
     if (!grown) {
       free(t->name);
       free(t);
@@ -548,18 +547,17 @@ const QbeType* qbe_type_aggregate(QbeModule* m, const char* name,
   return t;
 }
 
-int qbe_type_field(QbeModule* m, const QbeType* agg, const QbeType* type,
+int qbe_type_field(QbeModule *m, const QbeType *agg, const QbeType *type,
                    unsigned long count) {
-  QbeType* t;
+  QbeType *t;
   if (m == NULL || m->failed)
     return -1;
   if (agg == NULL)
     return fail(m, "type is missing");
   if (is_base(agg))
-    return fail(m, "cannot add a field to base type %c",
-                kind_char(agg->kind));
+    return fail(m, "cannot add a field to base type %c", kind_char(agg->kind));
   /* The module owns aggregates mutably; the const is for callers. */
-  t = (QbeType*)agg;
+  t = (QbeType *)agg;
   if (find_type(m, t->name) != t)
     return fail(m, "type :%s does not belong to this module", t->name);
   if (type == NULL)
@@ -578,8 +576,8 @@ int qbe_type_field(QbeModule* m, const QbeType* agg, const QbeType* type,
 /* ------------------------------------------------------------------ */
 /* data                                                                */
 
-QbeData* qbe_data(QbeModule* m, const char* name, int align) {
-  QbeData* d;
+QbeData *qbe_data(QbeModule *m, const char *name, int align) {
+  QbeData *d;
   if (m == NULL || m->failed)
     return NULL;
   if (!name_ok(name)) {
@@ -611,7 +609,7 @@ QbeData* qbe_data(QbeModule* m, const char* name, int align) {
   }
   d->align = align;
   if (m->ndatas == m->datacap) {
-    void* grown = grow(m->datas, &m->datacap, sizeof *m->datas);
+    void *grown = grow(m->datas, &m->datacap, sizeof *m->datas);
     if (!grown) {
       free(d->name);
       free(d);
@@ -630,7 +628,7 @@ QbeData* qbe_data(QbeModule* m, const char* name, int align) {
   return d;
 }
 
-static int data_check(QbeModule* m, QbeData* d) {
+static int data_check(QbeModule *m, QbeData *d) {
   if (m == NULL || m->failed)
     return -1;
   if (d == NULL)
@@ -638,7 +636,7 @@ static int data_check(QbeModule* m, QbeData* d) {
   return 0;
 }
 
-static int data_append(QbeModule* m, QbeData* d, QbeItem it) {
+static int data_append(QbeModule *m, QbeData *d, QbeItem it) {
   if (data_check(m, d) != 0)
     return -1;
   if (d->nitems == d->itemcap)
@@ -647,21 +645,21 @@ static int data_append(QbeModule* m, QbeData* d, QbeItem it) {
   return 0;
 }
 
-int qbe_data_export(QbeModule* m, QbeData* d) {
+int qbe_data_export(QbeModule *m, QbeData *d) {
   if (data_check(m, d) != 0)
     return -1;
   d->export_ = 1;
   return 0;
 }
 
-int qbe_data_thread(QbeModule* m, QbeData* d) {
+int qbe_data_thread(QbeModule *m, QbeData *d) {
   if (data_check(m, d) != 0)
     return -1;
   d->thread_ = 1;
   return 0;
 }
 
-int qbe_data_w(QbeModule* m, QbeData* d, int64_t value) {
+int qbe_data_w(QbeModule *m, QbeData *d, int64_t value) {
   QbeItem it;
   if (value < INT32_MIN || value > (int64_t)UINT32_MAX)
     return fail(m, "value %lld out of range for a w data item",
@@ -673,7 +671,7 @@ int qbe_data_w(QbeModule* m, QbeData* d, int64_t value) {
   return data_append(m, d, it);
 }
 
-int qbe_data_l(QbeModule* m, QbeData* d, int64_t value) {
+int qbe_data_l(QbeModule *m, QbeData *d, int64_t value) {
   QbeItem it;
   it.kind = QBE_ITEM_L;
   it.str = NULL;
@@ -682,7 +680,7 @@ int qbe_data_l(QbeModule* m, QbeData* d, int64_t value) {
   return data_append(m, d, it);
 }
 
-int qbe_data_str(QbeModule* m, QbeData* d, const char* s, size_t len) {
+int qbe_data_str(QbeModule *m, QbeData *d, const char *s, size_t len) {
   QbeItem it;
   if (data_check(m, d) != 0)
     return -1;
@@ -697,7 +695,7 @@ int qbe_data_str(QbeModule* m, QbeData* d, const char* s, size_t len) {
   return data_append(m, d, it);
 }
 
-int qbe_data_zero(QbeModule* m, QbeData* d, size_t nbytes) {
+int qbe_data_zero(QbeModule *m, QbeData *d, size_t nbytes) {
   QbeItem it;
   it.kind = QBE_ITEM_Z;
   it.str = NULL;
@@ -706,7 +704,7 @@ int qbe_data_zero(QbeModule* m, QbeData* d, size_t nbytes) {
   return data_append(m, d, it);
 }
 
-int qbe_data_b(QbeModule* m, QbeData* d, int64_t value) {
+int qbe_data_b(QbeModule *m, QbeData *d, int64_t value) {
   QbeItem it;
   if (value < 0 || value > 255)
     return fail(m, "byte data item %lld out of range", (long long)value);
@@ -717,8 +715,7 @@ int qbe_data_b(QbeModule* m, QbeData* d, int64_t value) {
   return data_append(m, d, it);
 }
 
-int qbe_data_sym(QbeModule* m, QbeData* d, const char* symbol,
-                 int64_t addend) {
+int qbe_data_sym(QbeModule *m, QbeData *d, const char *symbol, int64_t addend) {
   QbeItem it;
   if (data_check(m, d) != 0)
     return -1;
@@ -736,9 +733,9 @@ int qbe_data_sym(QbeModule* m, QbeData* d, const char* symbol,
 /* ------------------------------------------------------------------ */
 /* functions, blocks, temps                                            */
 
-QbeFunc* qbe_func(QbeModule* m, const char* name, const QbeType* ret,
+QbeFunc *qbe_func(QbeModule *m, const char *name, const QbeType *ret,
                   int export_) {
-  QbeFunc* f;
+  QbeFunc *f;
   if (m == NULL || m->failed)
     return NULL;
   if (!name_ok(name)) {
@@ -771,7 +768,7 @@ QbeFunc* qbe_func(QbeModule* m, const char* name, const QbeType* ret,
   f->ret = ret;
   f->export_ = export_;
   if (m->nfuncs == m->funccap) {
-    void* grown = grow(m->funcs, &m->funccap, sizeof *m->funcs);
+    void *grown = grow(m->funcs, &m->funccap, sizeof *m->funcs);
     if (!grown) {
       free(f->name);
       free(f);
@@ -790,7 +787,7 @@ QbeFunc* qbe_func(QbeModule* m, const char* name, const QbeType* ret,
   return f;
 }
 
-static int func_check(QbeModule* m, QbeFunc* f) {
+static int func_check(QbeModule *m, QbeFunc *f) {
   if (m == NULL || m->failed)
     return -1;
   if (f == NULL)
@@ -798,11 +795,11 @@ static int func_check(QbeModule* m, QbeFunc* f) {
   return 0;
 }
 
-static int add_temp(QbeModule* m, QbeFunc* f, const QbeType* type,
-                    const char* name) {
-  char* copy;
+static int add_temp(QbeModule *m, QbeFunc *f, const QbeType *type,
+                    const char *name) {
+  char *copy;
   if (f->ntemps == f->tempcap) {
-    QbeTemp* grown = grow(f->temps, &f->tempcap, sizeof *f->temps);
+    QbeTemp *grown = grow(f->temps, &f->tempcap, sizeof *f->temps);
     if (!grown)
       return fail(m, "out of memory");
     f->temps = grown;
@@ -821,9 +818,9 @@ static int add_temp(QbeModule* m, QbeFunc* f, const QbeType* type,
 }
 
 /* Declare a temp; redeclaring with a different type is an error. */
-static int define_temp(QbeModule* m, QbeFunc* f, const char* res,
-                       const QbeType* type) {
-  QbeTemp* t;
+static int define_temp(QbeModule *m, QbeFunc *f, const char *res,
+                       const QbeType *type) {
+  QbeTemp *t;
   if (!name_ok(res))
     return fail(m, "invalid temp name '%%%s'", res ? res : "");
   if (!is_base(type))
@@ -838,8 +835,8 @@ static int define_temp(QbeModule* m, QbeFunc* f, const char* res,
   return add_temp(m, f, type, res);
 }
 
-int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
-                   const char* name) {
+int qbe_func_param(QbeModule *m, QbeFunc *f, const QbeType *type,
+                   const char *name) {
   size_t i;
   if (func_check(m, f) != 0)
     return -1;
@@ -854,13 +851,13 @@ int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
   if (find_temp(f, name) != NULL)
     return fail(m, "duplicate parameter %%%s in $%s", name, f->name);
   if (f->nparams == f->paramcap) {
-    QbeTemp* grown = grow(f->params, &f->paramcap, sizeof *f->params);
+    QbeTemp *grown = grow(f->params, &f->paramcap, sizeof *f->params);
     if (!grown)
       return fail(m, "out of memory");
     f->params = grown;
   }
   {
-    char* copy = xstrdup(name);
+    char *copy = xstrdup(name);
     if (!copy)
       return fail(m, "out of memory");
     if (add_temp(m, f, type, name) != 0) {
@@ -874,15 +871,14 @@ int qbe_func_param(QbeModule* m, QbeFunc* f, const QbeType* type,
   return 0;
 }
 
-int qbe_local(QbeModule* m, QbeFunc* f, const QbeType* type,
-              const char* name) {
+int qbe_local(QbeModule *m, QbeFunc *f, const QbeType *type, const char *name) {
   if (func_check(m, f) != 0)
     return -1;
   return define_temp(m, f, name, type) ? -1 : 0;
 }
 
-QbeBlock* qbe_block(QbeModule* m, QbeFunc* f, const char* name) {
-  QbeBlock* b;
+QbeBlock *qbe_block(QbeModule *m, QbeFunc *f, const char *name) {
+  QbeBlock *b;
   if (func_check(m, f) != 0)
     return NULL;
   if (!name_ok(name)) {
@@ -905,7 +901,7 @@ QbeBlock* qbe_block(QbeModule* m, QbeFunc* f, const char* name) {
     return NULL;
   }
   if (f->nblocks == f->blockcap) {
-    void* grown = grow(f->blocks, &f->blockcap, sizeof *f->blocks);
+    void *grown = grow(f->blocks, &f->blockcap, sizeof *f->blocks);
     if (!grown) {
       free(b->name);
       free(b);
@@ -927,7 +923,7 @@ QbeBlock* qbe_block(QbeModule* m, QbeFunc* f, const char* name) {
 /* ------------------------------------------------------------------ */
 /* instruction plumbing                                                */
 
-static QbeBlock* cur_block(QbeModule* m, QbeFunc* f) {
+static QbeBlock *cur_block(QbeModule *m, QbeFunc *f) {
   if (f->nblocks == 0) {
     fail(m, "function $%s has no block for instructions", f->name);
     return NULL;
@@ -935,9 +931,9 @@ static QbeBlock* cur_block(QbeModule* m, QbeFunc* f) {
   return f->blocks[f->nblocks - 1];
 }
 
-static QbeInstr* instr_new(QbeModule* m, QbeFunc* f, QbeInstrKind kind) {
-  QbeBlock* b = cur_block(m, f);
-  QbeInstr* i;
+static QbeInstr *instr_new(QbeModule *m, QbeFunc *f, QbeInstrKind kind) {
+  QbeBlock *b = cur_block(m, f);
+  QbeInstr *i;
   if (b == NULL)
     return NULL;
   if (b->terminated) {
@@ -957,11 +953,11 @@ static QbeInstr* instr_new(QbeModule* m, QbeFunc* f, QbeInstrKind kind) {
  * `allow_global` permits $globals (used as addresses), `what` names the
  * instruction for error messages.
  */
-static int val_check(QbeModule* m, QbeFunc* f, QbeVal v, const QbeType* want,
-                     int allow_global, const char* what) {
+static int val_check(QbeModule *m, QbeFunc *f, QbeVal v, const QbeType *want,
+                     int allow_global, const char *what) {
   switch (v.kind) {
   case QBE_VAL_TEMP: {
-    QbeTemp* t;
+    QbeTemp *t;
     if (!name_ok(v.name))
       return fail(m, "invalid temp name in %s", what);
     if (!is_base(v.type))
@@ -971,8 +967,8 @@ static int val_check(QbeModule* m, QbeFunc* f, QbeVal v, const QbeType* want,
     if (t == NULL)
       return fail(m, "undefined temp %%%s in %s", v.name, what);
     if (t->type != v.type)
-      return fail(m, "temp %%%s in %s was declared with type %c", v.name,
-                  what, kind_char(t->type->kind));
+      return fail(m, "temp %%%s in %s was declared with type %c", v.name, what,
+                  kind_char(t->type->kind));
     break;
   }
   case QBE_VAL_IMM:
@@ -980,8 +976,7 @@ static int val_check(QbeModule* m, QbeFunc* f, QbeVal v, const QbeType* want,
       if (v.imm < INT32_MIN || v.imm > (int64_t)UINT32_MAX)
         return fail(m, "immediate %lld out of range for w in %s",
                     (long long)v.imm, what);
-    } else if (v.type != &base_types[QBE_L] &&
-               v.type != &base_types[QBE_S] &&
+    } else if (v.type != &base_types[QBE_L] && v.type != &base_types[QBE_S] &&
                v.type != &base_types[QBE_D]) {
       return fail(m, "immediate has no base type in %s", what);
     }
@@ -999,11 +994,9 @@ static int val_check(QbeModule* m, QbeFunc* f, QbeVal v, const QbeType* want,
   return 0;
 }
 
-static const QbeType* base(QbeTypeKind k) {
-  return &base_types[k];
-}
+static const QbeType *base(QbeTypeKind k) { return &base_types[k]; }
 
-static const QbeType* load_result_type(QbeLoad op) {
+static const QbeType *load_result_type(QbeLoad op) {
   switch (op) {
   case QBE_LOADL:
     return base(QBE_L);
@@ -1023,7 +1016,7 @@ static const QbeType* load_result_type(QbeLoad op) {
   }
 }
 
-static const QbeType* store_value_type(QbeStore op) {
+static const QbeType *store_value_type(QbeStore op) {
   switch (op) {
   case QBE_STOREL:
     return base(QBE_L);
@@ -1042,10 +1035,10 @@ static const QbeType* store_value_type(QbeStore op) {
 /* ------------------------------------------------------------------ */
 /* instructions                                                        */
 
-int qbe_binop(QbeModule* m, QbeFunc* f, QbeOp op, const char* res, QbeVal a,
+int qbe_binop(QbeModule *m, QbeFunc *f, QbeOp op, const char *res, QbeVal a,
               QbeVal b) {
-  const char* nm;
-  QbeInstr* i;
+  const char *nm;
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)op > QBE_SHR)
@@ -1075,10 +1068,10 @@ int qbe_binop(QbeModule* m, QbeFunc* f, QbeOp op, const char* res, QbeVal a,
   return 0;
 }
 
-int qbe_cmp(QbeModule* m, QbeFunc* f, QbeCmp cmp, const char* res, QbeVal a,
+int qbe_cmp(QbeModule *m, QbeFunc *f, QbeCmp cmp, const char *res, QbeVal a,
             QbeVal b) {
-  const char* nm;
-  QbeInstr* i;
+  const char *nm;
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)cmp > QBE_FGE)
@@ -1096,7 +1089,7 @@ int qbe_cmp(QbeModule* m, QbeFunc* f, QbeCmp cmp, const char* res, QbeVal a,
   if (val_check(m, f, b, a.type, 0, nm) != 0)
     return -1;
   {
-    const QbeType* rt = cmp >= QBE_FEQ ? base(QBE_W) : a.type;
+    const QbeType *rt = cmp >= QBE_FEQ ? base(QBE_W) : a.type;
     if (define_temp(m, f, res, rt) != 0)
       return -1;
     i = instr_new(m, f, QBE_I_CMP);
@@ -1110,8 +1103,8 @@ int qbe_cmp(QbeModule* m, QbeFunc* f, QbeCmp cmp, const char* res, QbeVal a,
   return 0;
 }
 
-int qbe_copy(QbeModule* m, QbeFunc* f, const char* res, QbeVal src) {
-  QbeInstr* i;
+int qbe_copy(QbeModule *m, QbeFunc *f, const char *res, QbeVal src) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if (!is_base(src.type))
@@ -1128,8 +1121,8 @@ int qbe_copy(QbeModule* m, QbeFunc* f, const char* res, QbeVal src) {
   return 0;
 }
 
-int qbe_trunc(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
-  QbeInstr* i;
+int qbe_trunc(QbeModule *m, QbeFunc *f, const char *res, QbeVal a) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if (a.type != base(QBE_L))
@@ -1162,8 +1155,8 @@ int qbe_trunc(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
   return 0;
 }
 
-int qbe_neg(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
-  QbeInstr* i;
+int qbe_neg(QbeModule *m, QbeFunc *f, const char *res, QbeVal a) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if (a.kind != QBE_VAL_TEMP || !is_base(a.type))
@@ -1180,10 +1173,10 @@ int qbe_neg(QbeModule* m, QbeFunc* f, const char* res, QbeVal a) {
   return 0;
 }
 
-int qbe_load(QbeModule* m, QbeFunc* f, QbeLoad op, const char* res,
+int qbe_load(QbeModule *m, QbeFunc *f, QbeLoad op, const char *res,
              QbeVal addr) {
-  QbeInstr* i;
-  const QbeType* rt;
+  QbeInstr *i;
+  const QbeType *rt;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)op > QBE_LOADUW)
@@ -1204,8 +1197,8 @@ int qbe_load(QbeModule* m, QbeFunc* f, QbeLoad op, const char* res,
   return 0;
 }
 
-int qbe_store(QbeModule* m, QbeFunc* f, QbeStore op, QbeVal val, QbeVal addr) {
-  QbeInstr* i;
+int qbe_store(QbeModule *m, QbeFunc *f, QbeStore op, QbeVal val, QbeVal addr) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)op > QBE_STORED)
@@ -1225,16 +1218,16 @@ int qbe_store(QbeModule* m, QbeFunc* f, QbeStore op, QbeVal val, QbeVal addr) {
   return 0;
 }
 
-int qbe_func_variadic(QbeModule* m, QbeFunc* f) {
+int qbe_func_variadic(QbeModule *m, QbeFunc *f) {
   if (func_check(m, f) != 0)
     return -1;
   f->variadic = 1;
   return 0;
 }
 
-int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
-              const char* res) {
-  QbeInstr* i;
+int qbe_alloc(QbeModule *m, QbeFunc *f, QbeAlloc op, QbeVal size,
+              const char *res) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)op > QBE_ALLOC16)
@@ -1256,8 +1249,8 @@ int qbe_alloc(QbeModule* m, QbeFunc* f, QbeAlloc op, QbeVal size,
   return 0;
 }
 
-int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a) {
-  QbeInstr* i;
+int qbe_ext(QbeModule *m, QbeFunc *f, QbeExt op, const char *res, QbeVal a) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if ((unsigned)op > QBE_EXTUW)
@@ -1277,20 +1270,21 @@ int qbe_ext(QbeModule* m, QbeFunc* f, QbeExt op, const char* res, QbeVal a) {
   return 0;
 }
 
-int qbe_call_val(QbeModule* m, QbeFunc* f, const QbeType* rtype,
-                 const char* res, QbeVal callee, size_t nargs,
-                 const QbeVal* args, int variadic, size_t named_args) {
-  QbeFunc* g = NULL;
-  QbeInstr* i;
+int qbe_call_val(QbeModule *m, QbeFunc *f, const QbeType *rtype,
+                 const char *res, QbeVal callee, size_t nargs,
+                 const QbeVal *args, int variadic, size_t named_args) {
+  QbeFunc *g = NULL;
+  QbeInstr *i;
   size_t k;
-  const char* cname = NULL;
+  const char *cname = NULL;
   if (func_check(m, f) != 0)
     return -1;
   if (callee.kind != QBE_VAL_TEMP && callee.kind != QBE_VAL_GLOBAL)
     return fail(m, "call callee must be a function name or pointer");
   if (callee.kind == QBE_VAL_GLOBAL) {
     if (!name_ok(callee.name))
-      return fail(m, "invalid callee name '$%s'", callee.name ? callee.name : "");
+      return fail(m, "invalid callee name '$%s'",
+                  callee.name ? callee.name : "");
     cname = callee.name;
   } else if (val_check(m, f, callee, NULL, 0, "call callee") != 0) {
     return -1;
@@ -1357,10 +1351,10 @@ int qbe_call_val(QbeModule* m, QbeFunc* f, const QbeType* rtype,
   return 0;
 }
 
-int qbe_conv(QbeModule* m, QbeFunc* f, QbeConv op, const QbeType* rtype,
-             const char* res, QbeVal a) {
-  QbeInstr* i;
-  const QbeType* at;
+int qbe_conv(QbeModule *m, QbeFunc *f, QbeConv op, const QbeType *rtype,
+             const char *res, QbeVal a) {
+  QbeInstr *i;
+  const QbeType *at;
   int ok = 0;
   if (func_check(m, f) != 0)
     return -1;
@@ -1368,24 +1362,32 @@ int qbe_conv(QbeModule* m, QbeFunc* f, QbeConv op, const QbeType* rtype,
     return fail(m, "invalid conversion opcode");
   switch (op) {
   case QBE_EXTS:
-    at = base(QBE_S); ok = rtype == base(QBE_D); break;
+    at = base(QBE_S);
+    ok = rtype == base(QBE_D);
+    break;
   case QBE_TRUNCD:
-    at = base(QBE_D); ok = rtype == base(QBE_S); break;
+    at = base(QBE_D);
+    ok = rtype == base(QBE_S);
+    break;
   case QBE_STOSI:
   case QBE_STOUI:
     at = base(QBE_S);
-    ok = rtype == base(QBE_W) || rtype == base(QBE_L); break;
+    ok = rtype == base(QBE_W) || rtype == base(QBE_L);
+    break;
   case QBE_DTOSI:
   case QBE_DTOUI:
     at = base(QBE_D);
-    ok = rtype == base(QBE_W) || rtype == base(QBE_L); break;
+    ok = rtype == base(QBE_W) || rtype == base(QBE_L);
+    break;
   case QBE_SWTOF:
   case QBE_UWTOF:
     at = base(QBE_W);
-    ok = rtype == base(QBE_S) || rtype == base(QBE_D); break;
+    ok = rtype == base(QBE_S) || rtype == base(QBE_D);
+    break;
   default:
     at = base(QBE_L);
-    ok = rtype == base(QBE_S) || rtype == base(QBE_D); break;
+    ok = rtype == base(QBE_S) || rtype == base(QBE_D);
+    break;
   }
   if (!ok)
     return fail(m, "%s has incompatible operand and result types",
@@ -1403,14 +1405,14 @@ int qbe_conv(QbeModule* m, QbeFunc* f, QbeConv op, const QbeType* rtype,
   return 0;
 }
 
-int qbe_call(QbeModule* m, QbeFunc* f, const QbeType* rtype, const char* res,
-             const char* callee, size_t nargs, const QbeVal* args) {
+int qbe_call(QbeModule *m, QbeFunc *f, const QbeType *rtype, const char *res,
+             const char *callee, size_t nargs, const QbeVal *args) {
   return qbe_call_val(m, f, rtype, res, qbe_global(callee), nargs, args, 0,
-    nargs);
+                      nargs);
 }
 
-int qbe_vastart(QbeModule* m, QbeFunc* f, QbeVal addr) {
-  QbeInstr* i;
+int qbe_vastart(QbeModule *m, QbeFunc *f, QbeVal addr) {
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if (val_check(m, f, addr, NULL, 0, "vastart") != 0)
@@ -1422,9 +1424,9 @@ int qbe_vastart(QbeModule* m, QbeFunc* f, QbeVal addr) {
   return 0;
 }
 
-int qbe_vaarg(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
+int qbe_vaarg(QbeModule *m, QbeFunc *f, const QbeType *type, const char *res,
               QbeVal addr) {
-  QbeInstr* i;
+  QbeInstr *i;
   if (func_check(m, f) != 0)
     return -1;
   if (type == NULL || !is_base(type))
@@ -1441,10 +1443,10 @@ int qbe_vaarg(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
   return 0;
 }
 
-int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
-            size_t nargs, const QbePhiArg* args) {
-  QbeBlock* b;
-  QbeInstr* i;
+int qbe_phi(QbeModule *m, QbeFunc *f, const QbeType *type, const char *res,
+            size_t nargs, const QbePhiArg *args) {
+  QbeBlock *b;
+  QbeInstr *i;
   size_t k, j;
   if (func_check(m, f) != 0)
     return -1;
@@ -1463,7 +1465,7 @@ int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
     if (!name_ok(args[k].label))
       return fail(m, "invalid block name in phi");
     if (v.kind == QBE_VAL_TEMP) {
-      QbeTemp* t;
+      QbeTemp *t;
       if (!name_ok(v.name))
         return fail(m, "invalid temp name in phi");
       if (v.type != type)
@@ -1475,8 +1477,8 @@ int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
         if (add_temp(m, f, type, v.name) != 0)
           return -1;
       } else if (t->type != type) {
-        return fail(m, "phi argument %%%s was declared with type %c",
-                    v.name, kind_char(t->type->kind));
+        return fail(m, "phi argument %%%s was declared with type %c", v.name,
+                    kind_char(t->type->kind));
       }
     } else if (v.kind == QBE_VAL_IMM) {
       if (v.type != type)
@@ -1504,9 +1506,9 @@ int qbe_phi(QbeModule* m, QbeFunc* f, const QbeType* type, const char* res,
   return 0;
 }
 
-int qbe_jmp(QbeModule* m, QbeFunc* f, const char* label) {
-  QbeInstr* i;
-  QbeBlock* b;
+int qbe_jmp(QbeModule *m, QbeFunc *f, const char *label) {
+  QbeInstr *i;
+  QbeBlock *b;
   if (func_check(m, f) != 0)
     return -1;
   if (!name_ok(label))
@@ -1520,10 +1522,10 @@ int qbe_jmp(QbeModule* m, QbeFunc* f, const char* label) {
   return 0;
 }
 
-int qbe_jnz(QbeModule* m, QbeFunc* f, QbeVal cond, const char* if_true,
-            const char* if_false) {
-  QbeInstr* i;
-  QbeBlock* b;
+int qbe_jnz(QbeModule *m, QbeFunc *f, QbeVal cond, const char *if_true,
+            const char *if_false) {
+  QbeInstr *i;
+  QbeBlock *b;
   if (func_check(m, f) != 0)
     return -1;
   if (cond.type != base(QBE_W) && cond.type != base(QBE_L))
@@ -1545,9 +1547,9 @@ int qbe_jnz(QbeModule* m, QbeFunc* f, QbeVal cond, const char* if_true,
   return 0;
 }
 
-int qbe_ret(QbeModule* m, QbeFunc* f) {
-  QbeInstr* i;
-  QbeBlock* b;
+int qbe_ret(QbeModule *m, QbeFunc *f) {
+  QbeInstr *i;
+  QbeBlock *b;
   if (func_check(m, f) != 0)
     return -1;
   if (f->ret != NULL)
@@ -1560,9 +1562,9 @@ int qbe_ret(QbeModule* m, QbeFunc* f) {
   return 0;
 }
 
-int qbe_ret_val(QbeModule* m, QbeFunc* f, QbeVal v) {
-  QbeInstr* i;
-  QbeBlock* b;
+int qbe_ret_val(QbeModule *m, QbeFunc *f, QbeVal v) {
+  QbeInstr *i;
+  QbeBlock *b;
   if (func_check(m, f) != 0)
     return -1;
   if (f->ret == NULL)
@@ -1582,9 +1584,9 @@ int qbe_ret_val(QbeModule* m, QbeFunc* f, QbeVal v) {
   return 0;
 }
 
-int qbe_hlt(QbeModule* m, QbeFunc* f) {
-  QbeInstr* i;
-  QbeBlock* b;
+int qbe_hlt(QbeModule *m, QbeFunc *f) {
+  QbeInstr *i;
+  QbeBlock *b;
   if (func_check(m, f) != 0)
     return -1;
   i = instr_new(m, f, QBE_I_HLT);
@@ -1598,14 +1600,14 @@ int qbe_hlt(QbeModule* m, QbeFunc* f) {
 /* ------------------------------------------------------------------ */
 /* printing                                                            */
 
-static void print_type(FILE* out, const QbeType* t) {
+static void print_type(FILE *out, const QbeType *t) {
   if (is_base(t))
     fputc(kind_char(t->kind), out);
   else
     fprintf(out, ":%s", t->name);
 }
 
-static void print_val(FILE* out, QbeVal v) {
+static void print_val(FILE *out, QbeVal v) {
   switch (v.kind) {
   case QBE_VAL_TEMP:
     fprintf(out, "%%%s", v.name);
@@ -1621,7 +1623,7 @@ static void print_val(FILE* out, QbeVal v) {
   }
 }
 
-static void print_str_item(FILE* out, const char* s, size_t len) {
+static void print_str_item(FILE *out, const char *s, size_t len) {
   size_t i;
   fputc('"', out);
   for (i = 0; i < len; i++) {
@@ -1650,7 +1652,7 @@ static void print_str_item(FILE* out, const char* s, size_t len) {
   fputc('"', out);
 }
 
-static void print_typedef(FILE* out, QbeType* t) {
+static void print_typedef(FILE *out, QbeType *t) {
   size_t j;
   fprintf(out, "type :%s =", t->name);
   if (t->align != 0)
@@ -1668,7 +1670,7 @@ static void print_typedef(FILE* out, QbeType* t) {
   fputs("}\n", out);
 }
 
-static void print_datadef(FILE* out, QbeData* d) {
+static void print_datadef(FILE *out, QbeData *d) {
   size_t j;
   if (d->export_)
     fputs("export ", out);
@@ -1683,7 +1685,7 @@ static void print_datadef(FILE* out, QbeData* d) {
   }
   fputs(" {\n", out);
   for (j = 0; j < d->nitems; j++) {
-    QbeItem* it = &d->items[j];
+    QbeItem *it = &d->items[j];
     fputs("  ", out);
     switch (it->kind) {
     case QBE_ITEM_W:
@@ -1716,16 +1718,15 @@ static void print_datadef(FILE* out, QbeData* d) {
   fputs("}\n", out);
 }
 
-static void print_instr(FILE* out, QbeInstr* i) {
+static void print_instr(FILE *out, QbeInstr *i) {
   size_t k;
   fputc('\t', out);
   switch (i->kind) {
   case QBE_I_BINOP:
   case QBE_I_CMP: {
-    const char* nm = i->kind == QBE_I_BINOP ? op_names[i->op]
-                                            : cmp_names[i->op];
-    fprintf(out, "%%%s =%c %s", i->res.name, kind_char(i->res.type->kind),
-            nm);
+    const char *nm =
+        i->kind == QBE_I_BINOP ? op_names[i->op] : cmp_names[i->op];
+    fprintf(out, "%%%s =%c %s", i->res.name, kind_char(i->res.type->kind), nm);
     /* Comparisons carry the operand type as a suffix (csltw, ceql). */
     if (i->kind == QBE_I_CMP)
       fputc(kind_char(i->a.type->kind), out);
@@ -1736,8 +1737,7 @@ static void print_instr(FILE* out, QbeInstr* i) {
     break;
   }
   case QBE_I_COPY:
-    fprintf(out, "%%%s =%c copy ", i->res.name,
-            kind_char(i->res.type->kind));
+    fprintf(out, "%%%s =%c copy ", i->res.name, kind_char(i->res.type->kind));
     print_val(out, i->a);
     break;
   case QBE_I_NEG:
@@ -1745,8 +1745,8 @@ static void print_instr(FILE* out, QbeInstr* i) {
     print_val(out, i->a);
     break;
   case QBE_I_LOAD:
-    fprintf(out, "%%%s =%c %s ", i->res.name,
-            kind_char(i->res.type->kind), load_names[i->op]);
+    fprintf(out, "%%%s =%c %s ", i->res.name, kind_char(i->res.type->kind),
+            load_names[i->op]);
     print_val(out, i->a);
     break;
   case QBE_I_STORE:
@@ -1764,15 +1764,14 @@ static void print_instr(FILE* out, QbeInstr* i) {
     print_val(out, i->a);
     break;
   case QBE_I_CONV:
-    fprintf(out, "%%%s =%c %s ", i->res.name,
-            kind_char(i->res.type->kind), conv_names[i->op]);
+    fprintf(out, "%%%s =%c %s ", i->res.name, kind_char(i->res.type->kind),
+            conv_names[i->op]);
     print_val(out, i->a);
     break;
   case QBE_I_CALL: {
     int first = 1;
     if (i->res.name != NULL) {
-      fprintf(out, "%%%s =%c ", i->res.name,
-              kind_char(i->res.type->kind));
+      fprintf(out, "%%%s =%c ", i->res.name, kind_char(i->res.type->kind));
     }
     fputs("call ", out);
     if (i->indirect) {
@@ -1783,7 +1782,8 @@ static void print_instr(FILE* out, QbeInstr* i) {
     fputc('(', out);
     for (k = 0; k < i->nargs; k++) {
       if (i->variadic && k == i->named_args) {
-        if (!first) fputs(", ", out);
+        if (!first)
+          fputs(", ", out);
         fputs("...", out);
         first = 0;
       }
@@ -1795,7 +1795,8 @@ static void print_instr(FILE* out, QbeInstr* i) {
       first = 0;
     }
     if (i->variadic && i->named_args == i->nargs) {
-      if (!first) fputs(", ", out);
+      if (!first)
+        fputs(", ", out);
       fputs("...", out);
     }
     fputc(')', out);
@@ -1806,13 +1807,11 @@ static void print_instr(FILE* out, QbeInstr* i) {
     print_val(out, i->a);
     break;
   case QBE_I_VAARG:
-    fprintf(out, "%%%s =%c vaarg ", i->res.name,
-            kind_char(i->res.type->kind));
+    fprintf(out, "%%%s =%c vaarg ", i->res.name, kind_char(i->res.type->kind));
     print_val(out, i->a);
     break;
   case QBE_I_PHI:
-    fprintf(out, "%%%s =%c phi ", i->res.name,
-            kind_char(i->res.type->kind));
+    fprintf(out, "%%%s =%c phi ", i->res.name, kind_char(i->res.type->kind));
     for (k = 0; k < i->nphi; k++) {
       if (k > 0)
         fputs(", ", out);
@@ -1843,12 +1842,12 @@ static void print_instr(FILE* out, QbeInstr* i) {
   fputc('\n', out);
 }
 
-static int is_terminator(QbeInstr* i) {
-  return i->kind == QBE_I_JMP || i->kind == QBE_I_JNZ ||
-         i->kind == QBE_I_RET || i->kind == QBE_I_HLT;
+static int is_terminator(QbeInstr *i) {
+  return i->kind == QBE_I_JMP || i->kind == QBE_I_JNZ || i->kind == QBE_I_RET ||
+         i->kind == QBE_I_HLT;
 }
 
-static int check_label(QbeModule* m, QbeFunc* f, const char* label) {
+static int check_label(QbeModule *m, QbeFunc *f, const char *label) {
   if (find_block(f, label) == NULL) {
     fail(m, "unknown block @%s in function $%s", label, f->name);
     return -1;
@@ -1856,16 +1855,16 @@ static int check_label(QbeModule* m, QbeFunc* f, const char* label) {
   return 0;
 }
 
-static int validate_func(QbeModule* m, QbeFunc* f) {
+static int validate_func(QbeModule *m, QbeFunc *f) {
   size_t j, k, p;
   if (f->nblocks == 0)
     return fail(m, "function $%s has no blocks", f->name);
   for (j = 0; j < f->nblocks; j++) {
-    QbeBlock* b = f->blocks[j];
+    QbeBlock *b = f->blocks[j];
     if (b->ninstrs == 0 || !is_terminator(&b->instrs[b->ninstrs - 1]))
       return fail(m, "block @%s in $%s is not terminated", b->name, f->name);
     for (k = 0; k < b->ninstrs; k++) {
-      QbeInstr* i = &b->instrs[k];
+      QbeInstr *i = &b->instrs[k];
       switch (i->kind) {
       case QBE_I_JMP:
         if (check_label(m, f, i->label) != 0)
@@ -1890,7 +1889,7 @@ static int validate_func(QbeModule* m, QbeFunc* f) {
   return 0;
 }
 
-static void print_func(FILE* out, QbeFunc* f) {
+static void print_func(FILE *out, QbeFunc *f) {
   size_t j, k;
   if (f->export_)
     fputs("export ", out);
@@ -1913,7 +1912,7 @@ static void print_func(FILE* out, QbeFunc* f) {
   }
   fputs(") {\n", out);
   for (j = 0; j < f->nblocks; j++) {
-    QbeBlock* b = f->blocks[j];
+    QbeBlock *b = f->blocks[j];
     fprintf(out, "@%s\n", b->name);
     for (k = 0; k < b->ninstrs; k++)
       print_instr(out, &b->instrs[k]);
@@ -1921,7 +1920,7 @@ static void print_func(FILE* out, QbeFunc* f) {
   fputs("}\n", out);
 }
 
-int qbe_print(QbeModule* m, FILE* out) {
+int qbe_print(QbeModule *m, FILE *out) {
   size_t i;
   if (m == NULL)
     return -1;

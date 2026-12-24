@@ -2,17 +2,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "qcc/unit.h"
+#include "qcc/cfg.h"
 #include "qcc/logger.h"
+#include "qcc/lower.h"
+#include "qcc/optimize.h"
 #include "qcc/preprocess.h"
 #include "qcc/semantics.h"
-#include "qcc/lower.h"
-#include "qcc/cfg.h"
 #include "qcc/ssa.h"
-#include "qcc/optimize.h"
+#include "qcc/unit.h"
 
-Unit* unit_create(void) {
-  Unit* unit = (Unit*)calloc(1, sizeof(Unit));
+Unit *unit_create(void) {
+  Unit *unit = (Unit *)calloc(1, sizeof(Unit));
 
   if (!unit)
     return NULL;
@@ -33,7 +33,7 @@ Unit* unit_create(void) {
   return unit;
 }
 
-void unit_set_config(Unit* unit, const Config* config) {
+void unit_set_config(Unit *unit, const Config *config) {
   if (!unit || !config)
     return;
   unit->config = *config;
@@ -41,7 +41,7 @@ void unit_set_config(Unit* unit, const Config* config) {
     unit->lexer->config = &unit->config;
 }
 
-int unit_own_type(Unit* unit, Type* type) {
+int unit_own_type(Unit *unit, Type *type) {
   if (!unit || !type)
     return -1;
   if (type->owned)
@@ -49,7 +49,8 @@ int unit_own_type(Unit* unit, Type* type) {
 
   if (unit->owned_count == unit->owned_capacity) {
     size_t capacity = unit->owned_capacity ? unit->owned_capacity * 2 : 16;
-    Type** types = (Type**)realloc(unit->owned_types, capacity * sizeof(Type*));
+    Type **types =
+        (Type **)realloc(unit->owned_types, capacity * sizeof(Type *));
     if (!types)
       return -1;
     unit->owned_types = types;
@@ -61,7 +62,7 @@ int unit_own_type(Unit* unit, Type* type) {
   return 0;
 }
 
-void unit_destroy(Unit* unit) {
+void unit_destroy(Unit *unit) {
   size_t i;
 
   if (!unit)
@@ -85,7 +86,7 @@ void unit_destroy(Unit* unit) {
   return;
 }
 
-int unit_register(Unit* unit, const char* file) {
+int unit_register(Unit *unit, const char *file) {
   if (!unit || !file)
     return -1;
 
@@ -96,7 +97,7 @@ int unit_register(Unit* unit, const char* file) {
   return 0;
 }
 
-int unit_compile(Unit* unit) {
+int unit_compile(Unit *unit) {
   int status;
 
   if (!unit || !unit->lexer || !unit->parser || !unit->source)
@@ -132,7 +133,7 @@ int unit_compile(Unit* unit) {
   return 0;
 }
 
-int unit_preprocess(Unit* unit) {
+int unit_preprocess(Unit *unit) {
   int status;
 
   if (!unit || !unit->lexer || !unit->source)
@@ -152,12 +153,12 @@ int unit_preprocess(Unit* unit) {
   return 0;
 }
 
-int unit_dump_pp(Unit* unit, FILE* out) {
+int unit_dump_pp(Unit *unit, FILE *out) {
   int at_line_start = 1;
   if (!unit || !unit->lexer || !out)
     return -1;
   for (size_t i = 0; i < unit->lexer->pp_count; i++) {
-    const Token* t = unit->lexer->pp_tokens[i];
+    const Token *t = unit->lexer->pp_tokens[i];
     if (!t)
       continue;
     if (t->kind == TOKEN_PP_NEWLINE) {
@@ -174,8 +175,8 @@ int unit_dump_pp(Unit* unit, FILE* out) {
   return ferror(out) ? -1 : 0;
 }
 
-int unit_lower(Unit* unit) {
-  IrModule* module = NULL;
+int unit_lower(Unit *unit) {
+  IrModule *module = NULL;
   int status;
 
   if (!unit)
@@ -190,8 +191,7 @@ int unit_lower(Unit* unit) {
     ir_module_destroy(module);
     return 1;
   }
-  if (opt_run_default(module) != 0 ||
-      ir_materialize_phi_globals(module) != 0) {
+  if (opt_run_default(module) != 0 || ir_materialize_phi_globals(module) != 0) {
     source_error(unit->source, 1, 1, "IR optimization failed");
     ir_module_destroy(module);
     return 1;

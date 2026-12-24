@@ -30,7 +30,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_ITERATIONS = 40
+DEFAULT_ITERATIONS = 256
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_KEEP=0
 BAR_WIDTH = 24

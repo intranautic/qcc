@@ -1,6 +1,6 @@
-#include "qcc/optimize.h"
 #include "qcc/alloc.h"
 #include "qcc/cfg.h"
+#include "qcc/optimize.h"
 
 #include <stdlib.h>
 
@@ -11,17 +11,17 @@ typedef struct {
   IrInst *iv, *step;
 } Loop;
 
-static int same(IrValue a, IrValue b) {
-  return a.temp && a.temp == b.temp;
-}
+static int same(IrValue a, IrValue b) { return a.temp && a.temp == b.temp; }
 
 static int constant(IrValue v) {
-  return !v.temp && !v.global && (v.type == IR_W || v.type == IR_L || v.type == IR_PTR);
+  return !v.temp && !v.global &&
+         (v.type == IR_W || v.type == IR_L || v.type == IR_PTR);
 }
 
 static int sole_pred(Cfg *cfg, IrBlock *b, IrBlock *pred) {
   CfgNode *node = cfg_node(cfg, b);
-  return node && node->preds && node->preds->block == pred && !node->preds->next;
+  return node && node->preds && node->preds->block == pred &&
+         !node->preds->next;
 }
 
 static IrValue *incoming(IrInst *phi, IrBlock *pred) {
@@ -32,16 +32,16 @@ static IrValue *incoming(IrInst *phi, IrBlock *pred) {
 }
 
 static int match_loop(Cfg *cfg, IrBlock *h, Loop *loop) {
-  if (h->term != IR_JNZ || h->target == h->otherwise || h == cfg->function->first)
+  if (h->term != IR_JNZ || h->target == h->otherwise ||
+      h == cfg->function->first)
     return 0;
   IrBlock *body = h->target;
   if (body == h || body == cfg->function->first || body->term != IR_JMP ||
       !sole_pred(cfg, body, h))
     return 0;
   IrBlock *latch = body->target;
-  if (latch == h || latch == cfg->function->first ||
-      latch->term != IR_JMP || latch->target != h ||
-      !sole_pred(cfg, latch, body))
+  if (latch == h || latch == cfg->function->first || latch->term != IR_JMP ||
+      latch->target != h || !sole_pred(cfg, latch, body))
     return 0;
 
   IrInst *iv = NULL, *cmp = h->first;
@@ -88,7 +88,8 @@ static int stable_slot(IrFunction *f, IrValue slot) {
       if (same(i->a, slot) && i->op != IR_LOAD)
         return 0;
       if (same(i->b, slot)) {
-        if (b != f->first || i->op != IR_STORE || initialized || i->mem_width != 8)
+        if (b != f->first || i->op != IR_STORE || initialized ||
+            i->mem_width != 8)
           return 0;
         initialized = 1;
       }
@@ -135,8 +136,8 @@ static int vectorize(Loop *loop) {
   if (!addr || !stable_slot(f, b->first->a))
     return 0;
   IrInst *store = b->last;
-  if (store->op != IR_STORE || store->mem_width != 4 ||
-      store->a.type != IR_W || !same(store->b, addr->dest))
+  if (store->op != IR_STORE || store->mem_width != 4 || store->a.type != IR_W ||
+      !same(store->b, addr->dest))
     return 0;
 
   IrInst *load = addr->next, *op = NULL;
@@ -196,11 +197,17 @@ static int duplicate_inst(IrBlock *out, IrInst *i, IrValue *map) {
     return -1;
   map[ir_temp_id(i->dest.temp)] = dest;
   switch (i->op) {
-  case IR_LOAD: return ir_load_ext(out, dest, a, i->mem_width, i->mem_signed);
-  case IR_EXT: case IR_EXTU: return ir_ext(out, dest, a, i->op == IR_EXTU);
-  case IR_TRUNC: return ir_trunc(out, dest, a);
-  case IR_NEG: return ir_neg(out, dest, a);
-  default: return ir_append(out, i->op, dest, a, b);
+  case IR_LOAD:
+    return ir_load_ext(out, dest, a, i->mem_width, i->mem_signed);
+  case IR_EXT:
+  case IR_EXTU:
+    return ir_ext(out, dest, a, i->op == IR_EXTU);
+  case IR_TRUNC:
+    return ir_trunc(out, dest, a);
+  case IR_NEG:
+    return ir_neg(out, dest, a);
+  default:
+    return ir_append(out, i->op, dest, a, b);
   }
 }
 
@@ -211,7 +218,8 @@ static int unroll(Loop *loop) {
   if (!body->first)
     return 0;
   for (IrInst *i = body->first; i; i = i->next) {
-    if (++cost > 12 || (i->op > IR_TRUNC && i->op != IR_LOAD && i->op != IR_STORE))
+    if (++cost > 12 ||
+        (i->op > IR_TRUNC && i->op != IR_LOAD && i->op != IR_STORE))
       return 0;
   }
   IrValue *map = qcc_calloc_array(ir_temp_count(f), sizeof *map);
@@ -285,6 +293,4 @@ int opt_pass_loop_vectorize(IrModule *m) {
   return transform_loops(m, vectorize);
 }
 
-int opt_pass_loop_unroll(IrModule *m) {
-  return transform_loops(m, unroll);
-}
+int opt_pass_loop_unroll(IrModule *m) { return transform_loops(m, unroll); }

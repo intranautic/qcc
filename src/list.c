@@ -3,15 +3,15 @@
 
 #include "qcc/list.h"
 
-List* list_create(void* value) {
-  List* list = calloc(1, sizeof(List));
+List *list_create(void *value) {
+  List *list = calloc(1, sizeof(List));
   list->value = value;
   list->next = NULL;
   return list;
 }
 
-void list_destroy(List* list) {
-  List* tmp;
+void list_destroy(List *list) {
+  List *tmp;
   if (list) {
     while (list) {
       tmp = list;
@@ -22,8 +22,8 @@ void list_destroy(List* list) {
   return;
 }
 
-int list_insert(List* list, int index, void* value) {
-  List* tmp, *new;
+int list_insert(List *list, int index, void *value) {
+  List *tmp, *new;
   if (list) {
     int i;
     for (tmp = list, i = 0; i < index; ++i) {
@@ -38,8 +38,8 @@ int list_insert(List* list, int index, void* value) {
   return -1;
 }
 
-int list_remove(List* list, int index) {
-  List* tmp;
+int list_remove(List *list, int index) {
+  List *tmp;
   if (list) {
     int i;
     for (tmp = list, i = 0; i < index; ++i) {
@@ -52,8 +52,8 @@ int list_remove(List* list, int index) {
   return -1;
 }
 
-void* list_retrieve(List* list, int index) {
-  List* tmp;
+void *list_retrieve(List *list, int index) {
+  List *tmp;
   if (list) {
     int i;
     for (tmp = list, i = 0; i < index; ++i) {
@@ -66,12 +66,12 @@ void* list_retrieve(List* list, int index) {
   return (void *)-1;
 }
 
-int list_fpush(List** list, void* value) {
+int list_fpush(List **list, void *value) {
   if (!list)
     return -1;
 
   if (*list) {
-    List* tmp = list_create(value);
+    List *tmp = list_create(value);
     tmp->next = *list;
     *list = tmp;
   } else
@@ -80,9 +80,9 @@ int list_fpush(List** list, void* value) {
   return 0;
 }
 
-void* list_fpop(List** list) {
-  List* tmp;
-  void* value;
+void *list_fpop(List **list) {
+  List *tmp;
+  void *value;
   if (list && *list) {
     tmp = *list;
     *list = (*list)->next;
@@ -93,21 +93,16 @@ void* list_fpop(List** list) {
   return (void *)-1; // failed to pop
 }
 
-void* list_top(List* list) {
-  return (list)
-    ? list->value
-    : NULL;
-}
+void *list_top(List *list) { return (list) ? list->value : NULL; }
 
-int list_length(List* list) {
-  List* tmp;
+int list_length(List *list) {
+  List *tmp;
   if (list) {
     tmp = list;
     int len;
-    for (len=1; tmp->next; ++len)
+    for (len = 1; tmp->next; ++len)
       tmp = tmp->next;
     return len;
   }
   return 0;
 }
-

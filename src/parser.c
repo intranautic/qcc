@@ -3,9 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "qcc/parser.h"
 #include "qcc/error.h"
 #include "qcc/literal.h"
+#include "qcc/parser.h"
 
 /*
  * Recursive descent over the classified preprocessing token sequence held by
@@ -22,11 +22,11 @@
  */
 
 typedef struct {
-  Node* head;
-  Node* tail;
+  Node *head;
+  Node *tail;
 } NodeList;
 
-static void list_append(NodeList* list, Node* node) {
+static void list_append(NodeList *list, Node *node) {
   if (!node)
     return;
 
@@ -43,14 +43,14 @@ static void list_append(NodeList* list, Node* node) {
 /* diagnostics                                                         */
 /* ------------------------------------------------------------------ */
 
-static Source* parser_source(Parser* parser) {
+static Source *parser_source(Parser *parser) {
   return (parser && parser->lexer) ? parser->lexer->pp_source : NULL;
 }
 
 /* a short printable spelling of `token` for "found ..." diagnostic text */
-static const char* parser_token_label(const Token* token, char* buffer,
+static const char *parser_token_label(const Token *token, char *buffer,
                                       size_t size) {
-  const char* spelling;
+  const char *spelling;
   size_t i;
   size_t out = 0;
 
@@ -59,8 +59,8 @@ static const char* parser_token_label(const Token* token, char* buffer,
   spelling = token->spelling;
   if (!spelling)
     spelling = token->cclass == TOKEN_CLASS_IDENT && token->value.ident
-                  ? token->value.ident
-                  : NULL;
+                   ? token->value.ident
+                   : NULL;
   if (!spelling || !*spelling)
     return "?";
   for (i = 0; spelling[i] && out + 1 < size; i++) {
@@ -80,11 +80,11 @@ static const char* parser_token_label(const Token* token, char* buffer,
   return buffer;
 }
 
-static void parser_fail(Parser* parser, const Token* token,
-                        const char* fmt, ...) {
+static void parser_fail(Parser *parser, const Token *token, const char *fmt,
+                        ...) {
   char message[256];
   va_list args;
-  Source* source = parser_source(parser);
+  Source *source = parser_source(parser);
 
   /* the first diagnostic of a run is the one that matters */
   if (parser->failed)
@@ -95,18 +95,16 @@ static void parser_fail(Parser* parser, const Token* token,
   va_end(args);
 
   /* like gcc/clang, expected-foo diagnostics name what was found instead */
-  if (strncmp(message, "expected ", 9) == 0 &&
-      !strstr(message, " before ")) {
+  if (strncmp(message, "expected ", 9) == 0 && !strstr(message, " before ")) {
     size_t used = strlen(message);
     char label[48];
     if (token) {
-      const char* found = parser_token_label(token, label, sizeof label);
+      const char *found = parser_token_label(token, label, sizeof label);
       if (used < sizeof message)
-        snprintf(message + used, sizeof message - used,
-                 " before '%s' token", found ? found : "?");
+        snprintf(message + used, sizeof message - used, " before '%s' token",
+                 found ? found : "?");
     } else if (used < sizeof message) {
-      snprintf(message + used, sizeof message - used,
-               " before end of input");
+      snprintf(message + used, sizeof message - used, " before end of input");
     }
   }
 
@@ -115,10 +113,10 @@ static void parser_fail(Parser* parser, const Token* token,
   } else {
     /* an EOF diagnostic reports the file of the last real token: a
        truncated header ends there, not in its includer */
-    Lexer* lexer = parser->lexer;
-    const Token* last = NULL;
+    Lexer *lexer = parser->lexer;
+    const Token *last = NULL;
     for (size_t k = lexer->pp_count; k > 0; --k) {
-      const Token* candidate = lexer->pp_tokens[k - 1];
+      const Token *candidate = lexer->pp_tokens[k - 1];
       if (candidate && candidate->kind != TOKEN_PP_NEWLINE) {
         last = candidate;
         break;
@@ -137,8 +135,8 @@ static void parser_fail(Parser* parser, const Token* token,
 /* token cursor                                                        */
 /* ------------------------------------------------------------------ */
 
-static void parser_sync(Parser* parser) {
-  Lexer* lexer = parser->lexer;
+static void parser_sync(Parser *parser) {
+  Lexer *lexer = parser->lexer;
 
   while (parser->index < lexer->pp_count &&
          lexer->pp_tokens[parser->index]->kind == TOKEN_PP_NEWLINE)
@@ -146,16 +144,16 @@ static void parser_sync(Parser* parser) {
   return;
 }
 
-static const Token* parser_peek(Parser* parser) {
+static const Token *parser_peek(Parser *parser) {
   parser_sync(parser);
   if (parser->index >= parser->lexer->pp_count)
     return NULL;
   return parser->lexer->pp_tokens[parser->index];
 }
 
-static const Token* parser_peek_next(Parser* parser) {
+static const Token *parser_peek_next(Parser *parser) {
   size_t saved = parser->index;
-  const Token* token;
+  const Token *token;
 
   parser_sync(parser);
   if (parser->index >= parser->lexer->pp_count) {
@@ -169,8 +167,8 @@ static const Token* parser_peek_next(Parser* parser) {
   return token;
 }
 
-static const Token* parser_take(Parser* parser) {
-  const Token* token = parser_peek(parser);
+static const Token *parser_take(Parser *parser) {
+  const Token *token = parser_peek(parser);
 
   if (token)
     parser->index++;
@@ -178,8 +176,8 @@ static const Token* parser_take(Parser* parser) {
 }
 
 /* last consumed token, newline tokens are ignored */
-static const Token* parser_last(Parser* parser) {
-  Lexer* lexer = parser->lexer;
+static const Token *parser_last(Parser *parser) {
+  Lexer *lexer = parser->lexer;
   size_t index = parser->index;
 
   while (index > 0) {
@@ -194,48 +192,50 @@ static const Token* parser_last(Parser* parser) {
 /* token classification helpers                                        */
 /* ------------------------------------------------------------------ */
 
-static int tok_is_punct(const Token* token, const char* text) {
+static int tok_is_punct(const Token *token, const char *text) {
   return token && token->cclass == TOKEN_CLASS_PUNCT && token->spelling &&
          strcmp(token->spelling, text) == 0;
 }
 
-static int tok_is_attribute(const Token* token) {
+static int tok_is_attribute(const Token *token) {
   if (!token || !token->spelling)
     return 0;
   return !strcmp(token->spelling, "__attribute__") ||
-    !strcmp(token->spelling, "__attribute") ||
-    !strcmp(token->spelling, "__declspec");
+         !strcmp(token->spelling, "__attribute") ||
+         !strcmp(token->spelling, "__declspec");
 }
 
-static void parser_skip_attributes(Parser* parser) {
+static void parser_skip_attributes(Parser *parser) {
   while (tok_is_attribute(parser_peek(parser))) {
     parser_take(parser);
     if (tok_is_punct(parser_peek(parser), "(")) {
       int depth = 0;
-      const Token* token;
+      const Token *token;
       do {
         token = parser_take(parser);
         if (!token)
           break;
-        if (tok_is_punct(token, "(")) depth++;
-        else if (tok_is_punct(token, ")")) depth--;
+        if (tok_is_punct(token, "("))
+          depth++;
+        else if (tok_is_punct(token, ")"))
+          depth--;
       } while (depth > 0);
     }
   }
 }
 
-static int tok_is_keyword(const Token* token, const char* text) {
+static int tok_is_keyword(const Token *token, const char *text) {
   return token && token->is_keyword && token->spelling &&
          strcmp(token->spelling, text) == 0;
 }
 
 /* an identifier that is not a keyword; identifiers are never assumed to be
    type names, so this is the only spelling a declarator name may have */
-static int tok_is_ident(const Token* token) {
+static int tok_is_ident(const Token *token) {
   return token && token->cclass == TOKEN_CLASS_IDENT && !token->is_keyword;
 }
 
-static int tok_matches(const Token* token, const char* const* table) {
+static int tok_matches(const Token *token, const char *const *table) {
   int i;
 
   if (!token || token->cclass != TOKEN_CLASS_PUNCT || !token->spelling)
@@ -246,34 +246,28 @@ static int tok_matches(const Token* token, const char* const* table) {
   return 0;
 }
 
-static const char* const decl_specifiers[] = {
-  "void", "char", "short", "int", "long", "float", "double",
-  "signed", "unsigned", "_Bool", NULL
-};
+static const char *const decl_specifiers[] = {
+    "void",   "char",   "short",    "int",   "long", "float",
+    "double", "signed", "unsigned", "_Bool", NULL};
 
 /* storage classes, function specifiers and qualifiers start declarations
    too; the specifier reader diagnoses the ones outside this slice */
-static const char* const declaration_leads[] = {
-  "static", "extern", "register", "inline", "typedef",
-  "_Thread_local", "__thread",
-  "const", "volatile", "restrict", "_Atomic", NULL
-};
+static const char *const declaration_leads[] = {
+    "static",   "extern", "register", "inline",   "typedef", "_Thread_local",
+    "__thread", "const",  "volatile", "restrict", "_Atomic", NULL};
 
-static const char* const type_qualifiers[] = {
-  "const", "volatile", "restrict", "_Atomic", NULL
-};
+static const char *const type_qualifiers[] = {"const", "volatile", "restrict",
+                                              "_Atomic", NULL};
 
-static const char* const assignment_operators[] = {
-  "=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|=", NULL
-};
+static const char *const assignment_operators[] = {
+    "=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|=", NULL};
 
-static const char* const unary_operators[] = {
-  "+", "-", "!", "~", "*", "&", "++", "--", NULL
-};
+static const char *const unary_operators[] = {"+", "-",  "!",  "~", "*",
+                                              "&", "++", "--", NULL};
 
 /* keyword-table test shared by the declaration routers and the
    declarator readers */
-static int tok_in_keywords(const Token* token, const char* const* table) {
+static int tok_in_keywords(const Token *token, const char *const *table) {
   int i;
 
   if (!token || !token->is_keyword || !token->spelling)
@@ -284,15 +278,14 @@ static int tok_in_keywords(const Token* token, const char* const* table) {
   return 0;
 }
 
-static int tok_starts_declaration(Parser* parser, const Token* token) {
+static int tok_starts_declaration(Parser *parser, const Token *token) {
   if (!token)
     return 0;
   if (tok_is_attribute(token))
     return 1;
   if (tok_in_keywords(token, decl_specifiers) ||
       tok_in_keywords(token, declaration_leads) ||
-      tok_is_keyword(token, "struct") ||
-      tok_is_keyword(token, "union") ||
+      tok_is_keyword(token, "struct") || tok_is_keyword(token, "union") ||
       tok_is_keyword(token, "enum"))
     return 1;
   if (parser && parser->tabref && parser->tabref->current &&
@@ -328,36 +321,35 @@ enum {
  * The first token of the sequence is returned for positions; the derived
  * type (a borrowed canonical predicate type) goes to *out_type.
  */
-static Type* parse_struct_specifier(Parser* parser, int is_union);
-static Type* parse_enum_specifier(Parser* parser);
+static Type *parse_struct_specifier(Parser *parser, int is_union);
+static Type *parse_enum_specifier(Parser *parser);
 
-static const Token* parse_decl_spec(Parser* parser, Type** out_type,
-  const Token** out_storage, int* out_thread_local, int in_params) {
-  static const unsigned never[] = {
-    0x3FEu, 0x27Du, 0x273u, 0x263u, 0x227u,
-    0x3DFu, 0x38Fu, 0x261u, 0x261u, 0x1FFu
-  };
-  const Token* first = NULL;
-  const Token* storage_tok = NULL;
+static const Token *parse_decl_spec(Parser *parser, Type **out_type,
+                                    const Token **out_storage,
+                                    int *out_thread_local, int in_params) {
+  static const unsigned never[] = {0x3FEu, 0x27Du, 0x273u, 0x263u, 0x227u,
+                                   0x3DFu, 0x38Fu, 0x261u, 0x261u, 0x1FFu};
+  const Token *first = NULL;
+  const Token *storage_tok = NULL;
   unsigned seen = 0;
   int storage = 0;
   int thread_local = 0;
   int atomic = 0;
   int longs = 0;
   int i;
-  Type* typedef_type = NULL;
-  Type* aggregate_type = NULL;
+  Type *typedef_type = NULL;
+  Type *aggregate_type = NULL;
 
   while (1) {
-    const Token* token = parser_peek(parser);
+    const Token *token = parser_peek(parser);
     if (tok_is_attribute(token)) {
       parser_skip_attributes(parser);
       continue;
     }
-    if (!seen && !aggregate_type && !typedef_type &&
-        tok_is_ident(token) && token->spelling) {
-      Type* found = scope_typedef_lookup(parser->tabref->current,
-        token->spelling);
+    if (!seen && !aggregate_type && !typedef_type && tok_is_ident(token) &&
+        token->spelling) {
+      Type *found =
+          scope_typedef_lookup(parser->tabref->current, token->spelling);
       if (found) {
         if (!first)
           first = token;
@@ -370,7 +362,7 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
       break;
     if (tok_is_keyword(token, "_Atomic")) {
       if (tok_is_punct(parser_peek_next(parser), "(")) {
-        Type* inner = NULL;
+        Type *inner = NULL;
         parser_take(parser);
         parser_take(parser);
         if (!parse_decl_spec(parser, &inner, NULL, NULL, 0))
@@ -387,13 +379,13 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
           parser_take(parser);
         if (!tok_is_punct(parser_peek(parser), ")")) {
           parser_fail(parser, parser_peek(parser),
-            "expected ')' after _Atomic type name");
+                      "expected ')' after _Atomic type name");
           return NULL;
         }
         parser_take(parser);
         if (aggregate_type || seen || typedef_type) {
           parser_fail(parser, token,
-            "two or more data types in declaration specifiers");
+                      "two or more data types in declaration specifiers");
           return NULL;
         }
         aggregate_type = type_atomic(inner);
@@ -401,12 +393,14 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
           parser_fail(parser, token, "out of memory");
           return NULL;
         }
-        if (!first) first = token;
+        if (!first)
+          first = token;
         continue;
       }
       atomic = 1;
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
     if (tok_is_keyword(token, "_Thread_local") ||
@@ -416,13 +410,15 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
         return NULL;
       }
       if (thread_local) {
-        parser_fail(parser, token,
-          "multiple thread-local specifiers in declaration specifiers");
+        parser_fail(
+            parser, token,
+            "multiple thread-local specifiers in declaration specifiers");
         return NULL;
       }
       thread_local = 1;
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
     if (tok_is_keyword(token, "static") || tok_is_keyword(token, "extern")) {
@@ -432,13 +428,14 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
       }
       if (storage) {
         parser_fail(parser, token,
-          "multiple storage classes in declaration specifiers");
+                    "multiple storage classes in declaration specifiers");
         return NULL;
       }
       storage = tok_is_keyword(token, "static") ? 1 : 2;
       storage_tok = token;
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
     if (tok_is_keyword(token, "register")) {
@@ -447,7 +444,8 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
         return NULL;
       }
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
     if (tok_is_keyword(token, "typedef")) {
@@ -457,32 +455,34 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
       }
       if (storage) {
         parser_fail(parser, token,
-          "multiple storage classes in declaration specifiers");
+                    "multiple storage classes in declaration specifiers");
         return NULL;
       }
       storage = 3;
       storage_tok = token;
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
     if (tok_is_keyword(token, "inline")) {
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
     if (tok_in_keywords(token, type_qualifiers)) {
       parser_take(parser);
-      if (!first) first = token;
+      if (!first)
+        first = token;
       continue;
     }
-    if (tok_is_keyword(token, "struct") ||
-        tok_is_keyword(token, "union") ||
+    if (tok_is_keyword(token, "struct") || tok_is_keyword(token, "union") ||
         tok_is_keyword(token, "enum")) {
       int is_union = tok_is_keyword(token, "union");
       if (seen || typedef_type || aggregate_type) {
         parser_fail(parser, token,
-          "two or more data types in declaration specifiers");
+                    "two or more data types in declaration specifiers");
         return NULL;
       }
       if (!first)
@@ -497,7 +497,7 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
     }
     if (aggregate_type && tok_in_keywords(token, decl_specifiers)) {
       parser_fail(parser, token,
-        "two or more data types in declaration specifiers");
+                  "two or more data types in declaration specifiers");
       return NULL;
     }
     if (!tok_in_keywords(token, decl_specifiers))
@@ -509,25 +509,28 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
       break;
     unsigned bit = 1u << i;
     parser_take(parser);
-    if (!first) first = token;
+    if (!first)
+      first = token;
     if (i == SPEC_LONG) {
       if (longs == 2 || (seen & never[SPEC_LONG]) ||
           ((seen & (1u << SPEC_DOUBLE)) && longs == 1)) {
-        parser_fail(parser, token, longs == 2 ? "too many 'long' specifiers"
-          : "two or more data types in declaration specifiers");
+        parser_fail(parser, token,
+                    longs == 2
+                        ? "too many 'long' specifiers"
+                        : "two or more data types in declaration specifiers");
         return NULL;
       }
       longs++;
     } else if (i == SPEC_SIGNED || i == SPEC_UNSIGNED) {
       if (seen & ((1u << SPEC_SIGNED) | (1u << SPEC_UNSIGNED))) {
         parser_fail(parser, token,
-          "both 'signed' and 'unsigned' in declaration specifiers");
+                    "both 'signed' and 'unsigned' in declaration specifiers");
         return NULL;
       }
     } else if ((i == SPEC_DOUBLE && longs > 1) || (seen & bit) ||
                (seen & never[i])) {
       parser_fail(parser, token,
-        "two or more data types in declaration specifiers");
+                  "two or more data types in declaration specifiers");
       return NULL;
     }
     seen |= bit;
@@ -535,12 +538,12 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
 
   if (!first) {
     parser_fail(parser, parser_peek(parser),
-      "expected a type specifier in the declaration specifiers");
+                "expected a type specifier in the declaration specifiers");
     return NULL;
   }
   if (!seen && !typedef_type && !aggregate_type) {
     parser_fail(parser, first,
-      "expected a type specifier in the declaration specifiers");
+                "expected a type specifier in the declaration specifiers");
     return NULL;
   }
   if (aggregate_type) {
@@ -566,7 +569,7 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
   else
     *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_uint : pred_int;
   if (atomic && *out_type) {
-    Type* marked = type_atomic(*out_type);
+    Type *marked = type_atomic(*out_type);
     if (!marked) {
       parser_fail(parser, first, "out of memory");
       return NULL;
@@ -580,25 +583,35 @@ static const Token* parse_decl_spec(Parser* parser, Type** out_type,
   return first;
 }
 
-static int binary_precedence(const Token* token) {
-  const char* spelling;
+static int binary_precedence(const Token *token) {
+  const char *spelling;
 
   if (!token || token->cclass != TOKEN_CLASS_PUNCT || !token->spelling)
     return 0;
 
   spelling = token->spelling;
-  if (strcmp(spelling, "||") == 0) return 1;
-  if (strcmp(spelling, "&&") == 0) return 2;
-  if (strcmp(spelling, "|") == 0) return 3;
-  if (strcmp(spelling, "^") == 0) return 4;
-  if (strcmp(spelling, "&") == 0) return 5;
-  if (strcmp(spelling, "==") == 0 || strcmp(spelling, "!=") == 0) return 6;
+  if (strcmp(spelling, "||") == 0)
+    return 1;
+  if (strcmp(spelling, "&&") == 0)
+    return 2;
+  if (strcmp(spelling, "|") == 0)
+    return 3;
+  if (strcmp(spelling, "^") == 0)
+    return 4;
+  if (strcmp(spelling, "&") == 0)
+    return 5;
+  if (strcmp(spelling, "==") == 0 || strcmp(spelling, "!=") == 0)
+    return 6;
   if (strcmp(spelling, "<") == 0 || strcmp(spelling, ">") == 0 ||
-      strcmp(spelling, "<=") == 0 || strcmp(spelling, ">=") == 0) return 7;
-  if (strcmp(spelling, "<<") == 0 || strcmp(spelling, ">>") == 0) return 8;
-  if (strcmp(spelling, "+") == 0 || strcmp(spelling, "-") == 0) return 9;
+      strcmp(spelling, "<=") == 0 || strcmp(spelling, ">=") == 0)
+    return 7;
+  if (strcmp(spelling, "<<") == 0 || strcmp(spelling, ">>") == 0)
+    return 8;
+  if (strcmp(spelling, "+") == 0 || strcmp(spelling, "-") == 0)
+    return 9;
   if (strcmp(spelling, "*") == 0 || strcmp(spelling, "/") == 0 ||
-      strcmp(spelling, "%") == 0) return 10;
+      strcmp(spelling, "%") == 0)
+    return 10;
   return 0;
 }
 
@@ -606,16 +619,16 @@ static int binary_precedence(const Token* token) {
 /* node registry                                                       */
 /* ------------------------------------------------------------------ */
 
-static void parser_release_nodes(Parser* parser) {
+static void parser_release_nodes(Parser *parser) {
   ast_destroy_all(parser->nodes, parser->node_count);
   parser->node_count = 0;
   return;
 }
 
-static int parser_register(Parser* parser, Node* node) {
+static int parser_register(Parser *parser, Node *node) {
   if (parser->node_count == parser->node_capacity) {
     size_t capacity = parser->node_capacity ? parser->node_capacity * 2 : 64;
-    Node** nodes = (Node**)realloc(parser->nodes, capacity * sizeof(Node*));
+    Node **nodes = (Node **)realloc(parser->nodes, capacity * sizeof(Node *));
 
     if (!nodes)
       return 0;
@@ -627,7 +640,7 @@ static int parser_register(Parser* parser, Node* node) {
   return 1;
 }
 
-static void node_span_end(Node* node, const Token* end) {
+static void node_span_end(Node *node, const Token *end) {
   if (node && end) {
     node->end_line = end->end_line;
     node->end_column = end->end_column;
@@ -635,8 +648,8 @@ static void node_span_end(Node* node, const Token* end) {
   return;
 }
 
-static Node* parser_node(Parser* parser, int kind, const Token* start) {
-  Node* node = (Node*)calloc(1, sizeof(Node));
+static Node *parser_node(Parser *parser, int kind, const Token *start) {
+  Node *node = (Node *)calloc(1, sizeof(Node));
 
   if (!node) {
     parser_fail(parser, start, "out of memory");
@@ -664,9 +677,9 @@ static Node* parser_node(Parser* parser, int kind, const Token* start) {
 /* expectations                                                        */
 /* ------------------------------------------------------------------ */
 
-static const Token* parser_expect_punct(Parser* parser, const char* text,
-                                        const char* message) {
-  const Token* token = parser_peek(parser);
+static const Token *parser_expect_punct(Parser *parser, const char *text,
+                                        const char *message) {
+  const Token *token = parser_peek(parser);
 
   if (tok_is_punct(token, text))
     return parser_take(parser);
@@ -675,9 +688,9 @@ static const Token* parser_expect_punct(Parser* parser, const char* text,
   return NULL;
 }
 
-static const Token* parser_expect_keyword(Parser* parser, const char* text,
-                                          const char* message) {
-  const Token* token = parser_peek(parser);
+static const Token *parser_expect_keyword(Parser *parser, const char *text,
+                                          const char *message) {
+  const Token *token = parser_peek(parser);
 
   if (tok_is_keyword(token, text))
     return parser_take(parser);
@@ -690,19 +703,19 @@ static const Token* parser_expect_keyword(Parser* parser, const char* text,
 /* grammar                                                             */
 /* ------------------------------------------------------------------ */
 
-static Node* parse_expression(Parser* parser);
-static Node* parse_assignment_expression(Parser* parser);
-static Node* parse_conditional_expression(Parser* parser);
-static Node* parse_binary_expression(Parser* parser, int min_precedence);
-static Node* parse_initializer(Parser* parser);
-static Node* parse_unary_expression(Parser* parser);
-static Node* parse_postfix_expression(Parser* parser);
-static Node* parse_primary_expression(Parser* parser);
-static Node* parse_statement(Parser* parser);
-static Node* parse_block(Parser* parser);
-static int parser_eval_const(Parser* parser, Node* node, int64_t* out);
+static Node *parse_expression(Parser *parser);
+static Node *parse_assignment_expression(Parser *parser);
+static Node *parse_conditional_expression(Parser *parser);
+static Node *parse_binary_expression(Parser *parser, int min_precedence);
+static Node *parse_initializer(Parser *parser);
+static Node *parse_unary_expression(Parser *parser);
+static Node *parse_postfix_expression(Parser *parser);
+static Node *parse_primary_expression(Parser *parser);
+static Node *parse_statement(Parser *parser);
+static Node *parse_block(Parser *parser);
+static int parser_eval_const(Parser *parser, Node *node, int64_t *out);
 
-static int parser_string_init_count(const Token* tok) {
+static int parser_string_init_count(const Token *tok) {
   DecodedString decoded;
   int count;
   if (!tok || !tok->spelling)
@@ -714,8 +727,8 @@ static int parser_string_init_count(const Token* tok) {
   return count;
 }
 
-static Type* parser_infer_array_length(Parser* parser, Type* type, Node* init) {
-  Node* elt;
+static Type *parser_infer_array_length(Parser *parser, Type *type, Node *init) {
+  Node *elt;
   int max = 0;
   int cursor = 0;
   if (!type || !(type->kind & TYPE_ARRAY) || type->ty_array.length != 0 ||
@@ -729,7 +742,7 @@ static Type* parser_infer_array_length(Parser* parser, Type* type, Node* init) {
   } else if (init->kind == NODE_INITIALIZER) {
     for (elt = init->init.elements; elt; elt = elt->next) {
       int idx = cursor;
-      Node* des = elt->init.designators;
+      Node *des = elt->init.designators;
       if (des && des->kind == NODE_SUBSCRIPT) {
         int64_t iv = 0;
         if (parser && parser_eval_const(parser, des->e.lhs, &iv) == 0 &&
@@ -749,35 +762,35 @@ static Type* parser_infer_array_length(Parser* parser, Type* type, Node* init) {
   return type;
 }
 
-static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
-                             const Token* storage_tok, int thread_local,
-                             int external, NodeList* out);
+static int parse_declaration(Parser *parser, const Token *spec, Type *spec_type,
+                             const Token *storage_tok, int thread_local,
+                             int external, NodeList *out);
 
 /* 6.7.5: the '(' has already been consumed.  A parameter is a specifier
    sequence with a declarator of this slice: plain `*` chains and a name.
    `*out_has_proto` records whether the list gives the parameter types:
    `()` alone is an old-style empty list, `(void)` and a named list are
    prototypes. */
-static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
-  int* out_variadic);
+static Node *parse_parameter_list(Parser *parser, int *out_has_proto,
+                                  int *out_variadic);
 
 typedef enum { DOP_PTR, DOP_ARRAY, DOP_FUNC } DeclOpKind;
 typedef struct {
   DeclOpKind kind;
   int length;
-  Node* params;
+  Node *params;
   int has_proto;
   int variadic;
 } DeclOp;
 typedef struct {
-  const Token* name;
-  Node* params;
+  const Token *name;
+  Node *params;
   int is_function;
-  Type* type;
+  Type *type;
 } ParsedDecl;
 
-static Type* parser_member_type(Type* comp, const Token* member) {
-  Field* f;
+static Type *parser_member_type(Type *comp, const Token *member) {
+  Field *f;
   if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member ||
       !member->spelling)
     return NULL;
@@ -785,9 +798,8 @@ static Type* parser_member_type(Type* comp, const Token* member) {
     if (f->name && f->name->spelling &&
         !strcmp(f->name->spelling, member->spelling))
       return f->type;
-    if (!f->name && f->type &&
-        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
-      Type* nested = parser_member_type(f->type, member);
+    if (!f->name && f->type && (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+      Type *nested = parser_member_type(f->type, member);
       if (nested)
         return nested;
     }
@@ -795,7 +807,7 @@ static Type* parser_member_type(Type* comp, const Token* member) {
   return NULL;
 }
 
-static Type* parser_expr_type(Parser* parser, Node* node) {
+static Type *parser_expr_type(Parser *parser, Node *node) {
   if (!node)
     return NULL;
   if (node->type)
@@ -804,16 +816,16 @@ static Type* parser_expr_type(Parser* parser, Node* node) {
   case NODE_CONST:
     return pred_int;
   case NODE_IDENT: {
-    Symbol* sym;
+    Symbol *sym;
     if (!parser || !node->ident.name)
       return NULL;
-    sym = scope_lookup(parser->tabref->current, (Token*)node->ident.name);
+    sym = scope_lookup(parser->tabref->current, (Token *)node->ident.name);
     return sym ? sym->type : NULL;
   }
   case NODE_ACCESS: {
-    Type* object = parser_expr_type(parser, node->access.object);
+    Type *object = parser_expr_type(parser, node->access.object);
     int arrow = node->access.op && node->access.op->spelling &&
-      !strcmp(node->access.op->spelling, "->");
+                !strcmp(node->access.op->spelling, "->");
     if (!object)
       return NULL;
     if (arrow) {
@@ -824,7 +836,7 @@ static Type* parser_expr_type(Parser* parser, Node* node) {
     return parser_member_type(object, node->access.member);
   }
   case NODE_SUBSCRIPT: {
-    Type* left = parser_expr_type(parser, node->e.lhs);
+    Type *left = parser_expr_type(parser, node->e.lhs);
     if (!left)
       return NULL;
     if (left->kind & TYPE_ARRAY)
@@ -834,10 +846,9 @@ static Type* parser_expr_type(Parser* parser, Node* node) {
     return NULL;
   }
   case NODE_UNARY: {
-    const char* op = node->e.op ? node->e.op->spelling : NULL;
-    Type* operand = parser_expr_type(parser, node->e.lhs);
-    if (op && !strcmp(op, "*") && operand &&
-        (operand->kind & TYPE_POINTER))
+    const char *op = node->e.op ? node->e.op->spelling : NULL;
+    Type *operand = parser_expr_type(parser, node->e.lhs);
+    if (op && !strcmp(op, "*") && operand && (operand->kind & TYPE_POINTER))
       return operand->ty_ptr;
     return NULL;
   }
@@ -867,7 +878,7 @@ static const Type *parser_const_sizeof_type(void *ctx, const Node *node) {
   return parser_expr_type(parser, node->e.lhs);
 }
 
-static int parser_eval_const(Parser* parser, Node* node, int64_t* out) {
+static int parser_eval_const(Parser *parser, Node *node, int64_t *out) {
   ConstResolver resolver;
   if (!node || !out)
     return -1;
@@ -875,13 +886,16 @@ static int parser_eval_const(Parser* parser, Node* node, int64_t* out) {
   resolver.ident = parser_const_ident;
   resolver.sizeof_type = parser_const_sizeof_type;
   return const_eval_int(node, &resolver,
-    CONST_ALLOW_CASTS | CONST_TERNARY_SHORT, out, NULL) ? 0 : -1;
+                        CONST_ALLOW_CASTS | CONST_TERNARY_SHORT, out, NULL)
+             ? 0
+             : -1;
 }
 
-static int parse_declarator_ops(Parser* parser, int allow_abstract,
-  const Token** name_out, DeclOp* ops, size_t* nops, size_t cap) {
+static int parse_declarator_ops(Parser *parser, int allow_abstract,
+                                const Token **name_out, DeclOp *ops,
+                                size_t *nops, size_t cap) {
   int nptr = 0;
-  const Token* name = NULL;
+  const Token *name = NULL;
   *name_out = NULL;
   parser_skip_attributes(parser);
   while (tok_is_punct(parser_peek(parser), "*")) {
@@ -891,20 +905,20 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
       parser_take(parser);
   }
   parser_skip_attributes(parser);
-  const Token* token = parser_peek(parser);
+  const Token *token = parser_peek(parser);
   if (!token) {
     parser_fail(parser, NULL, "expected declarator");
     return -1;
   }
   if (tok_is_punct(token, "(")) {
-    const Token* next = parser_peek_next(parser);
-    int grouped = !allow_abstract ||
-      (next && !tok_starts_declaration(parser, next) &&
-       !tok_is_punct(next, ")" ));
+    const Token *next = parser_peek_next(parser);
+    int grouped =
+        !allow_abstract || (next && !tok_starts_declaration(parser, next) &&
+                            !tok_is_punct(next, ")"));
     if (grouped) {
       parser_take(parser);
-      if (parse_declarator_ops(parser, allow_abstract, &name, ops, nops,
-            cap) != 0)
+      if (parse_declarator_ops(parser, allow_abstract, &name, ops, nops, cap) !=
+          0)
         return -1;
       if (!tok_is_punct(parser_peek(parser), ")")) {
         parser_fail(parser, parser_peek(parser), "expected ')'");
@@ -927,12 +941,13 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
       if (tok_is_punct(parser_peek(parser), "]")) {
         parser_take(parser);
       } else {
-        Node* dim = parse_conditional_expression(parser);
+        Node *dim = parse_conditional_expression(parser);
         int64_t dim_value = 0;
         if (!dim || parser->failed)
           return -1;
         if (parser_eval_const(parser, dim, &dim_value) != 0 || dim_value < 0) {
-          parser_fail(parser, token, "array size must be a constant integer expression");
+          parser_fail(parser, token,
+                      "array size must be a constant integer expression");
           return -1;
         }
         length = (int)dim_value;
@@ -953,7 +968,7 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
     if (tok_is_punct(token, "(")) {
       int has_proto = 0, variadic = 0;
       parser_take(parser);
-      Node* params = parse_parameter_list(parser, &has_proto, &variadic);
+      Node *params = parse_parameter_list(parser, &has_proto, &variadic);
       if (parser->failed)
         return -1;
       if (*nops >= cap) {
@@ -969,7 +984,7 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
   int ptr_len = (int)(*nops) + nptr;
   if ((size_t)ptr_len > cap) {
     parser_fail(parser, token ? token : parser_last(parser),
-      "declarator nesting is too deep");
+                "declarator nesting is too deep");
     return -1;
   }
   for (int i = 0; i < nptr; i++) {
@@ -980,40 +995,52 @@ static int parse_declarator_ops(Parser* parser, int allow_abstract,
   return 0;
 }
 
-static int parse_declarator(Parser* parser, Type* base, int allow_abstract,
-  ParsedDecl* out) {
+static int parse_declarator(Parser *parser, Type *base, int allow_abstract,
+                            ParsedDecl *out) {
   DeclOp ops[64];
   size_t nops = 0;
-  const Token* name = NULL;
+  const Token *name = NULL;
   if (!out)
     return -1;
   memset(out, 0, sizeof(*out));
   if (parse_declarator_ops(parser, allow_abstract, &name, ops, &nops,
-        sizeof(ops) / sizeof(ops[0])) != 0)
+                           sizeof(ops) / sizeof(ops[0])) != 0)
     return -1;
-  Type* type = base;
+  Type *type = base;
   for (size_t k = nops; k > 0; k--) {
-    DeclOp* op = &ops[k - 1];
+    DeclOp *op = &ops[k - 1];
     if (op->kind == DOP_PTR) {
-      Type* next = type_ptrto(type);
-      if (!next) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      Type *next = type_ptrto(type);
+      if (!next) {
+        parser_fail(parser, parser_last(parser), "out of memory");
+        return -1;
+      }
       type = next;
     } else if (op->kind == DOP_ARRAY) {
-      Type* next = type_array(type, op->length);
-      if (!next) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      Type *next = type_array(type, op->length);
+      if (!next) {
+        parser_fail(parser, parser_last(parser), "out of memory");
+        return -1;
+      }
       type = next;
     } else if (op->kind == DOP_FUNC) {
       size_t count = 0;
-      for (Node* p = op->params; p; p = p->next)
+      for (Node *p = op->params; p; p = p->next)
         count++;
-      Type** ptypes = count ? calloc(count, sizeof(*ptypes)) : NULL;
-      if (count && !ptypes) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      Type **ptypes = count ? calloc(count, sizeof(*ptypes)) : NULL;
+      if (count && !ptypes) {
+        parser_fail(parser, parser_last(parser), "out of memory");
+        return -1;
+      }
       size_t idx = 0;
-      for (Node* p = op->params; p; p = p->next)
+      for (Node *p = op->params; p; p = p->next)
         ptypes[idx++] = p->type;
-      Type* fn = type_func(type, ptypes, (int)count, op->has_proto);
+      Type *fn = type_func(type, ptypes, (int)count, op->has_proto);
       free(ptypes);
-      if (!fn) { parser_fail(parser, parser_last(parser), "out of memory"); return -1; }
+      if (!fn) {
+        parser_fail(parser, parser_last(parser), "out of memory");
+        return -1;
+      }
       fn->ty_func.is_variadic = op->variadic;
       type = fn;
     }
@@ -1027,11 +1054,11 @@ static int parse_declarator(Parser* parser, Type* base, int allow_abstract,
   return 0;
 }
 
-static Type* parse_struct_specifier(Parser* parser, int is_union) {
-  const Token* keyword = parser_take(parser);
-  const Token* tag = NULL;
-  Type* type = NULL;
-  Field* tail = NULL;
+static Type *parse_struct_specifier(Parser *parser, int is_union) {
+  const Token *keyword = parser_take(parser);
+  const Token *tag = NULL;
+  Type *type = NULL;
+  Field *tail = NULL;
   int field_index = 0;
 
   if (!keyword)
@@ -1041,13 +1068,15 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
   if (tag) {
     type = scope_typedef_lookup(parser->tabref->tag, tag->spelling);
     if (type && !is_union && type->kind != TYPE_STRUCT) {
-      parser_fail(parser, tag, "'struct' tag '%.*s' already used for another type",
-        (int)strlen(tag->spelling), tag->spelling);
+      parser_fail(parser, tag,
+                  "'struct' tag '%.*s' already used for another type",
+                  (int)strlen(tag->spelling), tag->spelling);
       return NULL;
     }
     if (type && is_union && type->kind != TYPE_UNION) {
-      parser_fail(parser, tag, "'union' tag '%.*s' already used for another type",
-        (int)strlen(tag->spelling), tag->spelling);
+      parser_fail(parser, tag,
+                  "'union' tag '%.*s' already used for another type",
+                  (int)strlen(tag->spelling), tag->spelling);
       return NULL;
     }
   }
@@ -1062,7 +1091,7 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
         type->kind = TYPE_UNION;
       type->align = 1;
       if (tag && scope_typedef_install(parser->tabref->tag, tag->spelling,
-            type) != 0) {
+                                       type) != 0) {
         parser_fail(parser, tag, "out of memory");
         return NULL;
       }
@@ -1078,8 +1107,8 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
     if (is_union)
       type->kind = TYPE_UNION;
     type->align = 1;
-    if (tag && scope_typedef_install(parser->tabref->tag, tag->spelling,
-          type) != 0) {
+    if (tag &&
+        scope_typedef_install(parser->tabref->tag, tag->spelling, type) != 0) {
       parser_fail(parser, tag, "out of memory");
       return NULL;
     }
@@ -1090,10 +1119,10 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
   }
   parser_take(parser); /* '{' */
   while (1) {
-    const Token* token = parser_peek(parser);
-    Type* base = NULL;
-    const Token* storage_tok = NULL;
-    const Token* spec;
+    const Token *token = parser_peek(parser);
+    Type *base = NULL;
+    const Token *storage_tok = NULL;
+    const Token *spec;
     if (!token) {
       parser_fail(parser, NULL, "expected '}'");
       return NULL;
@@ -1103,13 +1132,14 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
       break;
     }
     int member_thread_local = 0;
-    spec = parse_decl_spec(parser, &base, &storage_tok, &member_thread_local, 0);
+    spec =
+        parse_decl_spec(parser, &base, &storage_tok, &member_thread_local, 0);
     if (!spec)
       return NULL;
     parser_skip_attributes(parser);
     if (storage_tok || member_thread_local) {
       parser_fail(parser, storage_tok ? storage_tok : parser_last(parser),
-        "storage class specified in aggregate member declaration");
+                  "storage class specified in aggregate member declaration");
       return NULL;
     }
     if (!base) {
@@ -1118,10 +1148,10 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
     }
     for (;;) {
       ParsedDecl decl;
-      Field* field;
+      Field *field;
       int allow_abstract = tok_is_punct(parser_peek(parser), ":") ||
-        tok_is_punct(parser_peek(parser), ";") ||
-        tok_is_punct(parser_peek(parser), ",");
+                           tok_is_punct(parser_peek(parser), ";") ||
+                           tok_is_punct(parser_peek(parser), ",");
       if (parse_declarator(parser, base, allow_abstract, &decl) != 0)
         return NULL;
       parser_skip_attributes(parser);
@@ -1138,20 +1168,23 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
       field->name = decl.name;
       field->index = field_index++;
       if (tok_is_punct(parser_peek(parser), ":")) {
-        Node* width;
+        Node *width;
         int64_t bits = 0;
         parser_take(parser);
         width = parse_conditional_expression(parser);
         if (!width || parser->failed)
           return NULL;
         if (parser_eval_const(parser, width, &bits) != 0 || bits < 0) {
-          parser_fail(parser, spec, "bit-field width is not a constant integer expression");
+          parser_fail(parser, spec,
+                      "bit-field width is not a constant integer expression");
           return NULL;
         }
         field->bitfield.length = (int)bits;
       }
-      if (tail) tail->next = field;
-      else type->ty_comp.fields = field;
+      if (tail)
+        tail->next = field;
+      else
+        type->ty_comp.fields = field;
       tail = field;
       if (tok_is_punct(parser_peek(parser), ",")) {
         parser_take(parser);
@@ -1159,26 +1192,31 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
       }
       break;
     }
-    if (!parser_expect_punct(parser, ";", "expected ';' after aggregate member"))
+    if (!parser_expect_punct(parser, ";",
+                             "expected ';' after aggregate member"))
       return NULL;
   }
   {
     int bits = 0, size = 0, align = 1;
-    for (Field* f = type->ty_comp.fields; f; f = f->next) {
+    for (Field *f = type->ty_comp.fields; f; f = f->next) {
       int fa = f->type ? f->type->align : 1;
       int fs = f->type ? f->type->size : 0;
       int is_bitfield = f->bitfield.length > 0 ||
-        (!f->name && f->type &&
-         !(f->type->kind & (TYPE_STRUCT | TYPE_UNION)));
-      if (fa < 1) fa = 1;
-      if (fs < 0) fs = 0;
+                        (!f->name && f->type &&
+                         !(f->type->kind & (TYPE_STRUCT | TYPE_UNION)));
+      if (fa < 1)
+        fa = 1;
+      if (fs < 0)
+        fs = 0;
       f->align = fa;
       if (is_union) {
         f->offset = 0;
         if (is_bitfield)
           f->bitfield.offset = 0;
-        if (fs > size) size = fs;
-        if ((!is_bitfield || f->name) && fa > align) align = fa;
+        if (fs > size)
+          size = fs;
+        if ((!is_bitfield || f->name) && fa > align)
+          align = fa;
       } else if (is_bitfield) {
         int width = f->bitfield.length;
         int base_bits = fs > 0 ? fs * 8 : 32;
@@ -1195,13 +1233,15 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
           f->bitfield.offset = bits - unit_start;
           bits += width;
         }
-        if (f->name && fa > align) align = fa;
+        if (f->name && fa > align)
+          align = fa;
       } else {
         bits = (bits + 7) & ~7;
         bits = ((bits + fa * 8 - 1) / (fa * 8)) * (fa * 8);
         f->offset = bits / 8;
         bits += fs * 8;
-        if (fa > align) align = fa;
+        if (fa > align)
+          align = fa;
       }
     }
     if (!is_union) {
@@ -1214,10 +1254,10 @@ static Type* parse_struct_specifier(Parser* parser, int is_union) {
   return type;
 }
 
-static Type* parse_enum_specifier(Parser* parser) {
-  const Token* keyword = parser_take(parser);
-  const Token* tag = NULL;
-  Type* type = NULL;
+static Type *parse_enum_specifier(Parser *parser) {
+  const Token *keyword = parser_take(parser);
+  const Token *tag = NULL;
+  Type *type = NULL;
   int64_t next_value = 0;
 
   if (!keyword)
@@ -1228,7 +1268,7 @@ static Type* parse_enum_specifier(Parser* parser) {
     type = scope_typedef_lookup(parser->tabref->tag, tag->spelling);
     if (type && type->kind != TYPE_ENUM) {
       parser_fail(parser, tag, "tag '%.*s' already used for another type",
-        (int)strlen(tag->spelling), tag->spelling);
+                  (int)strlen(tag->spelling), tag->spelling);
       return NULL;
     }
   }
@@ -1244,7 +1284,7 @@ static Type* parse_enum_specifier(Parser* parser) {
       type->align = pred_int ? pred_int->align : 4;
       type->sign = 1;
       if (tag && scope_typedef_install(parser->tabref->tag, tag->spelling,
-            type) != 0) {
+                                       type) != 0) {
         parser_fail(parser, tag, "out of memory");
         return NULL;
       }
@@ -1261,17 +1301,17 @@ static Type* parse_enum_specifier(Parser* parser) {
     type->size = pred_int ? pred_int->size : 4;
     type->align = pred_int ? pred_int->align : 4;
     type->sign = 1;
-    if (tag && scope_typedef_install(parser->tabref->tag, tag->spelling,
-          type) != 0) {
+    if (tag &&
+        scope_typedef_install(parser->tabref->tag, tag->spelling, type) != 0) {
       parser_fail(parser, tag, "out of memory");
       return NULL;
     }
   }
   parser_take(parser); /* '{' */
   while (1) {
-    const Token* name = parser_peek(parser);
+    const Token *name = parser_peek(parser);
     int64_t value = next_value;
-    Symbol* sym;
+    Symbol *sym;
     if (!name) {
       parser_fail(parser, NULL, "expected '}'");
       return NULL;
@@ -1285,24 +1325,24 @@ static Type* parse_enum_specifier(Parser* parser) {
       return NULL;
     }
     parser_take(parser);
-    if (scope_lookup_local(parser->tabref->current, (Token*)name)) {
+    if (scope_lookup_local(parser->tabref->current, (Token *)name)) {
       parser_fail(parser, name, "redefinition of '%.*s'",
-        (int)strlen(name->spelling), name->spelling);
+                  (int)strlen(name->spelling), name->spelling);
       return NULL;
     }
     if (tok_is_punct(parser_peek(parser), "=")) {
-      Node* expr;
+      Node *expr;
       parser_take(parser);
       expr = parse_conditional_expression(parser);
       if (!expr || parser->failed)
         return NULL;
       if (parser_eval_const(parser, expr, &value) != 0) {
         parser_fail(parser, name,
-          "enumerator value is not a constant integer expression");
+                    "enumerator value is not a constant integer expression");
         return NULL;
       }
     }
-    sym = symbol_create(STORE_AUTO, pred_int, (Token*)name);
+    sym = symbol_create(STORE_AUTO, pred_int, (Token *)name);
     if (!sym) {
       parser_fail(parser, name, "out of memory");
       return NULL;
@@ -1326,9 +1366,9 @@ static Type* parse_enum_specifier(Parser* parser) {
   return type;
 }
 
-static Node* parse_initializer(Parser* parser) {
-  const Token* open = parser_peek(parser);
-  Node* list;
+static Node *parse_initializer(Parser *parser) {
+  const Token *open = parser_peek(parser);
+  Node *list;
   NodeList elems = {NULL, NULL};
 
   if (!tok_is_punct(open, "{")) {
@@ -1340,8 +1380,8 @@ static Node* parse_initializer(Parser* parser) {
   if (!list)
     return NULL;
   for (;;) {
-    const Token* token = parser_peek(parser);
-    Node* elem;
+    const Token *token = parser_peek(parser);
+    Node *elem;
     NodeList desig = {NULL, NULL};
     int saw_desig = 0;
 
@@ -1357,11 +1397,11 @@ static Node* parse_initializer(Parser* parser) {
     if (!elem)
       return NULL;
     for (;;) {
-      const Token* p = parser_peek(parser);
+      const Token *p = parser_peek(parser);
       if (tok_is_punct(p, ".")) {
-        const Token* dot = parser_take(parser);
-        const Token* member = parser_peek(parser);
-        Node* d;
+        const Token *dot = parser_take(parser);
+        const Token *member = parser_peek(parser);
+        Node *d;
         if (!tok_is_ident(member)) {
           parser_fail(parser, member, "expected member name after '.'");
           return NULL;
@@ -1377,9 +1417,9 @@ static Node* parse_initializer(Parser* parser) {
         continue;
       }
       if (tok_is_punct(p, "[")) {
-        const Token* lb = parser_take(parser);
-        Node* idx = parse_conditional_expression(parser);
-        Node* d;
+        const Token *lb = parser_take(parser);
+        Node *idx = parse_conditional_expression(parser);
+        Node *d;
         if (!idx || parser->failed)
           return NULL;
         if (!parser_expect_punct(parser, "]", "expected ']'"))
@@ -1425,22 +1465,26 @@ static Node* parse_initializer(Parser* parser) {
   return list;
 }
 
-static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
-  int* out_variadic) {
+static Node *parse_parameter_list(Parser *parser, int *out_has_proto,
+                                  int *out_variadic) {
   NodeList list = {NULL, NULL};
-  if (out_has_proto) *out_has_proto = 0;
-  if (out_variadic) *out_variadic = 0;
-  const Token* token = parser_peek(parser);
+  if (out_has_proto)
+    *out_has_proto = 0;
+  if (out_variadic)
+    *out_variadic = 0;
+  const Token *token = parser_peek(parser);
   if (tok_is_punct(token, ")")) {
     parser_take(parser);
-    if (out_has_proto) *out_has_proto = 0;
+    if (out_has_proto)
+      *out_has_proto = 0;
     return NULL;
   }
   if (tok_is_keyword(token, "void") &&
       tok_is_punct(parser_peek_next(parser), ")")) {
     parser_take(parser);
     parser_take(parser);
-    if (out_has_proto) *out_has_proto = 1;
+    if (out_has_proto)
+      *out_has_proto = 1;
     return NULL;
   }
   int after_comma = 0;
@@ -1456,22 +1500,25 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
         return NULL;
       }
       parser_take(parser);
-      if (out_has_proto) *out_has_proto = 1;
+      if (out_has_proto)
+        *out_has_proto = 1;
       return list.head;
     }
     if (tok_is_punct(token, "...")) {
       parser_take(parser);
-      if (out_variadic) *out_variadic = 1;
+      if (out_variadic)
+        *out_variadic = 1;
       if (!tok_is_punct(parser_peek(parser), ")")) {
         parser_fail(parser, parser_peek(parser), "expected ')'");
         return NULL;
       }
       parser_take(parser);
-      if (out_has_proto) *out_has_proto = 1;
+      if (out_has_proto)
+        *out_has_proto = 1;
       return list.head;
     }
-    Type* base = NULL;
-    const Token* spec = parse_decl_spec(parser, &base, NULL, NULL, 1);
+    Type *base = NULL;
+    const Token *spec = parse_decl_spec(parser, &base, NULL, NULL, 1);
     if (!spec) {
       if (!parser->failed)
         parser_fail(parser, token, "expected parameter declaration");
@@ -1482,17 +1529,18 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
     if (parse_declarator(parser, base, 1, &decl) != 0)
       return NULL;
     parser_skip_attributes(parser);
-    Type* ptype = decl.type;
+    Type *ptype = decl.type;
     if (ptype && (ptype->kind & TYPE_ARRAY))
       ptype = type_ptrto(ptype->ty_array.atype);
     else if (ptype && (ptype->kind & TYPE_FUNCTION))
       ptype = type_ptrto(ptype);
     if (!ptype || ptype == pred_void) {
       parser_fail(parser, spec,
-        "unsupported parameter type 'void' in parameter list (unsupported is not invalid C)");
+                  "unsupported parameter type 'void' in parameter list "
+                  "(unsupported is not invalid C)");
       return NULL;
     }
-    Node* node = parser_node(parser, NODE_OBJECT, spec);
+    Node *node = parser_node(parser, NODE_OBJECT, spec);
     node->decl.name = decl.name;
     node->type = ptype;
     list_append(&list, node);
@@ -1505,16 +1553,16 @@ static Node* parse_parameter_list(Parser* parser, int* out_has_proto,
     if (tok_is_punct(token, ")")) {
       parser_take(parser);
       node_span_end(node, parser_last(parser));
-      if (out_has_proto) *out_has_proto = 1;
+      if (out_has_proto)
+        *out_has_proto = 1;
       return list.head;
     }
-    parser_fail(parser, token,
-      "expected ',' or ')'");
+    parser_fail(parser, token, "expected ',' or ')'");
     return NULL;
   }
 }
 
-static void free_decl_type(Type* type) {
+static void free_decl_type(Type *type) {
   if (!type)
     return;
   if (type->kind & TYPE_FUNCTION) {
@@ -1531,13 +1579,13 @@ static void free_decl_type(Type* type) {
   type_free(type);
 }
 
-static void parser_note_binding(Parser* parser, const Token* name,
-  Type* type, int is_function) {
-  Symbol* existing;
-  Symbol* sym;
+static void parser_note_binding(Parser *parser, const Token *name, Type *type,
+                                int is_function) {
+  Symbol *existing;
+  Symbol *sym;
   if (!parser || !parser->tabref || !name || !name->spelling || !type)
     return;
-  existing = scope_lookup_local(parser->tabref->current, (Token*)name);
+  existing = scope_lookup_local(parser->tabref->current, (Token *)name);
   if (existing) {
     if (!existing->is_enum_const) {
       existing->type = type;
@@ -1545,7 +1593,7 @@ static void parser_note_binding(Parser* parser, const Token* name,
     }
     return;
   }
-  sym = symbol_create(STORE_AUTO, type, (Token*)name);
+  sym = symbol_create(STORE_AUTO, type, (Token *)name);
   if (!sym)
     return;
   sym->kind = is_function ? SYMBOL_FUNCTION : SYMBOL_OBJECT;
@@ -1553,18 +1601,22 @@ static void parser_note_binding(Parser* parser, const Token* name,
     symbol_destroy(sym);
 }
 
-static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
-  const Token* storage_tok, int thread_local, int external, NodeList* out) {
+static int parse_declaration(Parser *parser, const Token *spec, Type *spec_type,
+                             const Token *storage_tok, int thread_local,
+                             int external, NodeList *out) {
   int storage = 0;
   if (storage_tok && storage_tok->spelling) {
-    if (!strcmp(storage_tok->spelling, "static")) storage = 1;
-    else if (!strcmp(storage_tok->spelling, "extern")) storage = 2;
-    else if (!strcmp(storage_tok->spelling, "typedef")) storage = 3;
+    if (!strcmp(storage_tok->spelling, "static"))
+      storage = 1;
+    else if (!strcmp(storage_tok->spelling, "extern"))
+      storage = 2;
+    else if (!strcmp(storage_tok->spelling, "typedef"))
+      storage = 3;
   }
   int first_declarator = 1;
   if ((spec_type->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ENUM)) &&
       tok_is_punct(parser_peek(parser), ";")) {
-    Node* decl_node = parser_node(parser, NODE_OBJECT, spec);
+    Node *decl_node = parser_node(parser, NODE_OBJECT, spec);
     if (!decl_node)
       return -1;
     parser_take(parser);
@@ -1581,18 +1633,17 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
     if (parse_declarator(parser, spec_type, 0, &decl) != 0)
       return -1;
     parser_skip_attributes(parser);
-    const Token* token = parser_peek(parser);
+    const Token *token = parser_peek(parser);
     if (storage == 3) {
       if (!decl.name) {
-        parser_fail(parser, token,
-          "expected identifier");
+        parser_fail(parser, token, "expected identifier");
         return -1;
       }
-      if (!scope_typedef_install(parser->tabref->current,
-            decl.name->spelling, decl.type)) {
+      if (!scope_typedef_install(parser->tabref->current, decl.name->spelling,
+                                 decl.type)) {
         /* duplicate typedef is tolerated only when identical; still keep one */
       }
-      Node* node = parser_node(parser, NODE_OBJECT, spec);
+      Node *node = parser_node(parser, NODE_OBJECT, spec);
       node->decl.name = decl.name;
       node->type = decl.type;
       node->storage_class = 3 | (thread_local ? 4 : 0);
@@ -1602,24 +1653,29 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
       if (external && token && tok_is_punct(token, "{")) {
         if (!first_declarator) {
           parser_fail(parser, token,
-            "function definition after ',' in a declaration");
+                      "function definition after ',' in a declaration");
           return -1;
         }
-        for (Node* p = decl.params; p; p = p->next) {
+        for (Node *p = decl.params; p; p = p->next) {
           if (!p->decl.name) {
-            if (p->origin) qcc_error_source(p->origin, p->line, p->column, "parameter name omitted"); else parser_fail(parser, spec, "parameter name omitted"); parser->failed = 1;
+            if (p->origin)
+              qcc_error_source(p->origin, p->line, p->column,
+                               "parameter name omitted");
+            else
+              parser_fail(parser, spec, "parameter name omitted");
+            parser->failed = 1;
             return -1;
           }
         }
         symtab_enter(parser->tabref);
-        for (Node* p = decl.params; p; p = p->next)
+        for (Node *p = decl.params; p; p = p->next)
           if (p->decl.name && p->type)
             parser_note_binding(parser, p->decl.name, p->type, 0);
-        Node* body = parse_block(parser);
+        Node *body = parse_block(parser);
         if (!body)
           return -1;
         symtab_leave(parser->tabref);
-        Node* node = parser_node(parser, NODE_FUNCTION, spec);
+        Node *node = parser_node(parser, NODE_FUNCTION, spec);
         node->decl.name = decl.name;
         node->decl.params = decl.params;
         node->decl.body = body;
@@ -1631,7 +1687,7 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
           parser_note_binding(parser, decl.name, decl.type, 1);
         return 0;
       }
-      Node* node = parser_node(parser, NODE_PROTOTYPE, spec);
+      Node *node = parser_node(parser, NODE_PROTOTYPE, spec);
       node->decl.name = decl.name;
       node->decl.params = decl.params;
       node->type = decl.type;
@@ -1641,17 +1697,19 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
         parser_note_binding(parser, decl.name, decl.type, 1);
     } else {
       token = parser_peek(parser);
-      Node* init = NULL;
+      Node *init = NULL;
       if (token && tok_is_punct(token, "=")) {
         parser_take(parser);
-        init = tok_is_punct(parser_peek(parser), "{") ? parse_initializer(parser) : parse_assignment_expression(parser);
+        init = tok_is_punct(parser_peek(parser), "{")
+                   ? parse_initializer(parser)
+                   : parse_assignment_expression(parser);
         if (!init)
           return -1;
       }
       if (init && decl.type && (decl.type->kind & TYPE_ARRAY) &&
           decl.type->ty_array.length == 0)
         decl.type = parser_infer_array_length(parser, decl.type, init);
-      Node* node = parser_node(parser, NODE_OBJECT, spec);
+      Node *node = parser_node(parser, NODE_OBJECT, spec);
       node->decl.name = decl.name;
       node->decl.init = init;
       node->type = decl.type;
@@ -1678,10 +1736,10 @@ static int parse_declaration(Parser* parser, const Token* spec, Type* spec_type,
 }
 
 /* 6.8.2: block scope, `{` is still the current token */
-static Node* parse_block(Parser* parser) {
-  const Token* open = parser_peek(parser);
-  NodeList items = { NULL, NULL };
-  Node* block;
+static Node *parse_block(Parser *parser) {
+  const Token *open = parser_peek(parser);
+  NodeList items = {NULL, NULL};
+  Node *block;
 
   if (!tok_is_punct(open, "{")) {
     parser_fail(parser, open, "expected '{'");
@@ -1695,8 +1753,8 @@ static Node* parse_block(Parser* parser) {
     return NULL;
 
   for (;;) {
-    const Token* token = parser_peek(parser);
-    Node* item;
+    const Token *token = parser_peek(parser);
+    Node *item;
 
     if (!token) {
       parser_fail(parser, NULL, "expected '}'");
@@ -1708,18 +1766,18 @@ static Node* parse_block(Parser* parser) {
     }
 
     if (tok_starts_declaration(parser, token)) {
-      Type* spec_type = NULL;
-      const Token* storage_tok = NULL;
+      Type *spec_type = NULL;
+      const Token *storage_tok = NULL;
       int thread_local = 0;
-      const Token* spec = parse_decl_spec(parser, &spec_type, &storage_tok,
-                                           &thread_local, 0);
+      const Token *spec =
+          parse_decl_spec(parser, &spec_type, &storage_tok, &thread_local, 0);
 
       if (!spec) {
         parser_fail(parser, token, "expected declaration specifier");
         return NULL;
       }
-      if (parse_declaration(parser, spec, spec_type, storage_tok,
-                            thread_local, 0, &items) != 0)
+      if (parse_declaration(parser, spec, spec_type, storage_tok, thread_local,
+                            0, &items) != 0)
         return NULL;
       continue;
     }
@@ -1736,28 +1794,27 @@ static Node* parse_block(Parser* parser) {
   return block;
 }
 
-static int tok_is_asm_keyword(const Token* token) {
+static int tok_is_asm_keyword(const Token *token) {
   if (!token || !token->spelling)
     return 0;
   return !strcmp(token->spelling, "__asm__") ||
-    !strcmp(token->spelling, "__asm") ||
-    !strcmp(token->spelling, "asm");
+         !strcmp(token->spelling, "__asm") || !strcmp(token->spelling, "asm");
 }
 
-static int tok_is_asm_qualifier(const Token* token) {
+static int tok_is_asm_qualifier(const Token *token) {
   if (!token || !token->spelling)
     return 0;
   return !strcmp(token->spelling, "volatile") ||
-    !strcmp(token->spelling, "__volatile__") ||
-    !strcmp(token->spelling, "inline") ||
-    !strcmp(token->spelling, "__inline__") ||
-    !strcmp(token->spelling, "goto");
+         !strcmp(token->spelling, "__volatile__") ||
+         !strcmp(token->spelling, "inline") ||
+         !strcmp(token->spelling, "__inline__") ||
+         !strcmp(token->spelling, "goto");
 }
 
 /* GNU inline assembly is not lowered; consume one asm statement so headers
    such as SDL_endian.h parse. */
-static Node* parse_asm_statement(Parser* parser) {
-  const Token* start = parser_take(parser);
+static Node *parse_asm_statement(Parser *parser) {
+  const Token *start = parser_take(parser);
   int depth = 0;
   while (tok_is_asm_qualifier(parser_peek(parser)))
     parser_take(parser);
@@ -1768,7 +1825,7 @@ static Node* parse_asm_statement(Parser* parser) {
   parser_take(parser);
   depth = 1;
   while (depth > 0) {
-    const Token* token = parser_peek(parser);
+    const Token *token = parser_peek(parser);
     if (!token) {
       parser_fail(parser, parser_last(parser), "unterminated asm statement");
       return NULL;
@@ -1784,10 +1841,10 @@ static Node* parse_asm_statement(Parser* parser) {
   return parser_node(parser, NODE_NULL, start);
 }
 
-static Node* parse_statement(Parser* parser) {
-  const Token* token = parser_peek(parser);
-  const Token* keyword;
-  Node* node;
+static Node *parse_statement(Parser *parser) {
+  const Token *token = parser_peek(parser);
+  const Token *keyword;
+  Node *node;
 
   if (!token) {
     parser_fail(parser, NULL, "expected statement");
@@ -1807,9 +1864,9 @@ static Node* parse_statement(Parser* parser) {
     return parse_asm_statement(parser);
 
   if (tok_is_keyword(token, "if")) {
-    Node* cond;
-    Node* then_statement;
-    Node* else_statement = NULL;
+    Node *cond;
+    Node *then_statement;
+    Node *else_statement = NULL;
 
     keyword = parser_take(parser);
     if (!parser_expect_punct(parser, "(", "expected '('"))
@@ -1842,8 +1899,8 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "while")) {
-    Node* cond;
-    Node* body;
+    Node *cond;
+    Node *body;
 
     keyword = parser_take(parser);
     if (!parser_expect_punct(parser, "(", "expected '('"))
@@ -1867,8 +1924,8 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "do")) {
-    Node* body;
-    Node* cond;
+    Node *body;
+    Node *cond;
 
     keyword = parser_take(parser);
     body = parse_statement(parser);
@@ -1896,10 +1953,10 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "for")) {
-    Node* init = NULL;
-    Node* cond = NULL;
-    Node* step = NULL;
-    Node* body;
+    Node *init = NULL;
+    Node *cond = NULL;
+    Node *step = NULL;
+    Node *body;
 
     keyword = parser_take(parser);
     symtab_enter(parser->tabref);
@@ -1910,12 +1967,12 @@ static Node* parse_statement(Parser* parser) {
     if (tok_is_punct(token, ";")) {
       parser_take(parser);
     } else if (tok_starts_declaration(parser, token)) {
-      NodeList declarations = { NULL, NULL };
-      Type* spec_type = NULL;
-      const Token* storage_tok = NULL;
+      NodeList declarations = {NULL, NULL};
+      Type *spec_type = NULL;
+      const Token *storage_tok = NULL;
       int thread_local = 0;
-      const Token* spec = parse_decl_spec(parser, &spec_type, &storage_tok,
-                                           &thread_local, 0);
+      const Token *spec =
+          parse_decl_spec(parser, &spec_type, &storage_tok, &thread_local, 0);
 
       if (!spec) {
         parser_fail(parser, token, "expected declaration specifier");
@@ -1975,8 +2032,8 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "switch")) {
-    Node* cond;
-    Node* body;
+    Node *cond;
+    Node *body;
 
     keyword = parser_take(parser);
     if (!parser_expect_punct(parser, "(", "expected '('"))
@@ -2000,8 +2057,8 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "case")) {
-    Node* value;
-    Node* body;
+    Node *value;
+    Node *body;
 
     keyword = parser_take(parser);
     value = parse_conditional_expression(parser);
@@ -2023,7 +2080,7 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "default")) {
-    Node* body;
+    Node *body;
 
     keyword = parser_take(parser);
     if (!parser_expect_punct(parser, ":", "expected ':'"))
@@ -2055,7 +2112,7 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "return")) {
-    Node* value = NULL;
+    Node *value = NULL;
 
     keyword = parser_take(parser);
     token = parser_peek(parser);
@@ -2076,7 +2133,7 @@ static Node* parse_statement(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "goto")) {
-    const Token* name;
+    const Token *name;
 
     keyword = parser_take(parser);
     name = parser_peek(parser);
@@ -2098,8 +2155,8 @@ static Node* parse_statement(Parser* parser) {
 
   /* labeled statement: an identifier followed by ':' */
   if (tok_is_ident(token) && tok_is_punct(parser_peek_next(parser), ":")) {
-    const Token* name = parser_take(parser);
-    Node* body;
+    const Token *name = parser_take(parser);
+    Node *body;
 
     parser_take(parser);
     body = parse_statement(parser);
@@ -2117,7 +2174,7 @@ static Node* parse_statement(Parser* parser) {
 
   /* expression statement */
   {
-    Node* value = parse_expression(parser);
+    Node *value = parse_expression(parser);
 
     if (parser->failed)
       return NULL;
@@ -2133,9 +2190,9 @@ static Node* parse_statement(Parser* parser) {
   }
 }
 
-static int parser_field_offset(Type* comp, const char* member,
-  int* offset_out) {
-  Field* f;
+static int parser_field_offset(Type *comp, const char *member,
+                               int *offset_out) {
+  Field *f;
   if (!comp || !(comp->kind & (TYPE_STRUCT | TYPE_UNION)) || !member)
     return -1;
   for (f = comp->ty_comp.fields; f; f = f->next) {
@@ -2144,8 +2201,7 @@ static int parser_field_offset(Type* comp, const char* member,
       *offset_out += f->offset;
       return 0;
     }
-    if (!f->name && f->type &&
-        (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
+    if (!f->name && f->type && (f->type->kind & (TYPE_STRUCT | TYPE_UNION))) {
       int nested = 0;
       if (parser_field_offset(f->type, member, &nested) == 0) {
         *offset_out += f->offset + nested;
@@ -2156,10 +2212,10 @@ static int parser_field_offset(Type* comp, const char* member,
   return -1;
 }
 
-static Node* parse_primary_expression(Parser* parser) {
-  const Token* token = parser_peek(parser);
-  const Token* taken;
-  Node* node;
+static Node *parse_primary_expression(Parser *parser) {
+  const Token *token = parser_peek(parser);
+  const Token *taken;
+  Node *node;
 
   if (!token) {
     parser_fail(parser, NULL, "expected expression");
@@ -2167,7 +2223,7 @@ static Node* parse_primary_expression(Parser* parser) {
   }
 
   if (tok_is_punct(token, "(")) {
-    Node* inner;
+    Node *inner;
 
     parser_take(parser);
     inner = parse_expression(parser);
@@ -2210,35 +2266,35 @@ static Node* parse_primary_expression(Parser* parser) {
   return NULL;
 }
 
-static Node* parse_postfix_expression(Parser* parser) {
-  Node* expression = parse_primary_expression(parser);
+static Node *parse_postfix_expression(Parser *parser) {
+  Node *expression = parse_primary_expression(parser);
 
   if (parser->failed)
     return NULL;
 
   for (;;) {
-    const Token* token = parser_peek(parser);
-    const Token* taken;
-    Node* node;
+    const Token *token = parser_peek(parser);
+    const Token *taken;
+    Node *node;
 
     if (!token)
       break;
 
     if (tok_is_punct(token, "(")) {
-      NodeList arguments = { NULL, NULL };
+      NodeList arguments = {NULL, NULL};
 
       taken = parser_take(parser);
       if (expression && expression->kind == NODE_IDENT &&
           expression->ident.name && expression->ident.name->spelling &&
           strcmp(expression->ident.name->spelling, "__builtin_offsetof") == 0) {
-        Type* agg = NULL;
-        const Token* member;
+        Type *agg = NULL;
+        const Token *member;
         int offset = 0;
-        const Token* spec = parse_decl_spec(parser, &agg, NULL, NULL, 0);
+        const Token *spec = parse_decl_spec(parser, &agg, NULL, NULL, 0);
         if (!spec) {
           if (!parser->failed)
             parser_fail(parser, parser_peek(parser),
-              "expected type name in offsetof");
+                        "expected type name in offsetof");
           return NULL;
         }
         if (!parser_expect_punct(parser, ",", "expected ',' in offsetof"))
@@ -2251,7 +2307,7 @@ static Node* parse_postfix_expression(Parser* parser) {
         parser_take(parser);
         if (parser_field_offset(agg, member->spelling, &offset) != 0) {
           parser_fail(parser, member, "no member named '%s' in offsetof",
-            member->spelling);
+                      member->spelling);
           return NULL;
         }
         if (!parser_expect_punct(parser, ")", "expected ')' in offsetof"))
@@ -2270,20 +2326,20 @@ static Node* parse_postfix_expression(Parser* parser) {
       if (expression && expression->kind == NODE_IDENT &&
           expression->ident.name && expression->ident.name->spelling &&
           strcmp(expression->ident.name->spelling, "__builtin_va_arg") == 0) {
-        Node* argument = parse_assignment_expression(parser);
-        Type* vtype = NULL;
+        Node *argument = parse_assignment_expression(parser);
+        Type *vtype = NULL;
         ParsedDecl decl;
-        const Token* spec;
+        const Token *spec;
         if (parser->failed)
           return NULL;
         if (!parser_expect_punct(parser, ",",
-              "expected ',' before va_arg type"))
+                                 "expected ',' before va_arg type"))
           return NULL;
         spec = parse_decl_spec(parser, &vtype, NULL, NULL, 0);
         if (!spec) {
           if (!parser->failed)
             parser_fail(parser, parser_peek(parser),
-              "expected type name in va_arg");
+                        "expected type name in va_arg");
           return NULL;
         }
         if (parse_declarator(parser, vtype, 1, &decl) != 0)
@@ -2306,7 +2362,7 @@ static Node* parse_postfix_expression(Parser* parser) {
       }
       if (!tok_is_punct(parser_peek(parser), ")")) {
         for (;;) {
-          Node* argument = parse_assignment_expression(parser);
+          Node *argument = parse_assignment_expression(parser);
 
           if (parser->failed)
             return NULL;
@@ -2334,7 +2390,7 @@ static Node* parse_postfix_expression(Parser* parser) {
     }
 
     if (tok_is_punct(token, "[")) {
-      Node* index;
+      Node *index;
 
       taken = parser_take(parser);
       index = parse_expression(parser);
@@ -2355,7 +2411,7 @@ static Node* parse_postfix_expression(Parser* parser) {
     }
 
     if (tok_is_punct(token, ".") || tok_is_punct(token, "->")) {
-      const Token* member;
+      const Token *member;
 
       taken = parser_take(parser);
       member = parser_peek(parser);
@@ -2395,11 +2451,11 @@ static Node* parse_postfix_expression(Parser* parser) {
   return expression;
 }
 
-static Node* parse_unary_expression(Parser* parser) {
-  const Token* token = parser_peek(parser);
-  const Token* taken;
-  Node* operand;
-  Node* node;
+static Node *parse_unary_expression(Parser *parser) {
+  const Token *token = parser_peek(parser);
+  const Token *taken;
+  Node *operand;
+  Node *node;
 
   if (!token) {
     parser_fail(parser, NULL, "expected expression");
@@ -2408,7 +2464,7 @@ static Node* parse_unary_expression(Parser* parser) {
 
   if (tok_is_punct(token, "(") &&
       tok_starts_declaration(parser, parser_peek_next(parser))) {
-    Type* type = NULL;
+    Type *type = NULL;
 
     taken = parser_take(parser);
     if (!parse_decl_spec(parser, &type, NULL, NULL, 0))
@@ -2426,7 +2482,7 @@ static Node* parse_unary_expression(Parser* parser) {
     if (!parser_expect_punct(parser, ")", "expected ')'"))
       return NULL;
     if (tok_is_punct(parser_peek(parser), "{")) {
-      Node* init = parse_initializer(parser);
+      Node *init = parse_initializer(parser);
       if (!init)
         return NULL;
       init->type = parser_infer_array_length(parser, type, init);
@@ -2461,7 +2517,7 @@ static Node* parse_unary_expression(Parser* parser) {
   }
 
   if (tok_is_keyword(token, "sizeof")) {
-    Type* type = NULL;
+    Type *type = NULL;
 
     taken = parser_take(parser);
     node = parser_node(parser, NODE_SIZEOF, taken);
@@ -2512,17 +2568,17 @@ static Node* parse_unary_expression(Parser* parser) {
   return parse_postfix_expression(parser);
 }
 
-static Node* parse_binary_expression(Parser* parser, int min_precedence) {
-  Node* lhs = parse_unary_expression(parser);
+static Node *parse_binary_expression(Parser *parser, int min_precedence) {
+  Node *lhs = parse_unary_expression(parser);
 
   if (parser->failed)
     return NULL;
 
   for (;;) {
-    const Token* token = parser_peek(parser);
+    const Token *token = parser_peek(parser);
     int precedence = binary_precedence(token);
-    Node* rhs;
-    Node* node;
+    Node *rhs;
+    Node *node;
 
     if (precedence == 0 || precedence < min_precedence)
       break;
@@ -2545,10 +2601,10 @@ static Node* parse_binary_expression(Parser* parser, int min_precedence) {
   return lhs;
 }
 
-static Node* parse_conditional_expression(Parser* parser) {
-  Node* condition = parse_binary_expression(parser, 1);
-  const Token* token;
-  Node* node;
+static Node *parse_conditional_expression(Parser *parser) {
+  Node *condition = parse_binary_expression(parser, 1);
+  const Token *token;
+  Node *node;
 
   if (parser->failed)
     return NULL;
@@ -2559,8 +2615,8 @@ static Node* parse_conditional_expression(Parser* parser) {
 
   parser_take(parser);
   {
-    Node* then_expression = parse_expression(parser);
-    Node* else_expression;
+    Node *then_expression = parse_expression(parser);
+    Node *else_expression;
 
     if (parser->failed)
       return NULL;
@@ -2581,12 +2637,12 @@ static Node* parse_conditional_expression(Parser* parser) {
   }
 }
 
-static Node* parse_assignment_expression(Parser* parser) {
-  Node* lhs = parse_conditional_expression(parser);
-  const Token* token;
-  const Token* op;
-  Node* rhs;
-  Node* node;
+static Node *parse_assignment_expression(Parser *parser) {
+  Node *lhs = parse_conditional_expression(parser);
+  const Token *token;
+  const Token *op;
+  Node *rhs;
+  Node *node;
 
   if (parser->failed)
     return NULL;
@@ -2610,16 +2666,16 @@ static Node* parse_assignment_expression(Parser* parser) {
   return node;
 }
 
-static Node* parse_expression(Parser* parser) {
-  Node* lhs = parse_assignment_expression(parser);
+static Node *parse_expression(Parser *parser) {
+  Node *lhs = parse_assignment_expression(parser);
 
   if (parser->failed)
     return NULL;
 
   for (;;) {
-    const Token* token = parser_peek(parser);
-    Node* rhs;
-    Node* node;
+    const Token *token = parser_peek(parser);
+    Node *rhs;
+    Node *node;
 
     if (!tok_is_punct(token, ","))
       break;
@@ -2646,8 +2702,8 @@ static Node* parse_expression(Parser* parser) {
 /* api                                                                 */
 /* ------------------------------------------------------------------ */
 
-Parser* parser_create(Lexer* lexer, Symtab* tabref) {
-  Parser* parser = (Parser*)calloc(1, sizeof(Parser));
+Parser *parser_create(Lexer *lexer, Symtab *tabref) {
+  Parser *parser = (Parser *)calloc(1, sizeof(Parser));
 
   if (!parser)
     return NULL;
@@ -2657,7 +2713,7 @@ Parser* parser_create(Lexer* lexer, Symtab* tabref) {
   return parser;
 }
 
-void parser_destroy(Parser* parser) {
+void parser_destroy(Parser *parser) {
   if (!parser)
     return;
 
@@ -2669,10 +2725,10 @@ void parser_destroy(Parser* parser) {
   return;
 }
 
-Node* parser_run(Parser* parser) {
-  NodeList items = { NULL, NULL };
-  const Token* start;
-  Node* unit;
+Node *parser_run(Parser *parser) {
+  NodeList items = {NULL, NULL};
+  const Token *start;
+  Node *unit;
 
   if (!parser || !parser->lexer)
     return NULL;
@@ -2688,11 +2744,11 @@ Node* parser_run(Parser* parser) {
     return NULL;
 
   for (;;) {
-    const Token* token = parser_peek(parser);
-    const Token* spec;
-    const Token* storage_tok = NULL;
+    const Token *token = parser_peek(parser);
+    const Token *spec;
+    const Token *storage_tok = NULL;
     int thread_local = 0;
-    Type* spec_type = NULL;
+    Type *spec_type = NULL;
     size_t before;
 
     /* end of the translation unit */
@@ -2716,8 +2772,8 @@ Node* parser_run(Parser* parser) {
       return NULL;
     }
 
-    if (parse_declaration(parser, spec, spec_type, storage_tok, thread_local,
-                          1, &items) != 0)
+    if (parse_declaration(parser, spec, spec_type, storage_tok, thread_local, 1,
+                          &items) != 0)
       return NULL;
 
     /* every external declaration must consume at least one token */

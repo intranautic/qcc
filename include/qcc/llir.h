@@ -11,16 +11,58 @@ typedef struct IrTemp IrTemp;
 typedef struct IrInst IrInst;
 typedef struct IrParam IrParam;
 typedef struct IrData IrData;
-typedef enum { IR_INVALID = -1, IR_VOID, IR_W, IR_L, IR_PTR, IR_S, IR_D } IrType;
 typedef enum {
-  IR_COPY, IR_ADD, IR_SUB, IR_MUL, IR_DIV, IR_REM, IR_UDIV, IR_UREM,
-  IR_AND, IR_OR, IR_XOR, IR_SHL, IR_SHR, IR_SAR, IR_NEG,
-  IR_EQ, IR_NE, IR_LT, IR_LE, IR_GT, IR_GE,
-  IR_ULT, IR_ULE, IR_UGT, IR_UGE,
-  IR_EXT, IR_EXTU, IR_TRUNC,
-  IR_FEXT, IR_FTRUNC, IR_F2I, IR_F2UI, IR_I2F, IR_I2FUI,
-  IR_ALLOC, IR_LOAD, IR_STORE, IR_CALL, IR_PHI,
-  IR_VASTART, IR_VAEND, IR_VAARG
+  IR_INVALID = -1,
+  IR_VOID,
+  IR_W,
+  IR_L,
+  IR_PTR,
+  IR_S,
+  IR_D
+} IrType;
+typedef enum {
+  IR_COPY,
+  IR_ADD,
+  IR_SUB,
+  IR_MUL,
+  IR_DIV,
+  IR_REM,
+  IR_UDIV,
+  IR_UREM,
+  IR_AND,
+  IR_OR,
+  IR_XOR,
+  IR_SHL,
+  IR_SHR,
+  IR_SAR,
+  IR_NEG,
+  IR_EQ,
+  IR_NE,
+  IR_LT,
+  IR_LE,
+  IR_GT,
+  IR_GE,
+  IR_ULT,
+  IR_ULE,
+  IR_UGT,
+  IR_UGE,
+  IR_EXT,
+  IR_EXTU,
+  IR_TRUNC,
+  IR_FEXT,
+  IR_FTRUNC,
+  IR_F2I,
+  IR_F2UI,
+  IR_I2F,
+  IR_I2FUI,
+  IR_ALLOC,
+  IR_LOAD,
+  IR_STORE,
+  IR_CALL,
+  IR_PHI,
+  IR_VASTART,
+  IR_VAEND,
+  IR_VAARG
 } IrOp;
 typedef enum { IR_OPEN, IR_RET, IR_JMP, IR_JNZ } IrTerm;
 typedef struct {
@@ -50,11 +92,11 @@ struct IrData {
   char *name;
   char *bytes;
   size_t length;
-  int scalar;   /* 1 for an integer object, 0 for string/blob bytes */
-  int width;    /* scalar width in bytes */
+  int scalar; /* 1 for an integer object, 0 for string/blob bytes */
+  int width;  /* scalar width in bytes */
   int64_t init;
-  int is_blob;  /* 1 for an arbitrary initialized byte object */
-  int align;    /* explicit alignment, 0 when default */
+  int is_blob; /* 1 for an arbitrary initialized byte object */
+  int align;   /* explicit alignment, 0 when default */
   int exported;
   int thread_local;
   IrDataPatch *patches;
@@ -131,8 +173,8 @@ size_t ir_temp_id_limit(const IrFunction *f);
 int ir_temp_types(const IrFunction *f, IrType *out, size_t count);
 const char *ir_data_string(IrModule *m, const char *bytes, size_t length);
 int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init);
-int ir_data_blob(IrModule *m, const char *name, int align,
-                 const char *bytes, size_t length);
+int ir_data_blob(IrModule *m, const char *name, int align, const char *bytes,
+                 size_t length);
 int ir_data_patch(IrModule *m, const char *name, size_t offset,
                   const char *symbol, int64_t addend);
 int ir_data_export(IrModule *m, const char *name);
@@ -153,15 +195,14 @@ int ir_store(IrBlock *b, IrValue val, IrValue addr);
 int ir_load_ext(IrBlock *b, IrValue dest, IrValue addr, int width,
                 int is_signed);
 int ir_store_width(IrBlock *b, IrValue val, IrValue addr, int width);
-int ir_call(IrBlock *b, IrValue dest, const char *callee,
-            size_t nargs, const IrValue *args);
-int ir_call_indirect(IrBlock *b, IrValue dest, IrValue callee,
+int ir_call(IrBlock *b, IrValue dest, const char *callee, size_t nargs,
+            const IrValue *args);
+int ir_call_indirect(IrBlock *b, IrValue dest, IrValue callee, size_t nargs,
+                     const IrValue *args);
+int ir_call_variadic(IrBlock *b, IrValue dest, const char *callee, size_t named,
                      size_t nargs, const IrValue *args);
-int ir_call_variadic(IrBlock *b, IrValue dest, const char *callee,
-                     size_t named, size_t nargs, const IrValue *args);
 int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
-                              size_t named, size_t nargs,
-                              const IrValue *args);
+                              size_t named, size_t nargs, const IrValue *args);
 int ir_set_variadic(IrFunction *f, int variadic);
 int ir_set_export(IrFunction *f, int exported);
 int ir_vastart(IrBlock *b, IrValue addr);

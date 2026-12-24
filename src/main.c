@@ -1,17 +1,19 @@
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <unistd.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "qcc/error.h"
+#include "qcc/ir_emit.h"
 #include "qcc/path.h"
 #include "qcc/qcc.h"
-#include "qcc/ir_emit.h"
 #include "qcc/regalloc.h"
 #include "qcc/toolchain.h"
 
@@ -68,13 +70,13 @@ static int open_output_temp(const char *dst, char **tmp_out, FILE **out_out) {
   fd = mkstemp(tmp);
   if (fd < 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     free(tmp);
     return -1;
   }
   if (fchmod(fd, output_creation_mode(0666)) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     close(fd);
     unlink(tmp);
     free(tmp);
@@ -84,7 +86,7 @@ static int open_output_temp(const char *dst, char **tmp_out, FILE **out_out) {
   if (!out) {
     int saved = errno;
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(saved));
+            strerror(saved));
     close(fd);
     unlink(tmp);
     free(tmp);
@@ -106,7 +108,7 @@ static int create_tool_temp(const char *dst, char **tmp_out) {
   fd = mkstemp(tmp);
   if (fd < 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     free(tmp);
     return -1;
   }
@@ -116,7 +118,7 @@ static int create_tool_temp(const char *dst, char **tmp_out) {
     saved = errno;
   if (saved != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(saved));
+            strerror(saved));
     unlink(tmp);
     free(tmp);
     return -1;
@@ -128,13 +130,13 @@ static int create_tool_temp(const char *dst, char **tmp_out) {
 static int commit_tool_temp(const char *tmp, const char *dst, mode_t base) {
   if (chmod(tmp, output_creation_mode(base)) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     unlink(tmp);
     return -1;
   }
   if (rename(tmp, dst) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     unlink(tmp);
     return -1;
   }
@@ -152,32 +154,30 @@ static int copy_file(const char *src, const char *dst) {
     return 1;
   in = fopen(src, "rb");
   if (!in) {
-    fprintf(stderr, "qcc: error: cannot open '%s': %s\n", src,
-      strerror(errno));
+    fprintf(stderr, "qcc: error: cannot open '%s': %s\n", src, strerror(errno));
     goto done;
   }
   while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
     if (fwrite(buf, 1, n, out) != n) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-        strerror(errno));
+              strerror(errno));
       goto done;
     }
   }
   if (ferror(in)) {
-    fprintf(stderr, "qcc: error: cannot read '%s': %s\n", src,
-      strerror(errno));
+    fprintf(stderr, "qcc: error: cannot read '%s': %s\n", src, strerror(errno));
     goto done;
   }
   if (fclose(out) != 0) {
     out = NULL;
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     goto done;
   }
   out = NULL;
   if (rename(tmp, dst) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-      strerror(errno));
+            strerror(errno));
     goto done;
   }
   status = 0;
@@ -213,7 +213,7 @@ static void remove_dir_contents(const char *dir) {
 }
 
 static char *output_path_for(const Config *config, const char *input,
-  const char *suffix) {
+                             const char *suffix) {
   const char *base = strrchr(input, '/');
   const char *dot;
   size_t stem_len;
@@ -264,11 +264,10 @@ static char *make_temp_dir(void) {
     fprintf(stderr, "qcc: error: out of memory\n");
     return NULL;
   }
-  snprintf(dir, need, "%s%sqcc-XXXXXX", tmp,
-    tmp[len - 1] == '/' ? "" : "/");
+  snprintf(dir, need, "%s%sqcc-XXXXXX", tmp, tmp[len - 1] == '/' ? "" : "/");
   if (!mkdtemp(dir)) {
     fprintf(stderr, "qcc: error: cannot create temporary directory: %s\n",
-      strerror(errno));
+            strerror(errno));
     free(dir);
     return NULL;
   }
@@ -314,13 +313,13 @@ static int dump_ir(const Config *config, Unit *unit, const char *file) {
     if (fclose(out) != 0) {
       out = NULL;
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-        strerror(errno));
+              strerror(errno));
       goto done;
     }
     out = NULL;
     if (rename(tmp, outpath) != 0) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-        strerror(errno));
+              strerror(errno));
       goto done;
     }
   }
@@ -337,14 +336,17 @@ done:
 
 static void print_command(char **args, int quote) {
   for (size_t i = 0; args[i]; i++) {
-    if (i) fputc(' ', stderr);
-    if (quote) fputc('"', stderr);
+    if (i)
+      fputc(' ', stderr);
+    if (quote)
+      fputc('"', stderr);
     for (const char *p = args[i]; *p; p++) {
       if (quote && (*p == '"' || *p == '\\'))
         fputc('\\', stderr);
       fputc(*p, stderr);
     }
-    if (quote) fputc('"', stderr);
+    if (quote)
+      fputc('"', stderr);
   }
   fputc('\n', stderr);
 }
@@ -361,7 +363,8 @@ static int run_tool(const Config *config, char **args) {
   if (config->timing) {
     clock_gettime(CLOCK_MONOTONIC, &end);
     fprintf(stderr, "# %s %.6fs\n", args[0],
-      (double)(end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) / 1e9);
+            (double)(end.tv_sec - start.tv_sec) +
+                (end.tv_nsec - start.tv_nsec) / 1e9);
   }
   return config->pass_exit_codes ? code : code != 0;
 }
@@ -376,8 +379,8 @@ static char *find_program(const char *name, const char *paths) {
     char *path = malloc(len + strlen(name) + 3);
     if (!path)
       return NULL;
-    snprintf(path, len + strlen(name) + 3, "%.*s/%s",
-      len ? (int)len : 1, len ? dir : ".", name);
+    snprintf(path, len + strlen(name) + 3, "%.*s/%s", len ? (int)len : 1,
+             len ? dir : ".", name);
     if (!access(path, X_OK))
       return path;
     free(path);
@@ -411,7 +414,8 @@ static char *qbe_program(const Config *config) {
 
 /* GCC owns its own option ordering, phase selection, dry run and timing. */
 static int host_driver(const Config *config, char **argv) {
-  if (config->mode == CONFIG_MODE_DUMP_AST || config->mode == CONFIG_MODE_DUMP_IR) {
+  if (config->mode == CONFIG_MODE_DUMP_AST ||
+      config->mode == CONFIG_MODE_DUMP_IR) {
     fputs("qcc: error: QCC dumps require the native C99 frontend\n", stderr);
     return 2;
   }
@@ -434,7 +438,7 @@ static int host_driver(const Config *config, char **argv) {
 }
 
 static int emit_and_toolchain(const Config *config, Unit *unit,
-  const char *file) {
+                              const char *file) {
   char *tmpdir = NULL;
   char *base = NULL, *ilpath = NULL, *asmpath = NULL, *target_tmp = NULL;
   char *stem = NULL, *target = NULL;
@@ -479,7 +483,7 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
   il = fopen(ilpath, "wb");
   if (!il) {
     fprintf(stderr, "qcc: error: cannot write temporary file: %s\n",
-      strerror(errno));
+            strerror(errno));
     goto done;
   }
   if (regalloc_finalize(unit->ir, &placement) != 0) {
@@ -493,7 +497,7 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
   if (fclose(il) != 0) {
     il = NULL;
     fprintf(stderr, "qcc: error: cannot write temporary file: %s\n",
-      strerror(errno));
+            strerror(errno));
     goto done;
   }
   il = NULL;
@@ -600,13 +604,13 @@ static int preprocess_file(const Config *config, const char *file) {
     if (fclose(out) != 0) {
       out = NULL;
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-        strerror(errno));
+              strerror(errno));
       goto done;
     }
     out = NULL;
     if (rename(tmp, outpath) != 0) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-        strerror(errno));
+              strerror(errno));
       goto done;
     }
   }
@@ -629,14 +633,22 @@ static int compile_file(const Config *config, const char *file) {
   if (config->dry_run) {
     const char *mode = "--dump-ir";
     switch (config->mode) {
-    case CONFIG_MODE_DUMP_AST: mode = "--dump-ast"; break;
-    case CONFIG_MODE_PREPROCESS: mode = "-E"; break;
-    case CONFIG_MODE_SYNTAX: mode = "-fsyntax-only"; break;
-    default: break;
+    case CONFIG_MODE_DUMP_AST:
+      mode = "--dump-ast";
+      break;
+    case CONFIG_MODE_PREPROCESS:
+      mode = "-E";
+      break;
+    case CONFIG_MODE_SYNTAX:
+      mode = "-fsyntax-only";
+      break;
+    default:
+      break;
     }
     char *frontend[] = {"qcc", (char *)mode, (char *)file, NULL};
     print_command(frontend, 1);
-    if (config->mode == CONFIG_MODE_OBJECT || config->mode == CONFIG_MODE_ASSEMBLY)
+    if (config->mode == CONFIG_MODE_OBJECT ||
+        config->mode == CONFIG_MODE_ASSEMBLY)
       return emit_and_toolchain(config, NULL, file);
     return 0;
   }
@@ -650,7 +662,8 @@ static int compile_file(const Config *config, const char *file) {
     return 1;
   }
 
-  if (config->mode == CONFIG_MODE_DUMP_AST || config->mode == CONFIG_MODE_SYNTAX) {
+  if (config->mode == CONFIG_MODE_DUMP_AST ||
+      config->mode == CONFIG_MODE_SYNTAX) {
     status = unit_compile(unit);
     if (status == 0 && config->mode == CONFIG_MODE_DUMP_AST)
       ast_dump(unit->tree, 0);
@@ -680,7 +693,8 @@ static int compile_file(const Config *config, const char *file) {
   return status;
 }
 
-/* Compile each translation unit independently, then link once in input order. */
+/* Compile each translation unit independently, then link once in input order.
+ */
 static char *indexed_object_path(const char *dir, size_t index) {
   size_t len = strlen(dir) + 32;
   char *path = (char *)malloc(len);
@@ -696,6 +710,115 @@ static char *indexed_object_path(const char *dir, size_t index) {
   return path;
 }
 
+typedef int (*InputTask)(const Config *config, size_t index, void *ctx);
+
+static int wait_status_code(int status) {
+  if (WIFEXITED(status))
+    return WEXITSTATUS(status);
+  if (WIFSIGNALED(status))
+    return 128 + WTERMSIG(status);
+  return 1;
+}
+
+/* Fork up to jobs workers, each compiling one selected input.  Children exit
+ * with the compilation status; the parent waits for all and records codes in
+ * input order so diagnostics and final status are deterministic. */
+static int run_tasks_parallel(const Config *config, size_t n,
+                              const unsigned char *selected, InputTask task,
+                              void *ctx, int *codes) {
+  size_t jobs = config->jobs > 0 ? (size_t)config->jobs : 1;
+  size_t next = 0, active = 0;
+  pid_t *pids;
+  size_t *idxs;
+  int failed = 0;
+
+  if (jobs > n)
+    jobs = n;
+  if (jobs < 1)
+    jobs = 1;
+  pids = calloc(jobs, sizeof *pids);
+  idxs = calloc(jobs, sizeof *idxs);
+  if (!pids || !idxs) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    free(pids);
+    free(idxs);
+    return -1;
+  }
+  while (next < n || active > 0) {
+    while (!failed && active < jobs) {
+      pid_t pid;
+      while (next < n && !selected[next])
+        next++;
+      if (next >= n)
+        break;
+      fflush(NULL);
+      pid = fork();
+      if (pid < 0) {
+        fprintf(stderr, "qcc: error: cannot create compiler process: %s\n",
+                strerror(errno));
+        failed = 1;
+        break;
+      }
+      if (pid == 0) {
+        int code = task(config, next, ctx);
+        fflush(NULL);
+        _exit(code == 0 ? 0 : (code & 0xff ? code & 0xff : 1));
+      }
+      pids[active] = pid;
+      idxs[active] = next;
+      active++;
+      next++;
+    }
+    if (active > 0) {
+      int status = 0;
+      pid_t done;
+      size_t slot = active;
+      do {
+        done = waitpid(-1, &status, 0);
+      } while (done < 0 && errno == EINTR);
+      if (done < 0) {
+        fprintf(stderr, "qcc: error: cannot wait for compiler process: %s\n",
+                strerror(errno));
+        failed = 1;
+        break;
+      }
+      for (size_t k = 0; k < active; k++)
+        if (pids[k] == done) {
+          slot = k;
+          break;
+        }
+      if (slot < active) {
+        codes[idxs[slot]] = wait_status_code(status);
+        active--;
+        pids[slot] = pids[active];
+        idxs[slot] = idxs[active];
+      }
+    } else if (failed) {
+      break;
+    }
+  }
+  free(pids);
+  free(idxs);
+  return failed ? -1 : 0;
+}
+
+typedef struct {
+  const Config *object;
+  char **objects;
+} LinkCompileCtx;
+
+static int link_compile_task(const Config *config, size_t index, void *ctx) {
+  LinkCompileCtx *link = (LinkCompileCtx *)ctx;
+  Config object = *link->object;
+  object.output = link->objects[index];
+  return compile_file(&object, config->inputs[index]);
+}
+
+static int compile_input_task(const Config *config, size_t index, void *ctx) {
+  (void)ctx;
+  return compile_file(config, config->inputs[index]);
+}
+
 static int link_inputs(const Config *config) {
   Config object = *config;
   const char *target = config->output ? config->output : "a.out";
@@ -703,10 +826,12 @@ static int link_inputs(const Config *config) {
   char *dir = NULL;
   char **objects = calloc(n, sizeof *objects);
   char **args = calloc(n + config->ld_count + 6, sizeof *args);
+  unsigned char *needs = calloc(n, sizeof *needs);
+  int *codes = calloc(n, sizeof *codes);
   char *tmp = NULL;
   int status = 1, highest = 0;
 
-  if (!objects || !args) {
+  if (!objects || !args || !needs || !codes) {
     fprintf(stderr, "qcc: error: out of memory\n");
     goto done;
   }
@@ -728,8 +853,8 @@ static int link_inputs(const Config *config) {
     const char *input = config->inputs[i];
     const char *ext = strrchr(input, '.');
     char *path;
-    int code;
-    if (!config->force_c[i] && ext && (!strcmp(ext, ".o") || !strcmp(ext, ".a"))) {
+    if (!config->force_c[i] && ext &&
+        (!strcmp(ext, ".o") || !strcmp(ext, ".a"))) {
       objects[i] = config->dry_run ? strdup(input) : realpath(input, NULL);
       if (!objects[i]) {
         fprintf(stderr, "qcc: error: %s: %s\n", input, strerror(errno));
@@ -743,19 +868,42 @@ static int link_inputs(const Config *config) {
       fprintf(stderr, "qcc: error: out of memory\n");
       goto cleanup;
     }
-    object.output = path;
-    code = compile_file(&object, input);
-    if (code != 0) {
-      free(path);
+    objects[i] = path;
+    needs[i] = 1;
+  }
+  if (config->dry_run || config->jobs <= 1) {
+    for (size_t i = 0; i < n; i++) {
+      int code;
+      if (!needs[i])
+        continue;
+      object.output = objects[i];
+      code = compile_file(&object, config->inputs[i]);
+      if (code != 0) {
+        if (!config->pass_exit_codes) {
+          status = code;
+          goto cleanup;
+        }
+        if (code > highest)
+          highest = code;
+      }
+    }
+  } else {
+    LinkCompileCtx ctx = {&object, objects};
+    if (run_tasks_parallel(config, n, needs, link_compile_task, &ctx, codes) !=
+        0) {
+      status = 1;
+      goto cleanup;
+    }
+    for (size_t i = 0; i < n; i++) {
+      if (!needs[i] || codes[i] == 0)
+        continue;
       if (!config->pass_exit_codes) {
-        status = code;
+        status = codes[i];
         goto cleanup;
       }
-      if (code > highest)
-        highest = code;
-      continue;
+      if (codes[i] > highest)
+        highest = codes[i];
     }
-    objects[i] = path;
   }
   if (highest) {
     status = highest;
@@ -802,6 +950,8 @@ done:
   free(dir);
   free(objects);
   free(args);
+  free(needs);
+  free(codes);
   return highest > status ? highest : status;
 }
 
@@ -814,17 +964,18 @@ static int output_is_input(const Config *config) {
   if (!target || stat(target, &out) != 0)
     return 0;
   for (size_t i = 0; i < config->input_count; i++) {
-    if (stat(config->inputs[i], &in) == 0 &&
-        in.st_dev == out.st_dev && in.st_ino == out.st_ino) {
-      fprintf(stderr, "qcc: error: output '%s' is also an input file\n", target);
+    if (stat(config->inputs[i], &in) == 0 && in.st_dev == out.st_dev &&
+        in.st_ino == out.st_ino) {
+      fprintf(stderr, "qcc: error: output '%s' is also an input file\n",
+              target);
       return 1;
     }
   }
   return 0;
 }
 
-int main(int argc, char** argv) {
-  Config* config;
+int main(int argc, char **argv) {
+  Config *config;
   int status = 0;
   size_t i;
 
@@ -849,6 +1000,9 @@ int main(int argc, char** argv) {
       fflush(stdout);
       status = tool_run(help);
     }
+    break;
+  case CONFIG_HELP_SHORT:
+    config_help_short(stdout);
     break;
   case CONFIG_VERSION:
     fprintf(config->verbose ? stderr : stdout, "qcc %s\n", QCC_VERSION);
@@ -889,6 +1043,36 @@ int main(int argc, char** argv) {
       fprintf(stderr, "qcc %s\n", QCC_VERSION);
     if (config->mode == CONFIG_MODE_LINK) {
       status = link_inputs(config);
+      break;
+    }
+    if (config->jobs > 1 && config->input_count > 1 && !config->dry_run &&
+        (config->mode == CONFIG_MODE_OBJECT ||
+         config->mode == CONFIG_MODE_ASSEMBLY ||
+         config->mode == CONFIG_MODE_SYNTAX)) {
+      size_t n = config->input_count;
+      unsigned char *selected = calloc(n, sizeof *selected);
+      int *codes = calloc(n, sizeof *codes);
+      if (!selected || !codes) {
+        fprintf(stderr, "qcc: error: out of memory\n");
+        free(selected);
+        free(codes);
+        status = 1;
+        break;
+      }
+      memset(selected, 1, n);
+      if (run_tasks_parallel(config, n, selected, compile_input_task, NULL,
+                             codes) != 0) {
+        status = 1;
+      } else {
+        for (i = 0; i < n; i++) {
+          if (codes[i] > status)
+            status = codes[i];
+          if (status != 0 && !config->pass_exit_codes)
+            break;
+        }
+      }
+      free(selected);
+      free(codes);
       break;
     }
     for (i = 0; i < config->input_count; i++) {

@@ -18,11 +18,11 @@
 
 /* the quoted-include splice driver (include.c); its header list is closed,
    so the prototype lives here */
-int include_process(Lexer* lexer, Source* includer,
-  const Token* directive, const char* filename, int angled);
+int include_process(Lexer *lexer, Source *includer, const Token *directive,
+                    const char *filename, int angled);
 
 /* the replacement lists must agree token for token (6.10.3p2) */
-static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
+static bool same_replacement(const Macro *macro, Token **toks, size_t count) {
   if (macro->count != count)
     return false;
   for (size_t i = 0; i < count; ++i) {
@@ -37,9 +37,9 @@ static bool same_replacement(const Macro* macro, Token** toks, size_t count) {
 }
 
 /* both the kind and the parameter list must agree on a redefinition */
-static bool same_definition(const Macro* macro, int is_function_like,
-  char* const* params, size_t param_count, int is_variadic,
-  Token** toks, size_t count) {
+static bool same_definition(const Macro *macro, int is_function_like,
+                            char *const *params, size_t param_count,
+                            int is_variadic, Token **toks, size_t count) {
   if (is_function_like) {
     if (macro->kind != MACRO_FUNCTION || macro->param_count != param_count ||
         macro->is_variadic != (is_variadic ? 1 : 0))
@@ -53,8 +53,8 @@ static bool same_definition(const Macro* macro, int is_function_like,
   return same_replacement(macro, toks, count);
 }
 
-static bool is_parameter_name(char* const* params, size_t count,
-  int is_variadic, const Token* tok) {
+static bool is_parameter_name(char *const *params, size_t count,
+                              int is_variadic, const Token *tok) {
   if (tok->kind != TOKEN_PP_IDENTIFIER)
     return false;
   if (is_variadic && !strcmp(tok->spelling, "__VA_ARGS__"))
@@ -67,18 +67,18 @@ static bool is_parameter_name(char* const* params, size_t count,
 
 /* own copy of `spelling` appended to the parameter array; -1 when out of
    memory */
-static int params_push(char*** params, size_t* count, size_t* capacity,
-  const char* spelling) {
+static int params_push(char ***params, size_t *count, size_t *capacity,
+                       const char *spelling) {
   if (*count == *capacity) {
     size_t capacity_grown = *capacity ? *capacity * 2 : 4;
-    char** grown = realloc(*params, capacity_grown * sizeof(char*));
+    char **grown = realloc(*params, capacity_grown * sizeof(char *));
     if (!grown)
       return -1;
     *params = grown;
     *capacity = capacity_grown;
   }
   size_t size = strlen(spelling) + 1;
-  char* copy = malloc(size);
+  char *copy = malloc(size);
   if (!copy)
     return -1;
   memcpy(copy, spelling, size);
@@ -86,7 +86,7 @@ static int params_push(char*** params, size_t* count, size_t* capacity,
   return 0;
 }
 
-static void params_destroy(char** params, size_t count) {
+static void params_destroy(char **params, size_t count) {
   for (size_t p = 0; p < count; ++p)
     free(params[p]);
   free(params);
@@ -100,10 +100,10 @@ static void params_destroy(char** params, size_t count) {
  * `*i` the index just past the ')'.  Returns 0, a positive status after a
  * located diagnostic, -1 when out of memory.
  */
-static int parse_parameters(Source* source, Token** toks, size_t end,
-  size_t* i, char*** params_out, size_t* param_count_out,
-  int* variadic_out) {
-  char** params = NULL;
+static int parse_parameters(Source *source, Token **toks, size_t end, size_t *i,
+                            char ***params_out, size_t *param_count_out,
+                            int *variadic_out) {
+  char **params = NULL;
   size_t count = 0;
   size_t capacity = 0;
   int status = 0;
@@ -113,34 +113,35 @@ static int parse_parameters(Source* source, Token** toks, size_t end,
   *i += 1;
 
   /* the empty parameter list (6.10.3p10: F() takes no arguments) */
-  if (*i < end && toks[*i]->kind == TOKEN_PP_PUNCTUATOR
-    && !strcmp(toks[*i]->spelling, ")")) {
+  if (*i < end && toks[*i]->kind == TOKEN_PP_PUNCTUATOR &&
+      !strcmp(toks[*i]->spelling, ")")) {
     *i += 1;
     *params_out = NULL;
     *param_count_out = 0;
-    if (variadic_out) *variadic_out = 0;
+    if (variadic_out)
+      *variadic_out = 0;
     return 0;
   }
 
   for (;;) {
     if (*i >= end) {
       status = pp_located_error(source, toks[*i - 1],
-        "missing ')' in macro parameter list");
+                                "missing ')' in macro parameter list");
       goto done;
     }
-    const Token* tok = toks[*i];
+    const Token *tok = toks[*i];
     if (tok->kind == TOKEN_PP_PUNCTUATOR && !strcmp(tok->spelling, "...")) {
       variadic = 1;
       *i += 1;
       if (*i >= end) {
         status = pp_located_error(source, tok,
-          "missing ')' in macro parameter list");
+                                  "missing ')' in macro parameter list");
         goto done;
       }
-      if (!(toks[*i]->kind == TOKEN_PP_PUNCTUATOR
-        && !strcmp(toks[*i]->spelling, ")"))) {
+      if (!(toks[*i]->kind == TOKEN_PP_PUNCTUATOR &&
+            !strcmp(toks[*i]->spelling, ")"))) {
         status = pp_located_error(source, toks[*i],
-          "expected ')' in macro parameter list");
+                                  "expected ')' in macro parameter list");
         goto done;
       }
       *i += 1;
@@ -163,21 +164,21 @@ static int parse_parameters(Source* source, Token** toks, size_t end,
 
     if (*i >= end) {
       status = pp_located_error(source, toks[*i - 1],
-        "missing ')' in macro parameter list");
+                                "missing ')' in macro parameter list");
       goto done;
     }
-    if (toks[*i]->kind == TOKEN_PP_PUNCTUATOR
-      && !strcmp(toks[*i]->spelling, ")")) {
+    if (toks[*i]->kind == TOKEN_PP_PUNCTUATOR &&
+        !strcmp(toks[*i]->spelling, ")")) {
       *i += 1;
       break;
     }
-    if (toks[*i]->kind == TOKEN_PP_PUNCTUATOR
-      && !strcmp(toks[*i]->spelling, ",")) {
+    if (toks[*i]->kind == TOKEN_PP_PUNCTUATOR &&
+        !strcmp(toks[*i]->spelling, ",")) {
       *i += 1;
       continue;
     }
     status = pp_located_error(source, toks[*i],
-      "expected ',' in macro parameter list");
+                              "expected ',' in macro parameter list");
     goto done;
   }
 
@@ -188,7 +189,8 @@ done:
   }
   *params_out = params;
   *param_count_out = count;
-  if (variadic_out) *variadic_out = variadic;
+  if (variadic_out)
+    *variadic_out = variadic;
   return 0;
 }
 
@@ -197,20 +199,21 @@ done:
  * # must stringize a parameter (6.10.3.2p1) and ## must sit between two
  * tokens (6.10.3.3p1).  Returns 0, a positive status, never -1.
  */
-static int check_replacement(Source* source, char* const* params,
-  size_t param_count, int is_variadic, Token** toks, size_t count) {
+static int check_replacement(Source *source, char *const *params,
+                             size_t param_count, int is_variadic, Token **toks,
+                             size_t count) {
   for (size_t k = 0; k < count; ++k) {
-    const Token* t = toks[k];
+    const Token *t = toks[k];
     if (pp_is_hash_token(t)) {
       if (k + 1 >= count ||
           !is_parameter_name(params, param_count, is_variadic, toks[k + 1]))
         return pp_located_error(source, t,
-          "'#' is not followed by a macro parameter");
+                                "'#' is not followed by a macro parameter");
       continue;
     }
     if (pp_is_paste_token(t) && (k == 0 || k + 1 >= count))
       return pp_located_error(source, t,
-        "## at the start or end of a replacement list");
+                              "## at the start or end of a replacement list");
   }
   return 0;
 }
@@ -220,47 +223,47 @@ static int check_replacement(Source* source, char* const* params,
  * (6.10.3p9), object-like otherwise.  A redefinition must repeat the
  * parameter list and the replacement exactly (6.10.3p2).
  */
-static int handle_define(Lexer* lexer, Source* source, Token** toks,
-  size_t end, const Token* name, size_t i) {
+static int handle_define(Lexer *lexer, Source *source, Token **toks, size_t end,
+                         const Token *name, size_t i) {
   if (i < end && pp_is_lparen_token(toks[i]) && !toks[i]->leading_space) {
-    char** params = NULL;
+    char **params = NULL;
     size_t param_count = 0;
     int variadic = 0;
-    int status = parse_parameters(source, toks, end, &i, &params,
-      &param_count, &variadic);
+    int status = parse_parameters(source, toks, end, &i, &params, &param_count,
+                                  &variadic);
     if (status != 0)
       return status;
 
     size_t count = end - i;
-    status = check_replacement(source, params, param_count, variadic,
-      toks + i, count);
+    status = check_replacement(source, params, param_count, variadic, toks + i,
+                               count);
     if (status != 0) {
       params_destroy(params, param_count);
       return status;
     }
 
-    Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
+    Macro *existing = macro_table_find(lexer->pp_macros, name->spelling);
     if (existing) {
-      if (!same_definition(existing, 1, params, param_count, variadic,
-            toks + i, count)) {
+      if (!same_definition(existing, 1, params, param_count, variadic, toks + i,
+                           count)) {
         params_destroy(params, param_count);
-        return pp_located_error(source, name,
-          "macro redefined with a different replacement list");
+        return pp_located_error(
+            source, name, "macro redefined with a different replacement list");
       }
       params_destroy(params, param_count);
       return 0;
     }
 
-    Macro* macro = macro_create_function(name->spelling, params, param_count,
-      variadic, toks + i, count);
+    Macro *macro = macro_create_function(name->spelling, params, param_count,
+                                         variadic, toks + i, count);
     params_destroy(params, param_count);
     if (!macro)
       return pp_located_error(source, name,
-        "out of memory while defining a macro");
+                              "out of memory while defining a macro");
     if (macro_table_insert(lexer->pp_macros, macro) != 0) {
       macro_destroy(macro);
       return pp_located_error(source, name,
-        "out of memory while defining a macro");
+                              "out of memory while defining a macro");
     }
     return 0;
   }
@@ -271,20 +274,22 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
   for (size_t k = 0; k < count; ++k)
     if (pp_is_paste_token(toks[i + k]) && (k == 0 || k + 1 >= count))
       return pp_located_error(source, toks[i + k],
-        "## at the start or end of a replacement list");
-  Macro* existing = macro_table_find(lexer->pp_macros, name->spelling);
+                              "## at the start or end of a replacement list");
+  Macro *existing = macro_table_find(lexer->pp_macros, name->spelling);
   if (existing) {
     if (!same_definition(existing, 0, NULL, 0, 0, toks + i, count))
-      return pp_located_error(source, name,
-        "macro redefined with a different replacement list");
+      return pp_located_error(
+          source, name, "macro redefined with a different replacement list");
     return 0;
   }
-  Macro* macro = macro_create_object(name->spelling, toks + i, count);
+  Macro *macro = macro_create_object(name->spelling, toks + i, count);
   if (!macro)
-    return pp_located_error(source, name, "out of memory while defining a macro");
+    return pp_located_error(source, name,
+                            "out of memory while defining a macro");
   if (macro_table_insert(lexer->pp_macros, macro) != 0) {
     macro_destroy(macro);
-    return pp_located_error(source, name, "out of memory while defining a macro");
+    return pp_located_error(source, name,
+                            "out of memory while defining a macro");
   }
   return 0;
 }
@@ -294,11 +299,11 @@ static int handle_define(Lexer* lexer, Source* source, Token** toks,
 #define COND_MAX 64
 
 typedef struct {
-  bool dead;            /* the enclosing group was skipped when this opened */
-  bool taken;           /* an arm of this group has already been active */
-  bool in_else;         /* #else was seen for this group */
-  bool active;          /* the tokens of this arm are kept */
-  const Token* opener;  /* the #if/#ifdef/#ifndef token, for diagnostics */
+  bool dead;           /* the enclosing group was skipped when this opened */
+  bool taken;          /* an arm of this group has already been active */
+  bool in_else;        /* #else was seen for this group */
+  bool active;         /* the tokens of this arm are kept */
+  const Token *opener; /* the #if/#ifdef/#ifndef token, for diagnostics */
 } CondLevel;
 
 static CondLevel cond_stack[COND_MAX];
@@ -308,31 +313,26 @@ static size_t cond_depth = 0;
    and `line_name`; the drivers apply the delta while copying, and a
    Source owns its rename, freed in source_destroy */
 
-void conditional_reset(void) {
-  cond_depth = 0;
-}
+void conditional_reset(void) { cond_depth = 0; }
 
 bool conditional_active(void) {
   return cond_depth == 0 || cond_stack[cond_depth - 1].active;
 }
 
-size_t conditional_depth(void) {
-  return cond_depth;
-}
+size_t conditional_depth(void) { return cond_depth; }
 
 /* report every group opened at or above `base` as unterminated; the
    include driver checks the balance of one header this way */
-int conditional_balance(Source* source, size_t base) {
+int conditional_balance(Source *source, size_t base) {
   if (cond_depth <= base)
     return 0;
-  const Token* opener = cond_stack[cond_depth - 1].opener;
+  const Token *opener = cond_stack[cond_depth - 1].opener;
   char message[48];
-  snprintf(message, sizeof message, "unterminated #%s group",
-    opener->spelling);
+  snprintf(message, sizeof message, "unterminated #%s group", opener->spelling);
   return pp_located_error(source, opener, message);
 }
 
-int conditional_finish(Source* source) {
+int conditional_finish(Source *source) {
   return conditional_balance(source, 0);
 }
 
@@ -342,9 +342,10 @@ int conditional_finish(Source* source) {
  * expression occupies toks[expr..end).  Returns 0 with *result set, a
  * positive status after a located diagnostic, -1 when out of memory.
  */
-static int eval_condition(Lexer* lexer, Source* source, Token** toks,
-  size_t expr, size_t end, const Token* directive, long* result) {
-  PpTokenList expanded = { NULL, 0, 0 };
+static int eval_condition(Lexer *lexer, Source *source, Token **toks,
+                          size_t expr, size_t end, const Token *directive,
+                          long *result) {
+  PpTokenList expanded = {NULL, 0, 0};
   Token **filtered = NULL;
   Token *synthetic = NULL;
   size_t filtered_count = 0;
@@ -363,10 +364,10 @@ static int eval_condition(Lexer* lexer, Source* source, Token** toks,
   }
 
   for (size_t i = expr; i < total;) {
-    const Token* tok = toks[i];
+    const Token *tok = toks[i];
     if (i < end && tok->kind == TOKEN_PP_IDENTIFIER &&
         !strcmp(tok->spelling, "defined")) {
-      const Token* operand = NULL;
+      const Token *operand = NULL;
       size_t step = 1;
       if (i + 1 < end && toks[i + 1]->kind == TOKEN_PP_IDENTIFIER) {
         operand = toks[i + 1];
@@ -378,7 +379,7 @@ static int eval_condition(Lexer* lexer, Source* source, Token** toks,
         step = 4;
       } else {
         status = pp_located_error(source, tok,
-          "operator 'defined' requires an identifier");
+                                  "operator 'defined' requires an identifier");
         goto done;
       }
       {
@@ -388,8 +389,10 @@ static int eval_condition(Lexer* lexer, Source* source, Token** toks,
         syn->cclass = TOKEN_CLASS_NUMBER;
         syn->is_keyword = false;
         syn->spelling = (char *)((macro_table_find(lexer->pp_macros,
-          operand->spelling) != NULL ||
-          pp_is_predefined_name(operand->spelling)) ? "1" : "0");
+                                                   operand->spelling) != NULL ||
+                                  pp_is_predefined_name(operand->spelling))
+                                     ? "1"
+                                     : "0");
         filtered[filtered_count++] = syn;
       }
       i += step;
@@ -400,8 +403,8 @@ static int eval_condition(Lexer* lexer, Source* source, Token** toks,
 
   {
     size_t next = 0;
-    int expanded_status = expand_range(lexer, filtered, 0, filtered_count,
-      NULL, &expanded, &next, 0, NULL);
+    int expanded_status = expand_range(lexer, filtered, 0, filtered_count, NULL,
+                                       &expanded, &next, 0, NULL);
     if (expanded_status != 0) {
       status = expanded_status;
       goto done;
@@ -410,12 +413,12 @@ static int eval_condition(Lexer* lexer, Source* source, Token** toks,
 
   {
     size_t eval_count = expanded.count;
-    while (eval_count && expanded.items[eval_count - 1]->kind
-      == TOKEN_PP_NEWLINE)
+    while (eval_count &&
+           expanded.items[eval_count - 1]->kind == TOKEN_PP_NEWLINE)
       --eval_count;
     if (eval_count == 0) {
-      status = pp_located_error(source, directive,
-        "missing controlling expression");
+      status =
+          pp_located_error(source, directive, "missing controlling expression");
       goto done;
     }
     status = ppexpr_eval(lexer, expanded.items, eval_count, result);
@@ -433,17 +436,17 @@ done:
  * groups so the nesting stays balanced (6.10.1p6); inside a dead group
  * only the nesting is tracked and no controlling expression is evaluated.
  */
-static int conditional_process(Lexer* lexer, Source* source, Token** toks,
-  size_t end, size_t name_index) {
-  const Token* directive = toks[name_index];
-  const char* name = directive->spelling;
+static int conditional_process(Lexer *lexer, Source *source, Token **toks,
+                               size_t end, size_t name_index) {
+  const Token *directive = toks[name_index];
+  const char *name = directive->spelling;
 
   if (!strcmp(name, "endif")) {
     if (cond_depth == 0)
       return pp_located_error(source, directive, "#endif without #if");
     if (name_index + 1 < end)
       return pp_located_error(source, toks[name_index + 1],
-        "extra tokens after #endif");
+                              "extra tokens after #endif");
     --cond_depth;
     return 0;
   }
@@ -451,12 +454,12 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
   if (!strcmp(name, "else")) {
     if (cond_depth == 0)
       return pp_located_error(source, directive, "#else without #if");
-    CondLevel* level = &cond_stack[cond_depth - 1];
+    CondLevel *level = &cond_stack[cond_depth - 1];
     if (level->in_else)
       return pp_located_error(source, directive, "duplicate #else");
     if (name_index + 1 < end)
       return pp_located_error(source, toks[name_index + 1],
-        "extra tokens after #else");
+                              "extra tokens after #else");
     level->in_else = true;
     level->active = !level->dead && !level->taken;
     level->taken = true;
@@ -466,7 +469,7 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
   if (!strcmp(name, "elif")) {
     if (cond_depth == 0)
       return pp_located_error(source, directive, "#elif without #if");
-    CondLevel* level = &cond_stack[cond_depth - 1];
+    CondLevel *level = &cond_stack[cond_depth - 1];
     if (level->in_else)
       return pp_located_error(source, directive, "#elif after #else");
     /* once an arm was taken, or the group is dead, the rest is skipped
@@ -477,7 +480,7 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
     }
     long result = 0;
     int status = eval_condition(lexer, source, toks, name_index + 1, end,
-      directive, &result);
+                                directive, &result);
     if (status != 0)
       return status;
     level->active = result != 0;
@@ -488,8 +491,7 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
 
   /* #if / #ifdef / #ifndef */
   if (cond_depth == COND_MAX)
-    return pp_located_error(source, directive,
-      "conditional nesting too deep");
+    return pp_located_error(source, directive, "conditional nesting too deep");
   bool dead = cond_depth > 0 && !cond_stack[cond_depth - 1].active;
 
   /* a group inside a skipped one is not evaluated at all: only its
@@ -499,24 +501,25 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
     if (!strcmp(name, "if")) {
       long result = 0;
       int status = eval_condition(lexer, source, toks, name_index + 1, end,
-        directive, &result);
+                                  directive, &result);
       if (status != 0)
         return status;
       condition = result != 0;
     } else {
       if (name_index + 1 >= end)
         return pp_located_error(source, directive, "missing macro name");
-      const Token* operand = toks[name_index + 1];
+      const Token *operand = toks[name_index + 1];
       if (operand->kind != TOKEN_PP_IDENTIFIER)
         return pp_located_error(source, operand, "invalid macro name");
       /* a predefined name has no table entry but counts as defined */
-      bool defined = macro_table_find(lexer->pp_macros, operand->spelling)
-        != NULL || pp_is_predefined_name(operand->spelling);
+      bool defined =
+          macro_table_find(lexer->pp_macros, operand->spelling) != NULL ||
+          pp_is_predefined_name(operand->spelling);
       condition = !strcmp(name, "ifdef") ? defined : !defined;
     }
   }
 
-  CondLevel* level = &cond_stack[cond_depth++];
+  CondLevel *level = &cond_stack[cond_depth++];
   level->dead = dead;
   level->active = !dead && condition;
   level->taken = level->active;
@@ -528,16 +531,14 @@ static int conditional_process(Lexer* lexer, Source* source, Token** toks,
 /*
  * #error (6.10.4p3): the operand spellings are the diagnostic.
  */
-static int handle_error(Source* source, Token** toks, size_t end,
-  size_t i) {
-  const Token* at = toks[i - 1];
+static int handle_error(Source *source, Token **toks, size_t end, size_t i) {
+  const Token *at = toks[i - 1];
   size_t size = sizeof "#error";
   for (size_t k = i; k < end; ++k)
     size += strlen(toks[k]->spelling) + 1;
-  char* message = malloc(size);
+  char *message = malloc(size);
   if (!message)
-    return pp_located_error(source, at,
-      "out of memory while handling #error");
+    return pp_located_error(source, at, "out of memory while handling #error");
   size_t used = 0;
   for (size_t k = i; k < end; ++k) {
     if (used)
@@ -564,22 +565,20 @@ static int handle_error(Source* source, Token** toks, size_t end,
  * The Source `path` stays the borrowed opening name and is never
  * renamed, so other sources and #include resolution keep valid storage.
  */
-static int handle_line(Lexer* lexer, Source* source, Token** toks,
-  size_t end, size_t i) {
+static int handle_line(Lexer *lexer, Source *source, Token **toks, size_t end,
+                       size_t i) {
   if (i >= end)
     return pp_located_error(source, toks[i - 1],
-      "missing line number in #line");
+                            "missing line number in #line");
 
-  const Token* digits = toks[i];
+  const Token *digits = toks[i];
   if (digits->kind != TOKEN_PP_NUMBER)
     return pp_located_error(source, digits, "invalid line number in #line");
   unsigned long value = 0;
-  for (const char* p = digits->spelling; *p; ++p) {
-    if (*p < '0' || *p > '9'
-      || value > ((unsigned long)2147483647 - (unsigned long)(*p - '0'))
-        / 10)
-      return pp_located_error(source, digits,
-        "invalid line number in #line");
+  for (const char *p = digits->spelling; *p; ++p) {
+    if (*p < '0' || *p > '9' ||
+        value > ((unsigned long)2147483647 - (unsigned long)(*p - '0')) / 10)
+      return pp_located_error(source, digits, "invalid line number in #line");
     value = value * 10 + (unsigned long)(*p - '0');
   }
   if (value == 0)
@@ -587,20 +586,20 @@ static int handle_line(Lexer* lexer, Source* source, Token** toks,
   ++i;
 
   if (i < end) {
-    const Token* file = toks[i];
+    const Token *file = toks[i];
     if (file->kind != TOKEN_PP_STRING)
       return pp_located_error(source, file, "extra tokens in #line");
     ++i;
     if (i < end)
       return pp_located_error(source, toks[i], "extra tokens in #line");
-    const char* spelling = file->spelling;
+    const char *spelling = file->spelling;
     size_t length = strlen(spelling);
     if (length < 2 || spelling[0] != '"' || spelling[length - 1] != '"')
       return pp_located_error(source, file, "invalid file name in #line");
-    char* copy = malloc(length - 1);
+    char *copy = malloc(length - 1);
     if (!copy)
       return pp_located_error(source, file,
-        "out of memory while handling #line");
+                              "out of memory while handling #line");
     memcpy(copy, spelling + 1, length - 2);
     copy[length - 2] = '\0';
     free(source->line_name);
@@ -610,69 +609,90 @@ static int handle_line(Lexer* lexer, Source* source, Token** toks,
   /* the logical line after the directive reports `value`; the newline
      token of the directive line starts on its last physical line (its
      end already spills onto the following line) */
-  int following = (end < lexer->pp_count)
-    ? (int)toks[end]->line + 1
-    : (int)toks[end - 1]->end_line + 1;
+  int following = (end < lexer->pp_count) ? (int)toks[end]->line + 1
+                                          : (int)toks[end - 1]->end_line + 1;
   source->line_delta = (int)value - following;
   return 0;
 }
 
 /* the predefined names are reserved (6.10.8p3); Task 3 registers them,
    and defined/#ifdef/#ifndef must see them as defined too */
-bool pp_is_predefined_name(const char* name) {
-  static const char* const names[] = {
-    "__LINE__", "__FILE__", "__DATE__", "__TIME__",
-    "__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__",
-    "__PTRDIFF_TYPE__",
-    "__x86_64__", "__x86_64", "__amd64__", "__amd64",
-    "__linux__", "__linux", "__unix__", "__unix", "__ELF__",
-    "__LP64__", "_LP64",
-    "__ATOMIC_RELAXED", "__ATOMIC_CONSUME", "__ATOMIC_ACQUIRE",
-    "__ATOMIC_RELEASE", "__ATOMIC_ACQ_REL", "__ATOMIC_SEQ_CST",
-    "__GCC_ATOMIC_BOOL_LOCK_FREE", "__GCC_ATOMIC_CHAR_LOCK_FREE",
-    "__GCC_ATOMIC_CHAR16_T_LOCK_FREE", "__GCC_ATOMIC_CHAR32_T_LOCK_FREE",
-    "__GCC_ATOMIC_WCHAR_T_LOCK_FREE", "__GCC_ATOMIC_SHORT_LOCK_FREE",
-    "__GCC_ATOMIC_INT_LOCK_FREE", "__GCC_ATOMIC_LONG_LOCK_FREE",
-    "__GCC_ATOMIC_LLONG_LOCK_FREE", "__GCC_ATOMIC_POINTER_LOCK_FREE",
-    "__GCC_ATOMIC_TEST_AND_SET_TRUEVAL",
-    "__FLT_RADIX__",
-    "__FLT_MANT_DIG__",
-    "__FLT_DIG__",
-    "__FLT_MAX_EXP__",
-    "__FLT_MAX_10_EXP__",
-    "__DBL_MANT_DIG__",
-    "__DBL_DIG__",
-    "__DBL_MAX_EXP__",
-    "__DBL_MAX_10_EXP__",
-    "__LDBL_MANT_DIG__",
-    "__LDBL_DIG__",
-    "__LDBL_MAX_EXP__",
-    "__LDBL_MAX_10_EXP__",
-    "__CHAR_BIT__",
-    "__SCHAR_MAX__",
-    "__SHRT_MAX__",
-    "__INT_MAX__",
-    "__LONG_MAX__",
-    "__SIZEOF_SHORT__",
-    "__SIZEOF_INT__",
-    "__SIZEOF_LONG__",
-    "__SIZEOF_LONG_LONG__",
-    "__SIZEOF_POINTER__",
-    "__SIZEOF_FLOAT__",
-    "__SIZEOF_DOUBLE__",
-    "__SIZEOF_LONG_DOUBLE__",
-    "__SIZEOF_SIZE_T__",
-    "__SIZEOF_PTRDIFF_T__",
-    "__SIZEOF_WCHAR_T__",
-    "__FLT_MAX__",
-    "__FLT_MIN__",
-    "__FLT_EPSILON__",
-    "__DBL_MAX__",
-    "__DBL_MIN__",
-    "__DBL_EPSILON__",
-    "__LDBL_MAX__",
-    "__LDBL_MIN__",
-    "__LDBL_EPSILON__",
+bool pp_is_predefined_name(const char *name) {
+  static const char *const names[] = {
+      "__LINE__",
+      "__FILE__",
+      "__DATE__",
+      "__TIME__",
+      "__STDC__",
+      "__STDC_VERSION__",
+      "__STDC_HOSTED__",
+      "__PTRDIFF_TYPE__",
+      "__x86_64__",
+      "__x86_64",
+      "__amd64__",
+      "__amd64",
+      "__linux__",
+      "__linux",
+      "__unix__",
+      "__unix",
+      "__ELF__",
+      "__LP64__",
+      "_LP64",
+      "__ATOMIC_RELAXED",
+      "__ATOMIC_CONSUME",
+      "__ATOMIC_ACQUIRE",
+      "__ATOMIC_RELEASE",
+      "__ATOMIC_ACQ_REL",
+      "__ATOMIC_SEQ_CST",
+      "__GCC_ATOMIC_BOOL_LOCK_FREE",
+      "__GCC_ATOMIC_CHAR_LOCK_FREE",
+      "__GCC_ATOMIC_CHAR16_T_LOCK_FREE",
+      "__GCC_ATOMIC_CHAR32_T_LOCK_FREE",
+      "__GCC_ATOMIC_WCHAR_T_LOCK_FREE",
+      "__GCC_ATOMIC_SHORT_LOCK_FREE",
+      "__GCC_ATOMIC_INT_LOCK_FREE",
+      "__GCC_ATOMIC_LONG_LOCK_FREE",
+      "__GCC_ATOMIC_LLONG_LOCK_FREE",
+      "__GCC_ATOMIC_POINTER_LOCK_FREE",
+      "__GCC_ATOMIC_TEST_AND_SET_TRUEVAL",
+      "__FLT_RADIX__",
+      "__FLT_MANT_DIG__",
+      "__FLT_DIG__",
+      "__FLT_MAX_EXP__",
+      "__FLT_MAX_10_EXP__",
+      "__DBL_MANT_DIG__",
+      "__DBL_DIG__",
+      "__DBL_MAX_EXP__",
+      "__DBL_MAX_10_EXP__",
+      "__LDBL_MANT_DIG__",
+      "__LDBL_DIG__",
+      "__LDBL_MAX_EXP__",
+      "__LDBL_MAX_10_EXP__",
+      "__CHAR_BIT__",
+      "__SCHAR_MAX__",
+      "__SHRT_MAX__",
+      "__INT_MAX__",
+      "__LONG_MAX__",
+      "__SIZEOF_SHORT__",
+      "__SIZEOF_INT__",
+      "__SIZEOF_LONG__",
+      "__SIZEOF_LONG_LONG__",
+      "__SIZEOF_POINTER__",
+      "__SIZEOF_FLOAT__",
+      "__SIZEOF_DOUBLE__",
+      "__SIZEOF_LONG_DOUBLE__",
+      "__SIZEOF_SIZE_T__",
+      "__SIZEOF_PTRDIFF_T__",
+      "__SIZEOF_WCHAR_T__",
+      "__FLT_MAX__",
+      "__FLT_MIN__",
+      "__FLT_EPSILON__",
+      "__DBL_MAX__",
+      "__DBL_MIN__",
+      "__DBL_EPSILON__",
+      "__LDBL_MAX__",
+      "__LDBL_MIN__",
+      "__LDBL_EPSILON__",
   };
   for (size_t k = 0; k < sizeof names / sizeof names[0]; ++k)
     if (!strcmp(names[k], name))
@@ -680,10 +700,10 @@ bool pp_is_predefined_name(const char* name) {
   return false;
 }
 
-static bool is_conditional_name(const char* name) {
-  return !strcmp(name, "if") || !strcmp(name, "ifdef")
-    || !strcmp(name, "ifndef") || !strcmp(name, "elif")
-    || !strcmp(name, "else") || !strcmp(name, "endif");
+static bool is_conditional_name(const char *name) {
+  return !strcmp(name, "if") || !strcmp(name, "ifdef") ||
+         !strcmp(name, "ifndef") || !strcmp(name, "elif") ||
+         !strcmp(name, "else") || !strcmp(name, "endif");
 }
 
 /*
@@ -694,14 +714,14 @@ static bool is_conditional_name(const char* name) {
  * newline of the directive line is marked with the header Source so the
  * splice pass (include.c) finds its place in the enclosing stream.
  */
-static int handle_include(Lexer* lexer, Source* source, Token** toks,
-  size_t end, size_t i) {
-  const Token* directive = toks[i - 1];
+static int handle_include(Lexer *lexer, Source *source, Token **toks,
+                          size_t end, size_t i) {
+  const Token *directive = toks[i - 1];
   if (i >= end)
     return pp_located_error(source, directive, "missing include file name");
 
-  const Token* operand = toks[i];
-  char* filename;
+  const Token *operand = toks[i];
+  char *filename;
   int angled = 0;
 
   if (operand->kind == TOKEN_PP_PUNCTUATOR && !strcmp(operand->spelling, "<")) {
@@ -717,11 +737,11 @@ static int handle_include(Lexer* lexer, Source* source, Token** toks,
       return pp_located_error(source, operand, "invalid include operand");
     if (k + 1 < end)
       return pp_located_error(source, toks[k + 1],
-        "extra tokens after #include");
+                              "extra tokens after #include");
     filename = malloc(total);
     if (!filename)
       return pp_located_error(source, directive,
-        "out of memory while including");
+                              "out of memory while including");
     filename[0] = '\0';
     for (size_t j = i + 1; j < k; j++)
       strcat(filename, toks[j]->spelling);
@@ -731,16 +751,16 @@ static int handle_include(Lexer* lexer, Source* source, Token** toks,
       return pp_located_error(source, directive, "invalid include operand");
     if (i + 1 < end)
       return pp_located_error(source, toks[i + 1],
-        "extra tokens after #include");
+                              "extra tokens after #include");
 
-    const char* s = operand->spelling;
+    const char *s = operand->spelling;
     size_t n = strlen(s);
     if (n < 2)
       return pp_located_error(source, operand, "invalid include operand");
     filename = malloc(n - 1);
     if (!filename)
       return pp_located_error(source, directive,
-        "out of memory while including");
+                              "out of memory while including");
     memcpy(filename, s + 1, n - 2);
     filename[n - 2] = '\0';
   }
@@ -756,15 +776,15 @@ static int handle_include(Lexer* lexer, Source* source, Token** toks,
   return 0;
 }
 
-int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
-  size_t end) {
+int directive_handle(Lexer *lexer, Source *source, Token **toks, size_t begin,
+                     size_t end) {
   size_t i = begin + 1;
   if (i >= end)
     return 0; /* the null directive (6.10.7) */
 
-  const Token* directive = toks[i];
-  const char* name = directive->kind == TOKEN_PP_IDENTIFIER
-    ? directive->spelling : NULL;
+  const Token *directive = toks[i];
+  const char *name =
+      directive->kind == TOKEN_PP_IDENTIFIER ? directive->spelling : NULL;
 
   /* conditionals are processed even inside skipped groups (6.10.1p6) */
   if (name && is_conditional_name(name))
@@ -793,7 +813,7 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
   ++i;
   if (i >= end)
     return pp_located_error(source, directive, "missing macro name");
-  const Token* subject = toks[i];
+  const Token *subject = toks[i];
   if (subject->kind != TOKEN_PP_IDENTIFIER)
     return pp_located_error(source, subject, "invalid macro name");
   ++i;
@@ -801,7 +821,7 @@ int directive_handle(Lexer* lexer, Source* source, Token** toks, size_t begin,
   /* the predefined names cannot be redefined or undefined (6.10.8p3) */
   if (pp_is_predefined_name(subject->spelling))
     return pp_located_error(source, subject,
-      "cannot define or undef a predefined macro");
+                            "cannot define or undef a predefined macro");
 
   if (!defining) {
     macro_table_remove(lexer->pp_macros, subject->spelling);

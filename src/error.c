@@ -11,7 +11,7 @@
 
 /* the name diagnostics report for a Source: a #line rename (6.10.4p3)
    is the presumed file, otherwise the opening name is kept */
-static const char* source_report_path(const Source* source) {
+static const char *source_report_path(const Source *source) {
   if (!source)
     return "<unknown>";
   if (source->line_name)
@@ -27,21 +27,13 @@ static bool g_render = false;
 /* auto: color only on a terminal; overrides let the driver select */
 static QccErrorColor g_color_mode = QCC_ERROR_COLOR_AUTO;
 
-void qcc_error_render(bool enable) {
-  g_render = enable;
-}
+void qcc_error_render(bool enable) { g_render = enable; }
 
-bool qcc_error_render_enabled(void) {
-  return g_render;
-}
+bool qcc_error_render_enabled(void) { return g_render; }
 
-void qcc_error_set_color_mode(QccErrorColor mode) {
-  g_color_mode = mode;
-}
+void qcc_error_set_color_mode(QccErrorColor mode) { g_color_mode = mode; }
 
-QccErrorColor qcc_error_color_mode(void) {
-  return g_color_mode;
-}
+QccErrorColor qcc_error_color_mode(void) { return g_color_mode; }
 
 /* tab stop width used when measuring and echoing source lines */
 #define RENDER_TAB_WIDTH 8
@@ -54,7 +46,7 @@ QccErrorColor qcc_error_color_mode(void) {
  * override the environment and terminal detection.
  */
 static bool render_color(void) {
-  const char* term;
+  const char *term;
 
   if (!g_render || g_color_mode == QCC_ERROR_COLOR_NEVER)
     return false;
@@ -73,7 +65,7 @@ static bool render_color(void) {
  * column `base` (0-based, from the line start).  A tab advances to the next
  * tab stop; every other byte, control characters included, counts as one.
  */
-static int render_width(const char* text, int base, int count) {
+static int render_width(const char *text, int base, int count) {
   int width = 0;
   int i;
 
@@ -90,7 +82,7 @@ static int render_width(const char* text, int base, int count) {
  * Write `count` bytes of a source line to stderr, expanding tabs and
  * replacing control characters with '?' so the caret line stays aligned.
  */
-static void render_line_bytes(const char* text, int count) {
+static void render_line_bytes(const char *text, int count) {
   int column = 0;
   int i;
 
@@ -117,11 +109,11 @@ static void render_line_bytes(const char* text, int count) {
  * Locate the text of 1-based `line` in `contents`.  Returns the length of
  * the line excluding its terminator, or -1 when the line does not exist.
  */
-static long render_find_line(const char* contents, size_t size, int line,
-                             const char** text) {
+static long render_find_line(const char *contents, size_t size, int line,
+                             const char **text) {
   size_t offset = 0;
   long seen = 0;
-  const char* newline;
+  const char *newline;
 
   if (line < 1)
     return -1;
@@ -143,11 +135,11 @@ static long render_find_line(const char* contents, size_t size, int line,
  * Read a whole file for rendering when no in-memory text is available.
  * Returns malloc'd NUL-terminated contents and sets *size, or NULL.
  */
-static char* render_read_file(const char* path, size_t* size) {
-  FILE* file;
+static char *render_read_file(const char *path, size_t *size) {
+  FILE *file;
   struct stat info;
   long length;
-  char* contents;
+  char *contents;
 
   *size = 0;
   file = fopen(path, "rb");
@@ -183,7 +175,7 @@ static char* render_read_file(const char* path, size_t* size) {
  * #line rename shifts the reported line but not the physical span; accept
  * the token only when its physical line maps back to the reported line.
  */
-static int render_token_span(Source* source, const Token* token, int line) {
+static int render_token_span(Source *source, const Token *token, int line) {
   int span_line = 1;
   int span_column = 1;
   long long expected;
@@ -209,10 +201,10 @@ static int render_token_span(Source* source, const Token* token, int line) {
  * position that cannot be rendered degrades to printing nothing at all,
  * leaving the diagnostic's single line unchanged.
  */
-static void render_context(Source* source, const char* path, int line,
+static void render_context(Source *source, const char *path, int line,
                            int column, int span) {
-  const char* line_text = NULL;
-  char* heap = NULL;
+  const char *line_text = NULL;
+  char *heap = NULL;
   size_t size = 0;
   long length = -1;
   bool color;
@@ -275,8 +267,8 @@ done:
 }
 
 /* the single-diagnostic path: one header line, then optional rendering */
-static int error_emit(Source* source, const char* path, int line, int column,
-                      int span, const char* fmt, va_list args) {
+static int error_emit(Source *source, const char *path, int line, int column,
+                      int span, const char *fmt, va_list args) {
   fprintf(stderr, "%s:%d:%d: error: ", path ? path : "<unknown>", line, column);
   vfprintf(stderr, fmt, args);
   fputc('\n', stderr);
@@ -285,7 +277,7 @@ static int error_emit(Source* source, const char* path, int line, int column,
   return 1;
 }
 
-int qcc_error_at(const char* path, int line, int column, const char* fmt, ...) {
+int qcc_error_at(const char *path, int line, int column, const char *fmt, ...) {
   va_list args;
   int status;
 
@@ -295,22 +287,21 @@ int qcc_error_at(const char* path, int line, int column, const char* fmt, ...) {
   return status;
 }
 
-int qcc_error_source(Source* source, int line, int column,
-                     const char* fmt, ...) {
+int qcc_error_source(Source *source, int line, int column, const char *fmt,
+                     ...) {
   va_list args;
   int status;
 
   va_start(args, fmt);
-  status = error_emit(source, QCC_ERROR_PATH(source), line, column, 0, fmt,
-                      args);
+  status =
+      error_emit(source, QCC_ERROR_PATH(source), line, column, 0, fmt, args);
   va_end(args);
   return status;
 }
 
 /* map a physical source line through any active #line adjustment */
-static int source_logical_line(const Source* source, int physical_line) {
-  long long line = (long long)physical_line +
-                   (source ? source->line_delta : 0);
+static int source_logical_line(const Source *source, int physical_line) {
+  long long line = (long long)physical_line + (source ? source->line_delta : 0);
   if (line < INT_MIN || line > INT_MAX)
     return physical_line;
   return (int)line;
@@ -321,7 +312,7 @@ static int source_logical_line(const Source* source, int physical_line) {
  * position is physical, so report it through any #line mapping before
  * sharing the central located-diagnostic path (and its rendering).
  */
-int source_error(Source* source, int line, int column, const char* fmt, ...) {
+int source_error(Source *source, int line, int column, const char *fmt, ...) {
   va_list args;
   int status;
 
@@ -332,7 +323,7 @@ int source_error(Source* source, int line, int column, const char* fmt, ...) {
   return status;
 }
 
-int qcc_error_token(Source* source, const Token* token, const char* fmt, ...) {
+int qcc_error_token(Source *source, const Token *token, const char *fmt, ...) {
   va_list args;
   int status;
   int line = 1;
@@ -349,13 +340,13 @@ int qcc_error_token(Source* source, const Token* token, const char* fmt, ...) {
   }
 
   va_start(args, fmt);
-  status = error_emit(source, QCC_ERROR_PATH(source), line, column, span, fmt,
-                      args);
+  status =
+      error_emit(source, QCC_ERROR_PATH(source), line, column, span, fmt, args);
   va_end(args);
   return status;
 }
 
-void qcc_error_eof_position(Source* source, int* line, int* column) {
+void qcc_error_eof_position(Source *source, int *line, int *column) {
   int at_line = 1;
   int at_column = 1;
 
@@ -369,7 +360,7 @@ void qcc_error_eof_position(Source* source, int* line, int* column) {
   return;
 }
 
-int qcc_error_eof(Source* source, const char* fmt, ...) {
+int qcc_error_eof(Source *source, const char *fmt, ...) {
   va_list args;
   int status;
   int line = 1;
@@ -379,23 +370,23 @@ int qcc_error_eof(Source* source, const char* fmt, ...) {
   line = source_logical_line(source, line);
 
   va_start(args, fmt);
-  status = error_emit(source, QCC_ERROR_PATH(source), line, column, 0, fmt,
-                      args);
+  status =
+      error_emit(source, QCC_ERROR_PATH(source), line, column, 0, fmt, args);
   va_end(args);
   return status;
 }
 
 /* a note is one header line; it never consumes a failure status */
-static int note_emit(const char* path, int line, int column,
-                     const char* fmt, va_list args) {
+static int note_emit(const char *path, int line, int column, const char *fmt,
+                     va_list args) {
   fprintf(stderr, "%s:%d:%d: note: ", path ? path : "<unknown>", line, column);
   vfprintf(stderr, fmt, args);
   fputc('\n', stderr);
   return 1;
 }
 
-int qcc_error_note_at(const char* path, int line, int column,
-                      const char* fmt, ...) {
+int qcc_error_note_at(const char *path, int line, int column, const char *fmt,
+                      ...) {
   va_list args;
   int status;
 
@@ -405,8 +396,8 @@ int qcc_error_note_at(const char* path, int line, int column,
   return status;
 }
 
-int qcc_error_note_source(Source* source, int line, int column,
-                          const char* fmt, ...) {
+int qcc_error_note_source(Source *source, int line, int column, const char *fmt,
+                          ...) {
   va_list args;
   int status;
 
@@ -416,8 +407,8 @@ int qcc_error_note_source(Source* source, int line, int column,
   return status;
 }
 
-int qcc_error_note_token(Source* source, const Token* token,
-                         const char* fmt, ...) {
+int qcc_error_note_token(Source *source, const Token *token, const char *fmt,
+                         ...) {
   va_list args;
   int status;
   int line = 1;

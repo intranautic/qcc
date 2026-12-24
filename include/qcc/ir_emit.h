@@ -1,9 +1,9 @@
 #ifndef QCC_IR_EMIT_H_
 #define QCC_IR_EMIT_H_
 
-#include <stdio.h>
 #include "qcc/llir.h"
 #include "qcc/regalloc.h"
+#include <stdio.h>
 
 /*
  * Translate a validated low-level IR module into QBE IL and write it to out.

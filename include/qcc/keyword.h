@@ -60,8 +60,8 @@ struct keyword {
     KWRD___THREAD,
     KWRD_END
   } kind;
-  const char* str;
+  const char *str;
 };
 
-extern const Keyword* kwrd_map[KWRD_END];
+extern const Keyword *kwrd_map[KWRD_END];
 #endif // KEYWORD_H_

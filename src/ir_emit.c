@@ -162,47 +162,79 @@ static QbeVal qop(QbeModule *qm, QbeFunc *qf, Emit *e, IrValue v) {
 
 static QbeOp binop_of(IrOp op) {
   switch (op) {
-  case IR_ADD: return QBE_ADD;
-  case IR_SUB: return QBE_SUB;
-  case IR_MUL: return QBE_MUL;
-  case IR_DIV: return QBE_DIV;
-  case IR_REM: return QBE_REM;
-  case IR_UDIV: return QBE_UDIV;
-  case IR_UREM: return QBE_UREM;
-  case IR_AND: return QBE_AND;
-  case IR_OR: return QBE_OR;
-  case IR_XOR: return QBE_XOR;
-  case IR_SHL: return QBE_SHL;
-  case IR_SHR: return QBE_SHR;
-  case IR_SAR: return QBE_SAR;
-  default: return QBE_ADD;
+  case IR_ADD:
+    return QBE_ADD;
+  case IR_SUB:
+    return QBE_SUB;
+  case IR_MUL:
+    return QBE_MUL;
+  case IR_DIV:
+    return QBE_DIV;
+  case IR_REM:
+    return QBE_REM;
+  case IR_UDIV:
+    return QBE_UDIV;
+  case IR_UREM:
+    return QBE_UREM;
+  case IR_AND:
+    return QBE_AND;
+  case IR_OR:
+    return QBE_OR;
+  case IR_XOR:
+    return QBE_XOR;
+  case IR_SHL:
+    return QBE_SHL;
+  case IR_SHR:
+    return QBE_SHR;
+  case IR_SAR:
+    return QBE_SAR;
+  default:
+    return QBE_ADD;
   }
 }
 
 static QbeCmp cmp_of(IrOp op, IrType optype) {
   if (optype == IR_S || optype == IR_D) {
     switch (op) {
-    case IR_EQ: return QBE_FEQ;
-    case IR_NE: return QBE_FNE;
-    case IR_LT: return QBE_FLT;
-    case IR_LE: return QBE_FLE;
-    case IR_GT: return QBE_FGT;
-    case IR_GE: return QBE_FGE;
-    default: return QBE_FEQ;
+    case IR_EQ:
+      return QBE_FEQ;
+    case IR_NE:
+      return QBE_FNE;
+    case IR_LT:
+      return QBE_FLT;
+    case IR_LE:
+      return QBE_FLE;
+    case IR_GT:
+      return QBE_FGT;
+    case IR_GE:
+      return QBE_FGE;
+    default:
+      return QBE_FEQ;
     }
   }
   switch (op) {
-  case IR_EQ: return QBE_CEQ;
-  case IR_NE: return QBE_CNE;
-  case IR_LT: return QBE_CSLT;
-  case IR_LE: return QBE_CSLE;
-  case IR_GT: return QBE_CSGT;
-  case IR_GE: return QBE_CSGE;
-  case IR_ULT: return QBE_CULT;
-  case IR_ULE: return QBE_CULE;
-  case IR_UGT: return QBE_CUGT;
-  case IR_UGE: return QBE_CUGE;
-  default: return QBE_CEQ;
+  case IR_EQ:
+    return QBE_CEQ;
+  case IR_NE:
+    return QBE_CNE;
+  case IR_LT:
+    return QBE_CSLT;
+  case IR_LE:
+    return QBE_CSLE;
+  case IR_GT:
+    return QBE_CSGT;
+  case IR_GE:
+    return QBE_CSGE;
+  case IR_ULT:
+    return QBE_CULT;
+  case IR_ULE:
+    return QBE_CULE;
+  case IR_UGT:
+    return QBE_CUGT;
+  case IR_UGE:
+    return QBE_CUGE;
+  default:
+    return QBE_CEQ;
   }
 }
 
@@ -229,7 +261,9 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
   case IR_SHR:
   case IR_SAR:
     return qbe_binop(qm, qf, binop_of(i->op), dname, qop(qm, qf, e, i->a),
-      qop(qm, qf, e, i->b)) == 0 ? 0 : -1;
+                     qop(qm, qf, e, i->b)) == 0
+               ? 0
+               : -1;
   case IR_NEG: {
     QbeVal a = qop(qm, qf, e, i->a);
     if (i->a.temp)
@@ -238,7 +272,8 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
     if (!aux || qbe_copy(qm, qf, aux, a) != 0)
       return -1;
     return qbe_neg(qm, qf, dname, qbe_temp(qbe_of(i->dest.type), aux)) == 0
-      ? 0 : -1;
+               ? 0
+               : -1;
   }
   case IR_EQ:
   case IR_NE:
@@ -250,50 +285,58 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
   case IR_ULE:
   case IR_UGT:
   case IR_UGE:
-    if (i->a.type == IR_S || i->a.type == IR_D ||
-        i->dest.type == i->a.type)
+    if (i->a.type == IR_S || i->a.type == IR_D || i->dest.type == i->a.type)
       return qbe_cmp(qm, qf, cmp_of(i->op, i->a.type), dname,
-        qop(qm, qf, e, i->a), qop(qm, qf, e, i->b)) == 0 ? 0 : -1;
+                     qop(qm, qf, e, i->a), qop(qm, qf, e, i->b)) == 0
+                 ? 0
+                 : -1;
     {
       const char *aux = aux_name(e, "cmp");
       if (!aux || qbe_cmp(qm, qf, cmp_of(i->op, i->a.type), aux,
-            qop(qm, qf, e, i->a), qop(qm, qf, e, i->b)) != 0)
+                          qop(qm, qf, e, i->a), qop(qm, qf, e, i->b)) != 0)
         return -1;
-      if (i->dest.type != IR_W ||
-          (i->a.type != IR_L && i->a.type != IR_PTR))
+      if (i->dest.type != IR_W || (i->a.type != IR_L && i->a.type != IR_PTR))
         return -1;
-      return qbe_trunc(qm, qf, dname,
-        qbe_temp(qbe_of(i->a.type), aux)) == 0 ? 0 : -1;
+      return qbe_trunc(qm, qf, dname, qbe_temp(qbe_of(i->a.type), aux)) == 0
+                 ? 0
+                 : -1;
     }
   case IR_EXT:
-    return qbe_ext(qm, qf, QBE_EXTSW, dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+    return qbe_ext(qm, qf, QBE_EXTSW, dname, qop(qm, qf, e, i->a)) == 0 ? 0
+                                                                        : -1;
   case IR_EXTU:
-    return qbe_ext(qm, qf, QBE_EXTUW, dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+    return qbe_ext(qm, qf, QBE_EXTUW, dname, qop(qm, qf, e, i->a)) == 0 ? 0
+                                                                        : -1;
   case IR_TRUNC:
     return qbe_trunc(qm, qf, dname, qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
   case IR_FEXT:
     return qbe_conv(qm, qf, QBE_EXTS, qbe_of(i->dest.type), dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+                    qop(qm, qf, e, i->a)) == 0
+               ? 0
+               : -1;
   case IR_FTRUNC:
     return qbe_conv(qm, qf, QBE_TRUNCD, qbe_of(i->dest.type), dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+                    qop(qm, qf, e, i->a)) == 0
+               ? 0
+               : -1;
   case IR_F2I:
   case IR_F2UI: {
-    QbeConv cv = i->a.type == IR_S
-      ? (i->op == IR_F2UI ? QBE_STOUI : QBE_STOSI)
-      : (i->op == IR_F2UI ? QBE_DTOUI : QBE_DTOSI);
+    QbeConv cv = i->a.type == IR_S ? (i->op == IR_F2UI ? QBE_STOUI : QBE_STOSI)
+                                   : (i->op == IR_F2UI ? QBE_DTOUI : QBE_DTOSI);
     return qbe_conv(qm, qf, cv, qbe_of(i->dest.type), dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+                    qop(qm, qf, e, i->a)) == 0
+               ? 0
+               : -1;
   }
   case IR_I2F:
   case IR_I2FUI: {
     QbeConv cv = i->a.type == IR_W
-      ? (i->op == IR_I2FUI ? QBE_UWTOF : QBE_SWTOF)
-      : (i->op == IR_I2FUI ? QBE_ULTOF : QBE_SLTOF);
+                     ? (i->op == IR_I2FUI ? QBE_UWTOF : QBE_SWTOF)
+                     : (i->op == IR_I2FUI ? QBE_ULTOF : QBE_SLTOF);
     return qbe_conv(qm, qf, cv, qbe_of(i->dest.type), dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+                    qop(qm, qf, e, i->a)) == 0
+               ? 0
+               : -1;
   }
   case IR_ALLOC: {
     QbeAlloc op;
@@ -316,7 +359,7 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
         const char *aux = aux_name(e, "esc");
         if (!aux ||
             qbe_binop(qm, qf, QBE_SUB, aux,
-              qbe_temp(qbe_of(i->dest.type), dname), qbe_imm_l(0)) != 0)
+                      qbe_temp(qbe_of(i->dest.type), dname), qbe_imm_l(0)) != 0)
           return -1;
       }
     }
@@ -324,8 +367,10 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
   }
   case IR_LOAD: {
     QbeLoad op;
-    if (i->dest.type == IR_S) op = QBE_LOADS;
-    else if (i->dest.type == IR_D) op = QBE_LOADD;
+    if (i->dest.type == IR_S)
+      op = QBE_LOADS;
+    else if (i->dest.type == IR_D)
+      op = QBE_LOADD;
     else if (i->mem_width == 1)
       op = i->mem_signed ? QBE_LOADSB : QBE_LOADUB;
     else if (i->mem_width == 2)
@@ -339,12 +384,15 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
   }
   case IR_STORE: {
     QbeStore op;
-    if (i->a.type == IR_S) op = QBE_STORES;
-    else if (i->a.type == IR_D) op = QBE_STORED;
-    else if (i->mem_width == 1) op = QBE_STOREB;
-    else if (i->mem_width == 2) op = QBE_STOREH;
-    else if (i->mem_width == 8 || i->a.type == IR_L ||
-             i->a.type == IR_PTR)
+    if (i->a.type == IR_S)
+      op = QBE_STORES;
+    else if (i->a.type == IR_D)
+      op = QBE_STORED;
+    else if (i->mem_width == 1)
+      op = QBE_STOREB;
+    else if (i->mem_width == 2)
+      op = QBE_STOREH;
+    else if (i->mem_width == 8 || i->a.type == IR_L || i->a.type == IR_PTR)
       op = QBE_STOREL;
     else
       op = QBE_STOREW;
@@ -371,8 +419,8 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
       callee = qop(qm, qf, e, i->callee_val);
     else
       callee = qbe_global(i->callee);
-    status = qbe_call_val(qm, qf, rt, res, callee, i->nargs, args,
-      i->variadic, i->named_nargs);
+    status = qbe_call_val(qm, qf, rt, res, callee, i->nargs, args, i->variadic,
+                          i->named_nargs);
     free(args);
     return status == 0 ? 0 : -1;
   }
@@ -382,7 +430,9 @@ static int emit_inst(QbeModule *qm, QbeFunc *qf, Emit *e, IrInst *i) {
     return 0;
   case IR_VAARG:
     return qbe_vaarg(qm, qf, qbe_of(i->dest.type), dname,
-      qop(qm, qf, e, i->a)) == 0 ? 0 : -1;
+                     qop(qm, qf, e, i->a)) == 0
+               ? 0
+               : -1;
   case IR_PHI: {
     QbePhiArg *args = qcc_calloc_array(i->nphi ? i->nphi : 1, sizeof *args);
     int status;
@@ -411,7 +461,9 @@ static int emit_terminator(QbeModule *qm, QbeFunc *qf, Emit *e, IrBlock *b) {
     return qbe_jmp(qm, qf, b->target->name) == 0 ? 0 : -1;
   if (b->term == IR_JNZ)
     return qbe_jnz(qm, qf, qop(qm, qf, e, b->value), b->target->name,
-      b->otherwise->name) == 0 ? 0 : -1;
+                   b->otherwise->name) == 0
+               ? 0
+               : -1;
   return -1;
 }
 
@@ -427,7 +479,7 @@ static int finish_function(Emit *e, int status) {
 
 static int emit_function(QbeModule *qm, IrFunction *f,
                          const RegAllocPlacement *placement, Emit *e) {
-  static const char *const prefixes[4] = { "rw", "rl", "rs", "rd" };
+  static const char *const prefixes[4] = {"rw", "rl", "rs", "rd"};
   QbeFunc *qf;
   IrBlock *b;
   IrParam *p;
@@ -445,7 +497,7 @@ static int emit_function(QbeModule *qm, IrFunction *f,
     if (have_ra && k < ra->ntemps && ra->classes[k] < 4 &&
         ra->colors[k] != REGALLOC_NO_COLOR)
       snprintf(e->names[k], 32, "%s%zu", prefixes[ra->classes[k]],
-        ra->colors[k]);
+               ra->colors[k]);
     else
       snprintf(e->names[k], 32, "t%zu", k);
   }
@@ -453,7 +505,7 @@ static int emit_function(QbeModule *qm, IrFunction *f,
     return finish_function(e, -1);
 
   qf = qbe_func(qm, f->name, f->result == IR_VOID ? NULL : qbe_of(f->result),
-    f->exported);
+                f->exported);
   if (!qf)
     return finish_function(e, -1);
   for (p = f->params; p; p = p->next)
@@ -534,7 +586,7 @@ static int emit_data(QbeModule *qm, IrData *d) {
 int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
                 FILE *out) {
   QbeModule *qm;
-  Emit e = { NULL, 0, 0 };
+  Emit e = {NULL, 0, 0};
 
   if (!m || !out)
     return -1;
@@ -543,7 +595,8 @@ int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
     return -1;
   for (IrData *d = m->data_first; d; d = d->next) {
     if (emit_data(qm, d) != 0) {
-      if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
+      if (qbe_error(qm))
+        fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
       free_aux_names(&e);
       qbe_module_destroy(qm);
       return -1;
@@ -551,14 +604,16 @@ int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
   }
   for (IrFunction *f = m->first; f; f = f->next) {
     if (emit_function(qm, f, placement, &e) != 0) {
-      if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
+      if (qbe_error(qm))
+        fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
       free_aux_names(&e);
       qbe_module_destroy(qm);
       return -1;
     }
   }
   if (qbe_print(qm, out) != 0) {
-    if (qbe_error(qm)) fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
+    if (qbe_error(qm))
+      fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
     free_aux_names(&e);
     qbe_module_destroy(qm);
     return -1;

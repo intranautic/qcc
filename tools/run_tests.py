@@ -75,21 +75,33 @@ def ensure_probe():
 
 class Frontend(unittest.TestCase):
     def test_cli_help(self):
-        def run(flag):
-            return subprocess.run([QCC, flag], capture_output=True, text=True,
+        def run(flag=None):
+            command = [QCC] + ([flag] if flag else [])
+            return subprocess.run(command, capture_output=True, text=True,
                                   timeout=TIMEOUT)
 
+        short_help = run("-h")
+        self.assertEqual(short_help.returncode, 0)
+        self.assertEqual(short_help.stderr, "")
         help_result = run("--help")
         self.assertEqual(help_result.returncode, 0)
         self.assertEqual(help_result.stderr, "")
-        self.assertEqual(run("-h").stdout, help_result.stdout)
-        for flag in ("-h, --help", "--version", "--dump-ast", "-fsyntax-only",
-                     "-v", "-save-temps", "--dump-ir", "--keep-temps",
-                     "-c", "-S", "-E", "-I DIR", "-o FILE",
+        self.assertNotEqual(short_help.stdout, help_result.stdout)
+        self.assertEqual(run().stdout, short_help.stdout)
+        self.assertEqual(run().returncode, 0)
+        for flag in ("-h", "--help", "-j N, --jobs N", "-o FILE",
+                     "-c", "-S", "-E", "-I DIR"):
+            self.assertRegex(short_help.stdout,
+                             r"(?m)^  " + re.escape(flag) + r" +\S")
+        for flag in ("-h", "--help", "-j, --jobs N", "--version",
+                     "--dump-ast", "-fsyntax-only", "-v", "-save-temps",
+                     "--dump-ir", "--keep-temps", "-c", "-S", "-E",
+                     "-I DIR", "-o FILE",
                      "-fdiagnostics-show-caret", "-fno-diagnostics-show-caret",
                      "-fdiagnostics-color[=WHEN]", "-fno-diagnostics-color",
                      "--"):
-            self.assertRegex(help_result.stdout, r"(?m)^  " + re.escape(flag) + r" +\S")
+            self.assertRegex(help_result.stdout,
+                             r"(?m)^  " + re.escape(flag) + r" +\S")
 
         invalid = run("--help=x")
         self.assertNotEqual(invalid.returncode, 0)

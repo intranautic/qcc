@@ -48,7 +48,7 @@ enum {
 
 int literal_parse_int(const char *spelling, LiteralIntInfo *out);
 int literal_classify_float_spelling(const char *spelling, int *is_float,
-  int *is_long);
+                                    int *is_long);
 int literal_parse_float(const char *spelling, double *out);
 int literal_parse_int_value(const char *spelling, int64_t *out);
 
@@ -78,10 +78,10 @@ enum {
 };
 
 int const_eval_value(const Node *node, const ConstResolver *resolver,
-  unsigned flags, ConstValue *out, const Node **bad);
+                     unsigned flags, ConstValue *out, const Node **bad);
 int const_eval_int(const Node *node, const ConstResolver *resolver,
-  unsigned flags, int64_t *out, const Node **bad);
+                   unsigned flags, int64_t *out, const Node **bad);
 int const_eval_double(const Node *node, const ConstResolver *resolver,
-  unsigned flags, double *out, const Node **bad);
+                      unsigned flags, double *out, const Node **bad);
 
 #endif

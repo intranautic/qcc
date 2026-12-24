@@ -26,32 +26,32 @@
  */
 
 /* located diagnostic with an explicit path */
-int qcc_error_at(const char* path, int line, int column, const char* fmt, ...);
+int qcc_error_at(const char *path, int line, int column, const char *fmt, ...);
 
 /* located diagnostic using the path of `source` */
-int qcc_error_source(Source* source, int line, int column,
-                     const char* fmt, ...);
+int qcc_error_source(Source *source, int line, int column, const char *fmt,
+                     ...);
 
 /* located diagnostic at `token`; falls back to 1:1 when `token` is NULL */
-int qcc_error_token(Source* source, const Token* token, const char* fmt, ...);
+int qcc_error_token(Source *source, const Token *token, const char *fmt, ...);
 
 /* position just past the last character of `source` (end of file) */
-void qcc_error_eof_position(Source* source, int* line, int* column);
+void qcc_error_eof_position(Source *source, int *line, int *column);
 
 /* located diagnostic at the end-of-file position of `source` */
-int qcc_error_eof(Source* source, const char* fmt, ...);
+int qcc_error_eof(Source *source, const char *fmt, ...);
 
 /*
  * Located notes.  A note uses the same path and logical-position rules as
  * the error helpers, but prints `note:` instead of `error:` and carries no
  * source context.  Notes never change an exit status.
  */
-int qcc_error_note_at(const char* path, int line, int column,
-                      const char* fmt, ...);
-int qcc_error_note_source(Source* source, int line, int column,
-                          const char* fmt, ...);
-int qcc_error_note_token(Source* source, const Token* token,
-                         const char* fmt, ...);
+int qcc_error_note_at(const char *path, int line, int column, const char *fmt,
+                      ...);
+int qcc_error_note_source(Source *source, int line, int column, const char *fmt,
+                          ...);
+int qcc_error_note_token(Source *source, const Token *token, const char *fmt,
+                         ...);
 
 /*
  * Opt-in source-context rendering.  When enabled, a diagnostic's first

@@ -17,11 +17,17 @@ typedef struct IdxSet {
 
 int regalloc_type_class(IrType type) {
   switch (type) {
-  case IR_W: return 0;
-  case IR_L: case IR_PTR: return 1;
-  case IR_S: return 2;
-  case IR_D: return 3;
-  default: return -1;
+  case IR_W:
+    return 0;
+  case IR_L:
+  case IR_PTR:
+    return 1;
+  case IR_S:
+    return 2;
+  case IR_D:
+    return 3;
+  default:
+    return -1;
   }
 }
 
@@ -204,9 +210,9 @@ static int build_use_def(const Cfg *cfg, size_t ntemps, uint64_t **use_out,
   return 0;
 }
 
-static int compute_liveness(const Cfg *cfg, size_t ntemps,
-                            const uint64_t *use, const uint64_t *def,
-                            uint64_t **in_out, uint64_t **out_out) {
+static int compute_liveness(const Cfg *cfg, size_t ntemps, const uint64_t *use,
+                            const uint64_t *def, uint64_t **in_out,
+                            uint64_t **out_out) {
   size_t words = (ntemps + 63) / 64;
   size_t blocks = cfg->count;
   size_t count;
@@ -333,8 +339,8 @@ static int build_interference(const Cfg *cfg, const RegAllocResult *ra,
                 bit++;
               size_t other = w * 64 + bit;
               bits &= ~((uint64_t)1 << bit);
-              if (other < ntemps && add_interference(adj, ra, pinned, did,
-                    other) != 0)
+              if (other < ntemps &&
+                  add_interference(adj, ra, pinned, did, other) != 0)
                 failed = 1;
             }
           }
@@ -345,27 +351,26 @@ static int build_interference(const Cfg *cfg, const RegAllocResult *ra,
       if (in->op != IR_COPY && did != (size_t)-1) {
         if (in->a.temp && ir_temp_id(in->a.temp) < ntemps &&
             ir_temp_id(in->a.temp) != did)
-          if (add_interference(adj, ra, pinned, did,
-                ir_temp_id(in->a.temp)) != 0)
+          if (add_interference(adj, ra, pinned, did, ir_temp_id(in->a.temp)) !=
+              0)
             failed = 1;
         if (in->b.temp && ir_temp_id(in->b.temp) < ntemps &&
             ir_temp_id(in->b.temp) != did)
-          if (add_interference(adj, ra, pinned, did,
-                ir_temp_id(in->b.temp)) != 0)
+          if (add_interference(adj, ra, pinned, did, ir_temp_id(in->b.temp)) !=
+              0)
             failed = 1;
         if (in->op == IR_CALL) {
           if (in->indirect && in->callee_val.temp &&
               ir_temp_id(in->callee_val.temp) < ntemps &&
               ir_temp_id(in->callee_val.temp) != did)
             if (add_interference(adj, ra, pinned, did,
-                  ir_temp_id(in->callee_val.temp)) != 0)
+                                 ir_temp_id(in->callee_val.temp)) != 0)
               failed = 1;
           for (size_t ai = 0; ai < in->nargs; ai++)
-            if (in->args[ai].temp &&
-                ir_temp_id(in->args[ai].temp) < ntemps &&
+            if (in->args[ai].temp && ir_temp_id(in->args[ai].temp) < ntemps &&
                 ir_temp_id(in->args[ai].temp) != did)
               if (add_interference(adj, ra, pinned, did,
-                    ir_temp_id(in->args[ai].temp)) != 0)
+                                   ir_temp_id(in->args[ai].temp)) != 0)
                 failed = 1;
         }
       }
@@ -384,8 +389,7 @@ static int build_interference(const Cfg *cfg, const RegAllocResult *ra,
               ir_temp_id(in->callee_val.temp) < ntemps)
             bits_set(live, ir_temp_id(in->callee_val.temp));
           for (size_t ai = 0; ai < in->nargs; ai++)
-            if (in->args[ai].temp &&
-                ir_temp_id(in->args[ai].temp) < ntemps)
+            if (in->args[ai].temp && ir_temp_id(in->args[ai].temp) < ntemps)
               bits_set(live, ir_temp_id(in->args[ai].temp));
         }
       }
@@ -440,8 +444,8 @@ static int try_coalesce(IrFunction *f, RegAllocResult *ra,
       s = ir_temp_id(in->a.temp);
       if (d >= ra->ntemps || s >= ra->ntemps || d == s)
         continue;
-      if (pinned[d] || pinned[s] ||
-          ra->classes[d] >= 4 || ra->classes[d] != ra->classes[s])
+      if (pinned[d] || pinned[s] || ra->classes[d] >= 4 ||
+          ra->classes[d] != ra->classes[s])
         continue;
       rd = uf_find(parent, d);
       rs = uf_find(parent, s);
@@ -586,8 +590,7 @@ int regalloc_compute(const IrFunction *f, size_t max_regs,
     size_t cells = 0, bytes = 0, total = 0;
     if (qcc_size_mul(cfg->count, words, &cells) != 0 ||
         qcc_size_mul(cells, sizeof(uint64_t), &bytes) != 0 ||
-        qcc_size_mul(bytes, 4, &total) != 0 ||
-        total > RA_MAX_BITSET_BYTES) {
+        qcc_size_mul(bytes, 4, &total) != 0 || total > RA_MAX_BITSET_BYTES) {
       cfg_destroy(cfg);
       cfg = NULL;
       goto fallback;
@@ -618,7 +621,7 @@ int regalloc_compute(const IrFunction *f, size_t max_regs,
     next_member[i] = (size_t)-1;
   }
   try_coalesce((IrFunction *)f, ra, pinned, adj, parent, ufsize, head, tail,
-    next_member);
+               next_member);
   for (size_t i = 0; i < ntemps; i++)
     ra->roots[i] = uf_find(parent, i);
   if (color_roots(ra, max_regs, pinned, adj, parent, head, next_member) != 0)
@@ -688,10 +691,10 @@ int regalloc_finalize(IrModule *module, RegAllocPlacement **out) {
   placement = qcc_calloc_array(1, sizeof(*placement));
   if (!placement)
     return -1;
-  placement->functions = qcc_calloc_array(count ? count : 1,
-    sizeof(*placement->functions));
-  placement->results = qcc_calloc_array(count ? count : 1,
-    sizeof(*placement->results));
+  placement->functions =
+      qcc_calloc_array(count ? count : 1, sizeof(*placement->functions));
+  placement->results =
+      qcc_calloc_array(count ? count : 1, sizeof(*placement->results));
   if (!placement->functions || !placement->results) {
     regalloc_placement_free(placement);
     return -1;
@@ -713,7 +716,7 @@ int regalloc_finalize(IrModule *module, RegAllocPlacement **out) {
           size_t s = ir_temp_id(in->a.temp);
           if (d < ra->ntemps && s < ra->ntemps && d != s &&
               ra->roots[d] == ra->roots[s]) {
-            IrValue src = { ir_temp_type(in->a.temp), in->a.temp, 0, NULL };
+            IrValue src = {ir_temp_type(in->a.temp), in->a.temp, 0, NULL};
             if (ir_replace_uses(f, in->dest.temp, src) != 0 ||
                 ir_erase_inst(b, in) != 0) {
               regalloc_free(ra);

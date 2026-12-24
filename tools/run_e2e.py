@@ -89,6 +89,24 @@ class E2E(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
             self.assertFalse(Path(tmp, "one.o").exists())
 
+    def test_parallel_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a.c").write_text("int a(void) { return 5; }\n")
+            Path(tmp, "b.c").write_text("int b(void) { return 6; }\n")
+            Path(tmp, "main.c").write_text(
+                "int a(void); int b(void); int main(void) { return a() + b(); }\n")
+            build = run([QCC, "-j", "3", "main.c", "a.c", "b.c", "-o", "prog"],
+                        cwd=tmp)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            self.assertEqual(run(["./prog"], cwd=tmp).returncode, 11)
+            objs = run([QCC, "-j2", "-c", "a.c", "b.c"], cwd=tmp)
+            self.assertEqual(objs.returncode, 0, objs.stderr)
+            self.assertTrue(Path(tmp, "a.o").is_file())
+            self.assertTrue(Path(tmp, "b.o").is_file())
+            bad = run([QCC, "-j", "0", "main.c"], cwd=tmp)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn("usage: qcc", bad.stderr)
+
     def test_frontend_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, "unit.c")

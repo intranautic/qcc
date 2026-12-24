@@ -3,9 +3,9 @@
 
 #include "qcc/path.h"
 
-char* path_join(const char* dir, const char* name) {
+char *path_join(const char *dir, const char *name) {
   size_t d, n;
-  char* out;
+  char *out;
 
   if (!name)
     return NULL;
@@ -13,7 +13,7 @@ char* path_join(const char* dir, const char* name) {
     return strdup(name);
   d = strlen(dir);
   n = strlen(name);
-  out = (char*)malloc(d + 1 + n + 1);
+  out = (char *)malloc(d + 1 + n + 1);
   if (!out)
     return NULL;
   memcpy(out, dir, d);

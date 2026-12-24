@@ -8,12 +8,12 @@
  * spelling, so every token handed to the macro table or to an expansion has
  * to be copied rather than shared.
  */
-Token* macro_token_clone(const Token* token) {
+Token *macro_token_clone(const Token *token) {
   if (!token || !token->spelling)
     return NULL;
 
-  Token* copy = token_create_pp(token->kind, token->spelling,
-    strlen(token->spelling));
+  Token *copy =
+      token_create_pp(token->kind, token->spelling, strlen(token->spelling));
   if (!copy)
     return NULL;
 
@@ -32,11 +32,12 @@ Token* macro_token_clone(const Token* token) {
   return copy;
 }
 
-Macro* macro_create_object(const char* name, Token** replacement, size_t count) {
+Macro *macro_create_object(const char *name, Token **replacement,
+                           size_t count) {
   if (!name)
     return NULL;
 
-  Macro* macro = malloc(sizeof(Macro));
+  Macro *macro = malloc(sizeof(Macro));
   if (!macro)
     return NULL;
 
@@ -57,14 +58,14 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count) 
   memcpy(macro->name, name, size);
 
   if (count) {
-    macro->replacement = calloc(count, sizeof(Token*));
+    macro->replacement = calloc(count, sizeof(Token *));
     if (!macro->replacement) {
       free(macro->name);
       free(macro);
       return NULL;
     }
     for (size_t i = 0; i < count; ++i) {
-      Token* copy = macro_token_clone(replacement[i]);
+      Token *copy = macro_token_clone(replacement[i]);
       if (!copy) {
         macro->count = i;
         macro_destroy(macro);
@@ -78,12 +79,13 @@ Macro* macro_create_object(const char* name, Token** replacement, size_t count) 
   return macro;
 }
 
-Macro* macro_create_function(const char* name, char* const* params,
-  size_t param_count, int is_variadic, Token** replacement, size_t count) {
+Macro *macro_create_function(const char *name, char *const *params,
+                             size_t param_count, int is_variadic,
+                             Token **replacement, size_t count) {
   if (!name)
     return NULL;
 
-  Macro* macro = malloc(sizeof(Macro));
+  Macro *macro = malloc(sizeof(Macro));
   if (!macro)
     return NULL;
 
@@ -105,7 +107,7 @@ Macro* macro_create_function(const char* name, char* const* params,
   memcpy(macro->name, name, size);
 
   if (param_count) {
-    macro->params = calloc(param_count, sizeof(char*));
+    macro->params = calloc(param_count, sizeof(char *));
     if (!macro->params) {
       macro_destroy(macro);
       return NULL;
@@ -124,13 +126,13 @@ Macro* macro_create_function(const char* name, char* const* params,
   }
 
   if (count) {
-    macro->replacement = calloc(count, sizeof(Token*));
+    macro->replacement = calloc(count, sizeof(Token *));
     if (!macro->replacement) {
       macro_destroy(macro);
       return NULL;
     }
     for (size_t i = 0; i < count; ++i) {
-      Token* copy = macro_token_clone(replacement[i]);
+      Token *copy = macro_token_clone(replacement[i]);
       if (!copy) {
         macro->count = i;
         macro_destroy(macro);
@@ -144,7 +146,7 @@ Macro* macro_create_function(const char* name, char* const* params,
   return macro;
 }
 
-void macro_destroy(Macro* macro) {
+void macro_destroy(Macro *macro) {
   if (!macro)
     return;
   for (size_t i = 0; i < macro->count; ++i)
@@ -159,8 +161,8 @@ void macro_destroy(Macro* macro) {
   free(macro);
 }
 
-MacroTable* macro_table_create(void) {
-  MacroTable* table = malloc(sizeof(MacroTable));
+MacroTable *macro_table_create(void) {
+  MacroTable *table = malloc(sizeof(MacroTable));
   if (!table)
     return NULL;
   table->entries = NULL;
@@ -169,7 +171,7 @@ MacroTable* macro_table_create(void) {
   return table;
 }
 
-void macro_table_clear(MacroTable* table) {
+void macro_table_clear(MacroTable *table) {
   if (!table)
     return;
   for (size_t i = 0; i < table->count; ++i)
@@ -178,7 +180,7 @@ void macro_table_clear(MacroTable* table) {
   return;
 }
 
-void macro_table_destroy(MacroTable* table) {
+void macro_table_destroy(MacroTable *table) {
   if (!table)
     return;
   macro_table_clear(table);
@@ -187,7 +189,7 @@ void macro_table_destroy(MacroTable* table) {
   return;
 }
 
-Macro* macro_table_find(MacroTable* table, const char* name) {
+Macro *macro_table_find(MacroTable *table, const char *name) {
   if (!table || !name)
     return NULL;
   for (size_t i = 0; i < table->count; ++i)
@@ -196,13 +198,13 @@ Macro* macro_table_find(MacroTable* table, const char* name) {
   return NULL;
 }
 
-int macro_table_insert(MacroTable* table, Macro* macro) {
+int macro_table_insert(MacroTable *table, Macro *macro) {
   if (!table || !macro)
     return -1;
 
   if (table->count == table->capacity) {
     size_t capacity = table->capacity ? table->capacity * 2 : 16;
-    Macro** grown = realloc(table->entries, capacity * sizeof(Macro*));
+    Macro **grown = realloc(table->entries, capacity * sizeof(Macro *));
     if (!grown)
       return -1;
     table->entries = grown;
@@ -213,7 +215,7 @@ int macro_table_insert(MacroTable* table, Macro* macro) {
   return 0;
 }
 
-int macro_table_remove(MacroTable* table, const char* name) {
+int macro_table_remove(MacroTable *table, const char *name) {
   if (!table || !name)
     return -1;
 

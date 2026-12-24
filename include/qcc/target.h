@@ -20,7 +20,7 @@
 typedef enum {
   TARGET_TYPE_VOID = 0,
   TARGET_TYPE_BOOL,
-  TARGET_TYPE_CHAR,      /* plain char: signedness is a target choice */
+  TARGET_TYPE_CHAR, /* plain char: signedness is a target choice */
   TARGET_TYPE_SCHAR,
   TARGET_TYPE_UCHAR,
   TARGET_TYPE_SHORT,
@@ -35,33 +35,33 @@ typedef enum {
   TARGET_TYPE_DOUBLE,
   TARGET_TYPE_LDOUBLE,
   TARGET_TYPE_POINTER,
-  TARGET_TYPE_ENUM,      /* integer type an enumerated type is compatible
-                            with (6.7.2.2p4) */
+  TARGET_TYPE_ENUM, /* integer type an enumerated type is compatible
+                       with (6.7.2.2p4) */
   TARGET_TYPE_COUNT
 } TargetTypeId;
 
 typedef struct target_type_info TargetTypeInfo;
 struct target_type_info {
   TargetTypeId id;
-  const char* name;
-  int size;                     /* bytes */
-  int align;                    /* bytes */
-  int rank;                     /* integer conversion rank (6.3.1.1), 0 when
-                                   the type is not an integer type */
+  const char *name;
+  int size;  /* bytes */
+  int align; /* bytes */
+  int rank;  /* integer conversion rank (6.3.1.1), 0 when
+                the type is not an integer type */
   bool is_signed;
   bool is_integer;
   bool is_floating;
-  const char* format;           /* floating representation, NULL otherwise */
+  const char *format;           /* floating representation, NULL otherwise */
   long long min_value;          /* smallest representable value */
   unsigned long long max_value; /* largest representable value */
 };
 
 typedef struct target Target;
 struct target {
-  const char* name;
-  const char* triple;
-  int byte_bits;                /* bits in a byte (6.2.5p3) */
-  bool char_is_signed;          /* plain char signedness (6.2.5p3) */
+  const char *name;
+  const char *triple;
+  int byte_bits;       /* bits in a byte (6.2.5p3) */
+  bool char_is_signed; /* plain char signedness (6.2.5p3) */
   bool little_endian;
   TargetTypeInfo types[TARGET_TYPE_COUNT];
 };
@@ -70,9 +70,9 @@ struct target {
  * The only supported profile: x86-64 Linux, LP64.  The record is static and
  * lives for the whole program.
  */
-const Target* target_x86_64_linux(void);
+const Target *target_x86_64_linux(void);
 
 /* type record for `id`, NULL for a NULL target or an out of range id */
-const TargetTypeInfo* target_type_info(const Target* target, TargetTypeId id);
+const TargetTypeInfo *target_type_info(const Target *target, TargetTypeId id);
 
 #endif /* TARGET_H_ */

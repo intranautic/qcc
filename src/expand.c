@@ -18,12 +18,12 @@
    error rather than unbounded recursion (distinct names never hide) */
 #define EXPANSION_DEPTH_MAX 512u
 
-int pp_token_list_push(PpTokenList* list, Token* token) {
+int pp_token_list_push(PpTokenList *list, Token *token) {
   if (!list || !token)
     return -1;
   if (list->count == list->capacity) {
     size_t capacity = list->capacity ? list->capacity * 2 : 64;
-    Token** grown = realloc(list->items, capacity * sizeof(Token*));
+    Token **grown = realloc(list->items, capacity * sizeof(Token *));
     if (!grown)
       return -1;
     list->items = grown;
@@ -33,7 +33,7 @@ int pp_token_list_push(PpTokenList* list, Token* token) {
   return 0;
 }
 
-void pp_token_list_destroy(PpTokenList* list) {
+void pp_token_list_destroy(PpTokenList *list) {
   if (!list)
     return;
   for (size_t i = 0; i < list->count; ++i)
@@ -44,28 +44,28 @@ void pp_token_list_destroy(PpTokenList* list) {
   list->capacity = 0;
 }
 
-bool pp_hide_set_contains(const PpHideSet* set, const char* name) {
-  for (const PpHideSet* at = set; at; at = at->next)
+bool pp_hide_set_contains(const PpHideSet *set, const char *name) {
+  for (const PpHideSet *at = set; at; at = at->next)
     if (!strcmp(at->name, name))
       return true;
   return false;
 }
 
-bool pp_is_hash_token(const Token* token) {
-  return token->kind == TOKEN_PP_PUNCTUATOR
-    && (!strcmp(token->spelling, "#") || !strcmp(token->spelling, "%:"));
+bool pp_is_hash_token(const Token *token) {
+  return token->kind == TOKEN_PP_PUNCTUATOR &&
+         (!strcmp(token->spelling, "#") || !strcmp(token->spelling, "%:"));
 }
 
-bool pp_is_lparen_token(const Token* token) {
+bool pp_is_lparen_token(const Token *token) {
   return token->kind == TOKEN_PP_PUNCTUATOR && !strcmp(token->spelling, "(");
 }
 
-bool pp_is_paste_token(const Token* token) {
-  return token->kind == TOKEN_PP_PUNCTUATOR
-    && (!strcmp(token->spelling, "##") || !strcmp(token->spelling, "%:%:"));
+bool pp_is_paste_token(const Token *token) {
+  return token->kind == TOKEN_PP_PUNCTUATOR &&
+         (!strcmp(token->spelling, "##") || !strcmp(token->spelling, "%:%:"));
 }
 
-int pp_located_error(Source* source, const Token* at, const char* message) {
+int pp_located_error(Source *source, const Token *at, const char *message) {
   /* a token of a spliced header reports against its own file */
   if (at && at->origin)
     source = at->origin;
@@ -73,8 +73,8 @@ int pp_located_error(Source* source, const Token* at, const char* message) {
 }
 
 /* deep copy of `tok` appended to `out`; -1 when out of memory */
-static int push_copy(PpTokenList* out, const Token* tok) {
-  Token* copy = macro_token_clone(tok);
+static int push_copy(PpTokenList *out, const Token *tok) {
+  Token *copy = macro_token_clone(tok);
   if (!copy)
     return -1;
   if (pp_token_list_push(out, copy) != 0) {
@@ -89,10 +89,10 @@ static int push_copy(PpTokenList* out, const Token* tok) {
  * (6.10.3.4): the expanded spelling replaces the invocation, so its
  * location is the one the reader sees.
  */
-static void rewrite_use_site(Token** items, size_t first, size_t after,
-  const Token* at) {
+static void rewrite_use_site(Token **items, size_t first, size_t after,
+                             const Token *at) {
   for (size_t k = first; k < after; ++k) {
-    Token* produced = items[k];
+    Token *produced = items[k];
     produced->phys_start = at->phys_start;
     produced->phys_end = at->phys_end;
     produced->line = at->line;
@@ -118,11 +118,11 @@ static void rewrite_use_site(Token** items, size_t first, size_t after,
  * Returns 1 when an expansion token was appended, 0 when `at` spells no
  * predefined name, -1 when out of memory.
  */
-static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
-  const Token* use) {
-  const char* name = at->spelling;
+static int predefined_push(Lexer *lexer, PpTokenList *out, const Token *at,
+                           const Token *use) {
+  const char *name = at->spelling;
   char text[32];
-  Token* tok = NULL;
+  Token *tok = NULL;
 
   if (!strcmp(name, "__LINE__")) {
     /* the spelling reports the presumed line (6.10.4): the #line delta
@@ -130,7 +130,7 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
        the result token's line fields separately.  Inside a macro
        replacement the value comes from the use site (the invocation
        token), not the definition site. */
-    const Token* ref = use ? use : at;
+    const Token *ref = use ? use : at;
     int presumed = ref->line + (ref->origin ? ref->origin->line_delta : 0);
     snprintf(text, sizeof text, "%d", presumed);
     tok = token_create_pp(TOKEN_PP_NUMBER, text, strlen(text));
@@ -232,24 +232,23 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
     tok = token_create_pp(TOKEN_PP_NUMBER, "3.36210314311209350626e-4932L", 29);
   } else if (!strcmp(name, "__LDBL_EPSILON__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1.08420217248550443401e-19L", 27);
-  } else if (!strcmp(name, "__STDC_HOSTED__") ||
-             !strcmp(name, "__x86_64__") || !strcmp(name, "__x86_64") ||
-             !strcmp(name, "__amd64__") || !strcmp(name, "__amd64") ||
-             !strcmp(name, "__linux__") || !strcmp(name, "__linux") ||
-             !strcmp(name, "__unix__") || !strcmp(name, "__unix") ||
-             !strcmp(name, "__ELF__") || !strcmp(name, "__LP64__") ||
-             !strcmp(name, "_LP64")) {
+  } else if (!strcmp(name, "__STDC_HOSTED__") || !strcmp(name, "__x86_64__") ||
+             !strcmp(name, "__x86_64") || !strcmp(name, "__amd64__") ||
+             !strcmp(name, "__amd64") || !strcmp(name, "__linux__") ||
+             !strcmp(name, "__linux") || !strcmp(name, "__unix__") ||
+             !strcmp(name, "__unix") || !strcmp(name, "__ELF__") ||
+             !strcmp(name, "__LP64__") || !strcmp(name, "_LP64")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__FILE__")) {
     /* a token of a spliced header names its own file (6.10.8); a #line
        rename is the presumed file (6.10.4p3); inside a macro replacement
        the value comes from the use site */
-    const Token* ref = use ? use : at;
-    const Source* home = ref->origin ? ref->origin : lexer->pp_source;
-    const char* path =
-      home ? (home->line_name ? home->line_name : home->path) : "";
+    const Token *ref = use ? use : at;
+    const Source *home = ref->origin ? ref->origin : lexer->pp_source;
+    const char *path =
+        home ? (home->line_name ? home->line_name : home->path) : "";
     size_t n = strlen(path);
-    char* quoted = malloc(2 * n + 3);
+    char *quoted = malloc(2 * n + 3);
     if (!quoted)
       return -1;
     quoted[0] = '"';
@@ -265,7 +264,7 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
     free(quoted);
   } else if (!strcmp(name, "__DATE__")) {
     time_t now = time(NULL);
-    const struct tm* cal = localtime(&now);
+    const struct tm *cal = localtime(&now);
     if (!cal)
       return -1;
     /* "Mmm dd yyyy" with the day space-padded, as asctime produces it */
@@ -275,7 +274,7 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
     tok = token_create_pp(TOKEN_PP_STRING, text, strlen(text));
   } else if (!strcmp(name, "__TIME__")) {
     time_t now = time(NULL);
-    const struct tm* cal = localtime(&now);
+    const struct tm *cal = localtime(&now);
     if (!cal)
       return -1;
     text[0] = '"';
@@ -298,8 +297,8 @@ static int predefined_push(Lexer* lexer, PpTokenList* out, const Token* at,
 }
 
 /* index of the parameter spelled by `tok`, false when there is none */
-static bool macro_param_index(const Macro* macro, const Token* tok,
-  size_t* out_index) {
+static bool macro_param_index(const Macro *macro, const Token *tok,
+                              size_t *out_index) {
   if (tok->kind != TOKEN_PP_IDENTIFIER)
     return false;
   if (macro->is_variadic && !strcmp(tok->spelling, "__VA_ARGS__")) {
@@ -322,23 +321,23 @@ static bool macro_param_index(const Macro* macro, const Token* tok,
  * escaped, wrapped in quotes.  Leading and trailing white space is absent
  * from the spelling because only interior gaps are inserted.
  */
-static Token* stringize_argument(const PpTokenList* arg, const Token* hash) {
+static Token *stringize_argument(const PpTokenList *arg, const Token *hash) {
   size_t size = 3; /* both delimiting quotes and the terminator */
   for (size_t k = 0; k < arg->count; ++k) {
-    const char* spelling = arg->items[k]->spelling;
+    const char *spelling = arg->items[k]->spelling;
     if (k > 0 && arg->items[k]->leading_space)
       size += 1;
     for (size_t j = 0; spelling[j]; ++j)
       size += (spelling[j] == '"' || spelling[j] == '\\') ? 2 : 1;
   }
 
-  char* buffer = malloc(size);
+  char *buffer = malloc(size);
   if (!buffer)
     return NULL;
   size_t at = 0;
   buffer[at++] = '"';
   for (size_t k = 0; k < arg->count; ++k) {
-    const char* spelling = arg->items[k]->spelling;
+    const char *spelling = arg->items[k]->spelling;
     if (k > 0 && arg->items[k]->leading_space)
       buffer[at++] = ' ';
     for (size_t j = 0; spelling[j]; ++j) {
@@ -350,7 +349,7 @@ static Token* stringize_argument(const PpTokenList* arg, const Token* hash) {
   buffer[at++] = '"';
   buffer[at] = '\0';
 
-  Token* string = token_create_pp(TOKEN_PP_STRING, buffer, at);
+  Token *string = token_create_pp(TOKEN_PP_STRING, buffer, at);
   free(buffer);
   if (!string)
     return NULL;
@@ -367,9 +366,9 @@ static Token* stringize_argument(const PpTokenList* arg, const Token* hash) {
 }
 
 /* the pasted spelling as a fresh token carrying the left operand's flags */
-static Token* paste_token(const Token* left, const char* combined,
-  size_t length, int kind) {
-  Token* pasted = token_create_pp(kind, combined, length);
+static Token *paste_token(const Token *left, const char *combined,
+                          size_t length, int kind) {
+  Token *pasted = token_create_pp(kind, combined, length);
   if (!pasted)
     return NULL;
   pasted->phys_start = left->phys_start;
@@ -385,11 +384,11 @@ static Token* paste_token(const Token* left, const char* combined,
 }
 
 /* append one owned argument list to the array; -1 when out of memory */
-static int args_push(PpTokenList** args, size_t* count, size_t* capacity,
-  PpTokenList* arg) {
+static int args_push(PpTokenList **args, size_t *count, size_t *capacity,
+                     PpTokenList *arg) {
   if (*count == *capacity) {
     size_t capacity_grown = *capacity ? *capacity * 2 : 4;
-    PpTokenList* grown = realloc(*args, capacity_grown * sizeof(PpTokenList));
+    PpTokenList *grown = realloc(*args, capacity_grown * sizeof(PpTokenList));
     if (!grown)
       return -1;
     *args = grown;
@@ -402,7 +401,7 @@ static int args_push(PpTokenList** args, size_t* count, size_t* capacity,
   return 0;
 }
 
-static void args_destroy(PpTokenList* args, size_t count) {
+static void args_destroy(PpTokenList *args, size_t count) {
   for (size_t i = 0; i < count; ++i)
     pp_token_list_destroy(&args[i]);
   free(args);
@@ -417,45 +416,47 @@ static void args_destroy(PpTokenList* args, size_t count) {
  * just past the ')'.  Returns 0, a positive status after a located
  * diagnostic, -1 when out of memory.
  */
-static int collect_arguments(Source* source, Token** toks, size_t count,
-  const Token* name, size_t lparen_index, size_t* after,
-  PpTokenList** args_out, size_t* arg_count_out) {
-  PpTokenList* collected = NULL;
+static int collect_arguments(Source *source, Token **toks, size_t count,
+                             const Token *name, size_t lparen_index,
+                             size_t *after, PpTokenList **args_out,
+                             size_t *arg_count_out) {
+  PpTokenList *collected = NULL;
   size_t collected_count = 0;
   size_t collected_capacity = 0;
-  PpTokenList current = { NULL, 0, 0 };
+  PpTokenList current = {NULL, 0, 0};
   size_t depth = 1;
   bool space = false;
   int status = 0;
 
   for (size_t i = lparen_index + 1; i < count; ++i) {
-    const Token* tok = toks[i];
+    const Token *tok = toks[i];
     if (tok->kind == TOKEN_PP_NEWLINE) {
       space = true;
       continue;
     }
     if (tok->kind == TOKEN_PP_PUNCTUATOR && !strcmp(tok->spelling, "(")) {
       ++depth;
-    } else if (tok->kind == TOKEN_PP_PUNCTUATOR && !strcmp(tok->spelling, ")")) {
+    } else if (tok->kind == TOKEN_PP_PUNCTUATOR &&
+               !strcmp(tok->spelling, ")")) {
       --depth;
       if (depth == 0) {
         if (args_push(&collected, &collected_count, &collected_capacity,
-              &current) != 0)
+                      &current) != 0)
           goto out_of_memory;
         *after = i + 1;
         *args_out = collected;
         *arg_count_out = collected_count;
         return 0;
       }
-    } else if (depth == 1 && tok->kind == TOKEN_PP_PUNCTUATOR
-      && !strcmp(tok->spelling, ",")) {
+    } else if (depth == 1 && tok->kind == TOKEN_PP_PUNCTUATOR &&
+               !strcmp(tok->spelling, ",")) {
       if (args_push(&collected, &collected_count, &collected_capacity,
-            &current) != 0)
+                    &current) != 0)
         goto out_of_memory;
       continue;
     }
     {
-      Token* copy = macro_token_clone(tok);
+      Token *copy = macro_token_clone(tok);
       if (!copy)
         goto out_of_memory;
       if (space)
@@ -487,12 +488,12 @@ out_of_memory:
  * name inside a nested argument — must see the use site.  Physical offsets
  * stay as copied; rewrite_use_site fixes them on the produced tokens.
  */
-static int push_primed_copy(PpTokenList* list, const Token* t,
-  const Token* use) {
+static int push_primed_copy(PpTokenList *list, const Token *t,
+                            const Token *use) {
   if (push_copy(list, t) != 0)
     return -1;
   if (use) {
-    Token* copy = list->items[list->count - 1];
+    Token *copy = list->items[list->count - 1];
     copy->line = use->line;
     copy->column = use->column;
     copy->end_line = use->end_line;
@@ -511,11 +512,11 @@ static int push_primed_copy(PpTokenList* list, const Token* t,
  * Returns 0, a positive status after a located diagnostic, -1 when out of
  * memory.
  */
-static int substitute_invocation(Lexer* lexer, const Macro* macro,
-  PpTokenList* raw_args, PpTokenList* expanded, PpTokenList* subst,
-  const Token* use) {
-  Source* source = lexer->pp_source;
-  Token** rep = macro->replacement;
+static int substitute_invocation(Lexer *lexer, const Macro *macro,
+                                 PpTokenList *raw_args, PpTokenList *expanded,
+                                 PpTokenList *subst, const Token *use) {
+  Source *source = lexer->pp_source;
+  Token **rep = macro->replacement;
   size_t rcount = macro->count;
   size_t k = 0;
   /* the token before a ## was an empty argument (6.10.3.3): it leaves a
@@ -523,12 +524,12 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
   bool left_placemarker = false;
 
   while (k < rcount) {
-    const Token* t = rep[k];
+    const Token *t = rep[k];
     size_t p;
 
-    if (pp_is_hash_token(t) && k + 1 < rcount
-      && macro_param_index(macro, rep[k + 1], &p)) {
-      Token* string = stringize_argument(&raw_args[p], t);
+    if (pp_is_hash_token(t) && k + 1 < rcount &&
+        macro_param_index(macro, rep[k + 1], &p)) {
+      Token *string = stringize_argument(&raw_args[p], t);
       if (!string)
         return -1;
       if (pp_token_list_push(subst, string) != 0) {
@@ -543,9 +544,9 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
     if (pp_is_paste_token(t)) {
       /* a paste never sits at an edge of a function-like replacement
          list: that is diagnosed when the macro is defined */
-      const Token* right = rep[k + 1];
-      PpTokenList* right_arg = NULL;
-      const char* right_spelling;
+      const Token *right = rep[k + 1];
+      PpTokenList *right_arg = NULL;
+      const char *right_spelling;
       if (macro_param_index(macro, right, &p)) {
         right_arg = &raw_args[p];
         if (right_arg->count == 0) {
@@ -576,10 +577,10 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
         continue;
       }
 
-      Token* left = subst->items[subst->count - 1];
+      Token *left = subst->items[subst->count - 1];
       size_t left_length = strlen(left->spelling);
       size_t right_length = strlen(right_spelling);
-      char* combined = malloc(left_length + right_length + 1);
+      char *combined = malloc(left_length + right_length + 1);
       if (!combined)
         return -1;
       memcpy(combined, left->spelling, left_length);
@@ -587,16 +588,16 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
       combined[left_length + right_length] = '\0';
 
       int kind = TOKEN_PP_OTHER;
-      bool single = lexer_pp_single_token(combined,
-        left_length + right_length, &kind);
+      bool single =
+          lexer_pp_single_token(combined, left_length + right_length, &kind);
       if (!single) {
-        int status = pp_located_error(source, t,
-          "macro paste does not form a valid preprocessing token");
+        int status = pp_located_error(
+            source, t, "macro paste does not form a valid preprocessing token");
         free(combined);
         return status;
       }
-      Token* pasted = paste_token(left, combined, left_length + right_length,
-        kind);
+      Token *pasted =
+          paste_token(left, combined, left_length + right_length, kind);
       free(combined);
       if (!pasted)
         return -1;
@@ -651,28 +652,29 @@ static int substitute_invocation(Lexer* lexer, const Macro* macro,
  * site.  `*next_index` receives the index just past the ')'.  Returns 0,
  * a positive status after a located diagnostic, -1 when out of memory.
  */
-static int expand_function_invocation(Lexer* lexer, const Macro* macro,
-  const Token* name, Token** toks, size_t count, size_t lparen_index,
-  const PpHideSet* set, unsigned depth, PpTokenList* out,
-  size_t* next_index, const Token* use) {
-  Source* source = lexer->pp_source;
-  PpTokenList* raw_args = NULL;
+static int expand_function_invocation(Lexer *lexer, const Macro *macro,
+                                      const Token *name, Token **toks,
+                                      size_t count, size_t lparen_index,
+                                      const PpHideSet *set, unsigned depth,
+                                      PpTokenList *out, size_t *next_index,
+                                      const Token *use) {
+  Source *source = lexer->pp_source;
+  PpTokenList *raw_args = NULL;
   size_t raw_arg_count = 0;
   size_t after = 0;
-  PpTokenList* expanded = NULL;
-  bool* plain = NULL;
-  PpTokenList subst = { NULL, 0, 0 };
+  PpTokenList *expanded = NULL;
+  bool *plain = NULL;
+  PpTokenList subst = {NULL, 0, 0};
   int status;
 
-  status = collect_arguments(source, toks, count, name, lparen_index,
-    &after, &raw_args, &raw_arg_count);
+  status = collect_arguments(source, toks, count, name, lparen_index, &after,
+                             &raw_args, &raw_arg_count);
   if (status != 0)
     return status;
 
   /* an empty argument list counts as zero arguments for a macro without
      parameters and as one empty argument otherwise (6.10.3p10) */
-  if (raw_arg_count == 1 && macro->param_count == 0
-    && raw_args[0].count == 0)
+  if (raw_arg_count == 1 && macro->param_count == 0 && raw_args[0].count == 0)
     raw_arg_count = 0;
 
   {
@@ -714,9 +716,9 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
         }
         for (size_t j = 0; j < raw_args[q].count; ++j) {
           Token *copy = macro_token_clone(raw_args[q].items[j]);
-          if (!copy ||
-              pp_token_list_push(&effective[named_count], copy) != 0) {
-            if (copy) token_destroy(copy);
+          if (!copy || pp_token_list_push(&effective[named_count], copy) != 0) {
+            if (copy)
+              token_destroy(copy);
             free(effective);
             status = -1;
             goto done;
@@ -729,12 +731,13 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
     }
     if (raw_arg_count != param_slots) {
       status = pp_located_error(source, name,
-        raw_arg_count < param_slots ? "missing macro argument"
+                                raw_arg_count < param_slots
+                                    ? "missing macro argument"
                                     : "surplus macro argument");
       goto done;
     }
-    if (!macro->is_variadic && raw_arg_count == 1 &&
-        macro->param_count == 0 && raw_args[0].count == 0)
+    if (!macro->is_variadic && raw_arg_count == 1 && macro->param_count == 0 &&
+        raw_args[0].count == 0)
       raw_arg_count = 0;
   }
   size_t param_slots = macro->param_count + (macro->is_variadic ? 1 : 0);
@@ -752,8 +755,8 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
       if (!macro_param_index(macro, macro->replacement[k], &p))
         continue;
       bool left_paste = k > 0 && pp_is_paste_token(macro->replacement[k - 1]);
-      bool right_paste = k + 1 < macro->count
-        && pp_is_paste_token(macro->replacement[k + 1]);
+      bool right_paste =
+          k + 1 < macro->count && pp_is_paste_token(macro->replacement[k + 1]);
       bool left_hash = k > 0 && pp_is_hash_token(macro->replacement[k - 1]);
       if (!left_paste && !right_paste && !left_hash)
         plain[p] = true;
@@ -765,26 +768,26 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
       /* argument tokens carry their own true source positions, so a
          predefined name inside an argument resolves there, not at the
          invocation site (6.10.3.1 prescan) */
-      status = expand_range(lexer, raw_args[p].items, 0, raw_args[p].count,
-        set, &expanded[p], &ignored, depth + 1, NULL);
+      status = expand_range(lexer, raw_args[p].items, 0, raw_args[p].count, set,
+                            &expanded[p], &ignored, depth + 1, NULL);
       if (status != 0)
         goto done;
     }
   }
 
   status = substitute_invocation(lexer, macro, raw_args, expanded, &subst,
-    use ? use : name);
+                                 use ? use : name);
   if (status != 0)
     goto done;
 
   /* rescan the substituted list with the invoking name disabled
      (6.10.3.4), then report the produced tokens at the use site */
   {
-    PpHideSet node = { macro->name, set };
+    PpHideSet node = {macro->name, set};
     size_t first = out->count;
     size_t ignored = 0;
-    status = expand_range(lexer, subst.items, 0, subst.count, &node,
-      out, &ignored, depth + 1, use ? use : name);
+    status = expand_range(lexer, subst.items, 0, subst.count, &node, out,
+                          &ignored, depth + 1, use ? use : name);
     if (status == 0) {
       rewrite_use_site(out->items, first, out->count, name);
       *next_index = after;
@@ -794,7 +797,8 @@ static int expand_function_invocation(Lexer* lexer, const Macro* macro,
 done:
   pp_token_list_destroy(&subst);
   if (expanded) {
-    for (size_t p = 0; p < macro->param_count + (macro->is_variadic ? 1 : 0); ++p)
+    for (size_t p = 0; p < macro->param_count + (macro->is_variadic ? 1 : 0);
+         ++p)
       pp_token_list_destroy(&expanded[p]);
     free(expanded);
   }
@@ -810,32 +814,31 @@ done:
  * edge is diagnosed when the macro is defined.  Returns 0, a positive
  * status after a located diagnostic, or -1 when out of memory.
  */
-static int paste_object_replacement(Lexer* lexer, const Macro* macro,
-  PpTokenList* out, const Token* use) {
-  Source* source = lexer->pp_source;
+static int paste_object_replacement(Lexer *lexer, const Macro *macro,
+                                    PpTokenList *out, const Token *use) {
+  Source *source = lexer->pp_source;
   for (size_t k = 0; k < macro->count; ++k) {
-    const Token* t = macro->replacement[k];
+    const Token *t = macro->replacement[k];
     if (pp_is_paste_token(t) && out->count > 0 && k + 1 < macro->count) {
-      const Token* right = macro->replacement[k + 1];
-      Token* left = out->items[out->count - 1];
+      const Token *right = macro->replacement[k + 1];
+      Token *left = out->items[out->count - 1];
       size_t left_length = strlen(left->spelling);
       size_t right_length = strlen(right->spelling);
-      char* combined = malloc(left_length + right_length + 1);
+      char *combined = malloc(left_length + right_length + 1);
       if (!combined)
         return -1;
       memcpy(combined, left->spelling, left_length);
       memcpy(combined + left_length, right->spelling, right_length);
       combined[left_length + right_length] = '\0';
       int kind = TOKEN_PP_OTHER;
-      if (!lexer_pp_single_token(combined, left_length + right_length,
-          &kind)) {
-        int status = pp_located_error(source, t,
-          "macro paste does not form a valid preprocessing token");
+      if (!lexer_pp_single_token(combined, left_length + right_length, &kind)) {
+        int status = pp_located_error(
+            source, t, "macro paste does not form a valid preprocessing token");
         free(combined);
         return status;
       }
-      Token* pasted = paste_token(left, combined, left_length + right_length,
-        kind);
+      Token *pasted =
+          paste_token(left, combined, left_length + right_length, kind);
       free(combined);
       if (!pasted)
         return -1;
@@ -850,14 +853,14 @@ static int paste_object_replacement(Lexer* lexer, const Macro* macro,
   return 0;
 }
 
-int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
-  const PpHideSet* set, PpTokenList* out, size_t* next, unsigned depth,
-  const Token* use) {
-  Source* source = lexer->pp_source;
+int expand_range(Lexer *lexer, Token **toks, size_t begin, size_t end,
+                 const PpHideSet *set, PpTokenList *out, size_t *next,
+                 unsigned depth, const Token *use) {
+  Source *source = lexer->pp_source;
   size_t i = begin;
 
   while (i < end) {
-    const Token* tok = toks[i];
+    const Token *tok = toks[i];
 
     /* the newline closes the logical line being expanded; it is kept so
        directive lines and text lines stay separated */
@@ -868,14 +871,15 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
       return 0;
     }
 
-    const Macro* macro = NULL;
-    if (tok->kind == TOKEN_PP_IDENTIFIER && !pp_hide_set_contains(set, tok->spelling))
+    const Macro *macro = NULL;
+    if (tok->kind == TOKEN_PP_IDENTIFIER &&
+        !pp_hide_set_contains(set, tok->spelling))
       macro = macro_table_find(lexer->pp_macros, tok->spelling);
     if (!macro) {
       /* predefined names expand only when the table missed and no hide
          set from a rescanned replacement shields them */
-      if (tok->kind == TOKEN_PP_IDENTIFIER
-        && !pp_hide_set_contains(set, tok->spelling)) {
+      if (tok->kind == TOKEN_PP_IDENTIFIER &&
+          !pp_hide_set_contains(set, tok->spelling)) {
         size_t first = out->count;
         int dyn = predefined_push(lexer, out, tok, use);
         if (dyn < 0)
@@ -896,7 +900,7 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
       return pp_located_error(source, tok, "macro expansion too deep");
 
     if (macro->kind == MACRO_OBJECT) {
-      PpHideSet node = { macro->name, set };
+      PpHideSet node = {macro->name, set};
       size_t first = out->count;
       size_t ignored = 0;
       /* an object-like replacement pastes its ## before the rescan
@@ -909,27 +913,26 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
         }
       int sub;
       if (pastes) {
-        PpTokenList joined = { NULL, 0, 0 };
-        sub = paste_object_replacement(lexer, macro, &joined,
-          use ? use : tok);
+        PpTokenList joined = {NULL, 0, 0};
+        sub = paste_object_replacement(lexer, macro, &joined, use ? use : tok);
         if (sub == 0)
-          sub = expand_range(lexer, joined.items, 0, joined.count,
-            &node, out, &ignored, depth + 1, use ? use : tok);
+          sub = expand_range(lexer, joined.items, 0, joined.count, &node, out,
+                             &ignored, depth + 1, use ? use : tok);
         pp_token_list_destroy(&joined);
       } else {
         /* the rescan input must carry the use site so a nested
            invocation's arguments (and predefined names in them) resolve
            there, not at the definition (6.10.3.4) */
-        PpTokenList primed = { NULL, 0, 0 };
+        PpTokenList primed = {NULL, 0, 0};
         for (size_t k = 0; k < macro->count; ++k) {
           if (push_primed_copy(&primed, macro->replacement[k],
-              use ? use : tok) != 0) {
+                               use ? use : tok) != 0) {
             pp_token_list_destroy(&primed);
             return -1;
           }
         }
-        sub = expand_range(lexer, primed.items, 0, primed.count,
-          &node, out, &ignored, depth + 1, use ? use : tok);
+        sub = expand_range(lexer, primed.items, 0, primed.count, &node, out,
+                           &ignored, depth + 1, use ? use : tok);
         pp_token_list_destroy(&primed);
       }
       if (sub != 0)
@@ -951,8 +954,8 @@ int expand_range(Lexer* lexer, Token** toks, size_t begin, size_t end,
       continue;
     }
 
-    int sub = expand_function_invocation(lexer, macro, tok, toks, end, j,
-      set, depth, out, &i, use ? use : tok);
+    int sub = expand_function_invocation(lexer, macro, tok, toks, end, j, set,
+                                         depth, out, &i, use ? use : tok);
     if (sub != 0)
       return sub;
   }

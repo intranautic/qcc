@@ -1,8 +1,8 @@
 #ifndef QCC_LOWER_H_
 #define QCC_LOWER_H_
 
-#include "qcc/unit.h"
 #include "qcc/llir.h"
+#include "qcc/unit.h"
 
 /*
  * Lower a checked translation unit into the typed low-level IR.  On success

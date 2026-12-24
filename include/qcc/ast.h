@@ -68,70 +68,70 @@ struct node {
   union {
     // expr
     struct {
-      const Token* op;
-      Node* lhs;
-      Node* rhs;
+      const Token *op;
+      Node *lhs;
+      Node *rhs;
     } e;
     // function call
     struct {
-      Node* name;
-      Node* args;
+      Node *name;
+      Node *args;
     } f;
     // constant value (no symbol)
     struct {
-      Type* type;
-      const Token* value;
+      Type *type;
+      const Token *value;
     } v;
     // control
     struct {
-      Node* cond;
-      Node* ifnode;
-      Node* elnode;
+      Node *cond;
+      Node *ifnode;
+      Node *elnode;
     } c;
     // symbol
     struct {
-      Symbol* symbol;
-      Node* body;
+      Symbol *symbol;
+      Node *body;
     } s;
     // declarator
     struct {
-      const Token* spec;
-      void* init; // TODO: initializer list parsing
+      const Token *spec;
+      void *init; // TODO: initializer list parsing
     } d;
     // NODE_TRANSLATION_UNIT: `body` is the first external declaration
     // NODE_OBJECT: `init` is the optional scalar initializer (6.7.8)
     // NODE_PROTOTYPE / NODE_FUNCTION: `params` is the parameter list and
     // `body` is the compound statement of a definition (6.8.2, 6.9.1)
     struct {
-      const Token* name;
-      Node* params;
-      Node* body;
-      Node* init;
+      const Token *name;
+      Node *params;
+      Node *body;
+      Node *init;
     } decl;
     // member access
     struct {
-      const Token* op;
-      Node* object;
-      const Token* member;
+      const Token *op;
+      Node *object;
+      const Token *member;
     } access;
     // initializer list / element
     struct {
-      Node* elements;
-      Node* designators;
-      Node* value;
+      Node *elements;
+      Node *designators;
+      Node *value;
     } init;
     // NODE_FOR
     struct {
-      Node* init;
-      Node* cond;
-      Node* step;
-      Node* body;
+      Node *init;
+      Node *cond;
+      Node *step;
+      Node *body;
     } loop;
     // NODE_IDENT
     struct {
-      const Token* name;
+      const Token *name;
     } ident;
-    const Token* label;
+    const Token *label;
   };
   /* physical span of the construct, 1-based, 0 when unknown */
   int line;
@@ -139,9 +139,9 @@ struct node {
   int end_line;
   int end_column;
   /* borrowed source the construct was spelled in, for diagnostics */
-  Source* origin;
+  Source *origin;
   /* next sibling in an ordered list; a node belongs to at most one list */
-  Node* next;
+  Node *next;
 
   /*
    * Semantic annotations.  They are borrowed references: a type is a canonical
@@ -156,23 +156,23 @@ struct node {
    * are parser-filled as noted below; `symbol`, `binding_id`, `sem_flags`
    * and `sem_op` are filled in by semantics_check().
    */
-  Type* type;            /* type of the construct; parser-built on
-                            declaration nodes, NULL before checking on the
-                            rest */
-  Type* operand_type;    /* NODE_SIZEOF: type-name operand the parser built,
-                            NULL when e.lhs holds the operand expression */
-  int storage_class;     /* declaration storage: 1 static, 2 extern, 0 auto;
-                            parser-filled on declaration nodes */
-  Symbol* symbol;        /* binding a declaration or identifier refers to */
-  int binding_id;        /* stable binding id, 0 when the node binds nothing */
-  unsigned sem_flags;    /* SEM_* */
-  const char* sem_op;    /* operator name, e.g. "add"; NULL when unused */
+  Type *type;         /* type of the construct; parser-built on
+                         declaration nodes, NULL before checking on the
+                         rest */
+  Type *operand_type; /* NODE_SIZEOF: type-name operand the parser built,
+                         NULL when e.lhs holds the operand expression */
+  int storage_class;  /* declaration storage: 1 static, 2 extern, 0 auto;
+                         parser-filled on declaration nodes */
+  Symbol *symbol;     /* binding a declaration or identifier refers to */
+  int binding_id;     /* stable binding id, 0 when the node binds nothing */
+  unsigned sem_flags; /* SEM_* */
+  const char *sem_op; /* operator name, e.g. "add"; NULL when unused */
   /* conversion trailers resolved by semantics: the value produced by this
      node is converted to conv_type (or tested as a boolean).  op_type is
      the C computation/common type for binary, compound assignment and
      increment nodes.  All are borrowed type references. */
-  Type* conv_type;
-  Type* op_type;
+  Type *conv_type;
+  Type *op_type;
   unsigned char conv_kind; /* SEM_CONV_* */
 };
 
@@ -183,24 +183,24 @@ typedef enum {
 } SemConv;
 
 /* sem_flags bits */
-#define SEM_LVALUE     (1u << 0)  /* identifier designates an object */
-#define SEM_PARAMETER  (1u << 1)  /* declaration of a function parameter */
-#define SEM_TENTATIVE  (1u << 2)  /* tentative definition (6.9.2p2) */
-#define SEM_DEFINED    (1u << 3)  /* has an initializer or a function body */
-#define SEM_DESIGNATOR (1u << 4)  /* identifier designates a function */
+#define SEM_LVALUE (1u << 0)     /* identifier designates an object */
+#define SEM_PARAMETER (1u << 1)  /* declaration of a function parameter */
+#define SEM_TENTATIVE (1u << 2)  /* tentative definition (6.9.2p2) */
+#define SEM_DEFINED (1u << 3)    /* has an initializer or a function body */
+#define SEM_DESIGNATOR (1u << 4) /* identifier designates a function */
 
 /* printed name of a node kind, never NULL */
-const char* ast_kindname(int kind);
+const char *ast_kindname(int kind);
 
 /* recursively dump a tree or a sibling list */
-void ast_dump(Node* root, int depth);
+void ast_dump(Node *root, int depth);
 
 /*
  * Recursively destroy a tree that is NOT owned by a parser registry, that is
  * one built by hand or detached from it.  Nodes produced by `parser_run` are
  * owned by the parser and must be released with `ast_destroy_all`.
  */
-void ast_destroy(Node* root);
+void ast_destroy(Node *root);
 
 /*
  * Destroy a flat registration array: every entry is freed exactly once and no
@@ -208,8 +208,8 @@ void ast_destroy(Node* root);
  * separate entries of the same array and its tokens are borrowed from the
  * lexer, so this releases a whole tree, complete or partial.
  */
-void ast_destroy_all(Node** nodes, size_t count);
+void ast_destroy_all(Node **nodes, size_t count);
 
 /* premature optimization on ast */
-void ast_fold(Node* root);
+void ast_fold(Node *root);
 #endif // AST_H_

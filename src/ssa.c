@@ -53,8 +53,8 @@ static int verify_use(IrFunction *f, const Cfg *cfg, const size_t *idom,
   if (di == (size_t)-1 || !cfg->nodes[di].reachable)
     return -1;
   if (defs[id].block == use_block)
-    return order >= 0 && (defs[id].order < 0 || defs[id].order < order)
-      ? 0 : -1;
+    return order >= 0 && (defs[id].order < 0 || defs[id].order < order) ? 0
+                                                                        : -1;
   return cfg_dominates(cfg, idom, defs[id].block, use_block) ? 0 : -1;
 }
 
@@ -116,8 +116,7 @@ static int verify_function(IrFunction *f) {
         if (check_owner(f, in->args[k]) != 0)
           goto done;
       for (size_t k = 0; k < in->nphi; k++)
-        if (check_owner(f, in->phi[k].value) != 0 ||
-            !in->phi[k].block ||
+        if (check_owner(f, in->phi[k].value) != 0 || !in->phi[k].block ||
             in->phi[k].block->function != f)
           goto done;
       if (in->dest.temp) {
@@ -147,44 +146,50 @@ static int verify_function(IrFunction *f) {
           IrBlock *pred = in->phi[k].block;
           int found = 0;
           for (CfgEdge *e = cfg->nodes[bi].preds; e; e = e->next)
-            if (e->block == pred) { found = 1; break; }
+            if (e->block == pred) {
+              found = 1;
+              break;
+            }
           if (!found)
             goto done;
           for (size_t j = 0; j < k; j++)
             if (in->phi[j].block == pred)
               goto done;
-          if (verify_use(f, cfg, idom, defs, ntemps, b,
-                in->phi[k].value, order, 1, pred) != 0)
+          if (verify_use(f, cfg, idom, defs, ntemps, b, in->phi[k].value, order,
+                         1, pred) != 0)
             goto done;
         }
         for (CfgEdge *e = cfg->nodes[bi].preds; e; e = e->next) {
           int found = 0;
           for (size_t k = 0; k < in->nphi; k++)
-            if (in->phi[k].block == e->block) { found = 1; break; }
+            if (in->phi[k].block == e->block) {
+              found = 1;
+              break;
+            }
           if (!found)
             goto done;
         }
       } else {
         if (in->op == IR_CALL && in->indirect &&
-            verify_use(f, cfg, idom, defs, ntemps, b, in->callee_val,
-              order, 0, NULL) != 0)
+            verify_use(f, cfg, idom, defs, ntemps, b, in->callee_val, order, 0,
+                       NULL) != 0)
           goto done;
-        if (verify_use(f, cfg, idom, defs, ntemps, b, in->a, order, 0,
-              NULL) != 0)
+        if (verify_use(f, cfg, idom, defs, ntemps, b, in->a, order, 0, NULL) !=
+            0)
           goto done;
-        if (verify_use(f, cfg, idom, defs, ntemps, b, in->b, order, 0,
-              NULL) != 0)
+        if (verify_use(f, cfg, idom, defs, ntemps, b, in->b, order, 0, NULL) !=
+            0)
           goto done;
         for (size_t k = 0; k < in->nargs; k++)
-          if (verify_use(f, cfg, idom, defs, ntemps, b, in->args[k], order,
-                0, NULL) != 0)
+          if (verify_use(f, cfg, idom, defs, ntemps, b, in->args[k], order, 0,
+                         NULL) != 0)
             goto done;
       }
       order++;
     }
     if (b->term == IR_RET || b->term == IR_JNZ) {
-      if (verify_use(f, cfg, idom, defs, ntemps, b, b->value, order, 0,
-            NULL) != 0)
+      if (verify_use(f, cfg, idom, defs, ntemps, b, b->value, order, 0, NULL) !=
+          0)
         goto done;
     }
   }
@@ -358,7 +363,7 @@ static int ssa_insert_phis(SsaCtx *ctx, SsaSlotState *slot) {
 }
 
 static int ssa_rename_block(SsaCtx *ctx, size_t bi, size_t **children,
-  size_t *child_count) {
+                            size_t *child_count) {
   IrBlock *b = ctx->cfg->nodes[bi].block;
   size_t nslots = ctx->nslots;
   size_t *saved = qcc_malloc_array(nslots, sizeof(*saved));
@@ -391,8 +396,7 @@ static int ssa_rename_block(SsaCtx *ctx, size_t bi, size_t **children,
     } else if (in->op == IR_STORE) {
       SsaSlotState *s = ssa_find_slot(ctx, in->b.temp);
       if (s) {
-        if (ssa_slot_push(s, in->a) != 0 ||
-            ir_erase_inst(b, in) != 0) {
+        if (ssa_slot_push(s, in->a) != 0 || ir_erase_inst(b, in) != 0) {
           free(saved);
           return -1;
         }
