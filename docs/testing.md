@@ -21,10 +21,15 @@ as described in `README.md`).
 
 ## Fuzz runner
 
-The fuzzer takes only two inputs: the compiler binary and an ANTLR4 grammar.
+The fuzzer takes the program under test and an ANTLR grammar as its inputs.
 It uses [Grammarinator](https://github.com/renatahodovan/grammarinator) to
-process the grammar and generate random programs, then runs the binary on each
-generated program. Install the runtime dependency with:
+process the grammar and generate random programs. Each generated program is
+compiled with a reference standard C compiler (`gcc -std=c99 -pedantic-errors
+-O0 -c` by default) and with the target binary (`<binary> -c`); the run fails when they
+disagree: the target rejects a program the reference compiler accepts, or the
+target accepts a program the reference compiler rejects. Crashes, timeouts,
+and sanitizer diagnostics are also failures. Install the runtime dependency
+with:
 
 ```sh
 pip install grammarinator
@@ -39,17 +44,20 @@ these defaults. The runner can also be invoked directly:
 python3 tools/run_fuzz.py ./qcc grammar/C.g4 --seed 7 --iterations 10 --max-depth 20
 ```
 
-Options are `--seed`, `--iterations`, `--timeout`, `--max-depth`, `--keep`
-(retain the temporary generated grammar and cases), and `--verbose` (print each
-generated case). Each case is generated deterministically from the supplied
-seed and case index, so a reported failure includes a reproduce command.
+Options are `--seed`, `--cc` (reference compiler, default `gcc` or `$CC`),
+`--iterations`, `--timeout`, `--max-depth`, `--keep` (retain the temporary
+generated grammar and cases), and `--verbose` (print each generated case).
+Each case is generated deterministically from the supplied seed and case
+index, so a reported failure includes a reproduce command.
 
-Randomly generated programs are often not valid C; normal compiler diagnostics
-and nonzero diagnostic exit statuses are recorded as `diagnosed`, while clean
-compilations are recorded as `accepted`. The runner reports a failure when the
-binary hangs past `--timeout`, dies from a signal, emits AddressSanitizer or
-UndefinedBehaviorSanitizer diagnostics, or when Grammarinator fails to
-generate a case. A failing case prints its kind, source, and work directory.
+Randomly generated programs may be valid or invalid C. A case passes when the
+target compiler and the reference compiler agree: both accept it and produce
+an object file, or both reject it with diagnostics. A failure is reported when
+the target rejects a program accepted by the reference compiler, accepts a
+program rejected by the reference compiler, hangs past `--timeout`, dies from
+a signal, emits AddressSanitizer or UndefinedBehaviorSanitizer diagnostics, or
+when Grammarinator fails to generate a case. A failing case prints its kind,
+source, compiler output, reproduce command, and work directory.
 
 The bundled `grammar/C.g4` describes C99 declarations, functions, statements,
 expressions, type names, and literals. Replace the grammar file to fuzz a

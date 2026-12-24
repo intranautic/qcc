@@ -5,15 +5,17 @@ Usage: python3 tools/run_fuzz.py <binary> <grammar.g4> [options]
 
 The fuzzer takes only the program under test and an ANTLR grammar as its
 inputs. Grammarinator processes the grammar and generates random programs;
-the fuzzer runs the binary on each generated program and reports crashes,
-hangs, and sanitizer diagnostics. Normal compiler diagnostics are expected
-for randomly generated programs and are not failures.
+the fuzzer runs the binary on each generated program and compares its
+acceptance with a reference C compiler, reports conformance mismatches,
+crashes, hangs, and sanitizer diagnostics. Normal diagnostics are expected
+when both compilers reject an invalid generated program and are not failures.
 """
 
 import argparse
 import os
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -111,6 +113,14 @@ def resolve_binary(binary):
     return found or binary
 
 
+def first_line(text):
+    for line in text.splitlines():
+        line = line.strip()
+        if line:
+            return line[:300]
+    return ""
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         description="Generate random programs from a grammar with Grammarinator and run a binary on them."
@@ -118,6 +128,8 @@ def parse_args(argv):
     parser.add_argument("binary", help="compiler binary to fuzz")
     parser.add_argument("grammar", help="ANTLR4 .g4 grammar describing the input language")
     parser.add_argument("--seed", type=int, default=env_int("FUZZ_SEED", default_seed()))
+    parser.add_argument("--cc", default=os.environ.get("CC") or "gcc",
+                        help="reference standard C compiler used as the conformance oracle")
     parser.add_argument("--iterations", type=int, default=env_int("FUZZ_ITERATIONS", DEFAULT_ITERATIONS))
     parser.add_argument("--timeout", type=float, default=env_float("FUZZ_TIMEOUT", DEFAULT_TIMEOUT))
     parser.add_argument("--max-depth", type=int, default=env_int("FUZZ_MAX_DEPTH", DEFAULT_MAX_DEPTH))
@@ -159,16 +171,23 @@ def main(argv=None):
         )
         return 2
 
+    reference_cc = shutil.which(args.cc) or (args.cc if os.path.isfile(args.cc) else None)
+    if not reference_cc:
+        print(f"qcc fuzz: reference compiler not found: {args.cc}", file=sys.stderr)
+        return 2
+
     workdir = Path(tempfile.mkdtemp(prefix="qcc-fuzz-"))
     grammar_out = workdir / "grammar"
     grammar_out.mkdir()
     cases_dir = workdir / "cases"
     cases_dir.mkdir()
+    objects_dir = workdir / "objects"
+    objects_dir.mkdir()
     grammar_name = grammar_path.stem
     generator_name = f"{grammar_name}Generator"
 
     print(
-        f"qcc fuzz: binary={binary} grammar={grammar_path} seed={args.seed} "
+        f"qcc fuzz: binary={binary} grammar={grammar_path} cc={reference_cc} seed={args.seed} "
         f"iterations={args.iterations} timeout={args.timeout:g} max_depth={args.max_depth}"
     )
 
@@ -186,7 +205,7 @@ def main(argv=None):
         return 2
 
     accepted = 0
-    diagnosed = 0
+    rejected = 0
     failures = 0
 
     for index in range(args.iterations):
@@ -228,54 +247,101 @@ def main(argv=None):
         if args.verbose:
             print(f"case={index} seed={case_seed} bytes={len(source)}")
 
-        result = run_process(
-            [binary, str(source_path)],
+        target_obj = objects_dir / f"target_{index:04d}.o"
+        reference_obj = objects_dir / f"reference_{index:04d}.o"
+        target = run_process(
+            [binary, "-c", str(source_path), "-o", str(target_obj)],
             timeout=args.timeout,
             cwd=str(source_path.parent),
         )
-        combined = result["stdout"] + "\n" + result["stderr"]
+        combined = target["stdout"] + "\n" + target["stderr"]
         failure_kind = None
         detail = ""
-        if result["spawn_error"]:
+        if target["spawn_error"]:
             failure_kind = "spawn-error"
-            detail = result["stderr"].strip()
-        elif result["timed_out"]:
+            detail = target["stderr"].strip()
+        elif target["timed_out"]:
             failure_kind = "timeout"
             detail = f"exceeded {args.timeout:g}s"
-        elif result["signaled"]:
+        elif target["signaled"]:
             failure_kind = "signal"
             try:
-                detail = signal.Signals(-result["returncode"]).name
+                detail = signal.Signals(-target["returncode"]).name
             except ValueError:
-                detail = f"signal {-result['returncode']}"
+                detail = f"signal {-target['returncode']}"
         elif SANITIZER_RE.search(combined):
             failure_kind = "sanitizer"
             match = SANITIZER_RE.search(combined)
             detail = match.group(0) if match else "sanitizer"
 
+        if failure_kind is None:
+            reference = run_process(
+                [reference_cc, "-std=c99", "-pedantic-errors", "-O0", "-c", str(source_path), "-o", str(reference_obj)],
+                timeout=args.timeout,
+                cwd=str(source_path.parent),
+            )
+            reference_combined = reference["stdout"] + "\n" + reference["stderr"]
+            if reference["spawn_error"]:
+                failure_kind = "reference-error"
+                detail = reference["stderr"].strip()
+            elif reference["timed_out"]:
+                failure_kind = "reference-timeout"
+                detail = f"exceeded {args.timeout:g}s"
+            elif reference["signaled"]:
+                failure_kind = "reference-signal"
+                detail = f"signal {-reference['returncode']}"
+            elif SANITIZER_RE.search(reference_combined):
+                failure_kind = "reference-sanitizer"
+                detail = SANITIZER_RE.search(reference_combined).group(0)
+            else:
+                reference_ok = reference["returncode"] == 0
+                target_ok = target["returncode"] == 0
+                if target_ok and not target_obj.is_file():
+                    failure_kind = "missing-output"
+                    detail = "target compiler succeeded without producing an object file"
+                elif reference_ok and not target_ok:
+                    failure_kind = "rejected-valid-program"
+                    detail = first_line(target["stderr"] + "\n" + target["stdout"])
+                elif not reference_ok and target_ok:
+                    failure_kind = "accepted-invalid-program"
+                    detail = first_line(reference["stderr"] + "\n" + reference["stdout"])
+                elif not reference_ok and not target_ok:
+                    rejected += 1
+                    if args.verbose:
+                        print(f"case={index} seed={case_seed} result=match-reject")
+                else:
+                    accepted += 1
+                    if args.verbose:
+                        print(f"case={index} seed={case_seed} result=match-accept")
+
         if failure_kind:
             failures += 1
-            print(f"FAIL case={index} seed={case_seed} kind={failure_kind} detail={detail}")
+            print(
+                f"FAIL case={index} seed={case_seed} kind={failure_kind} "
+                f"detail={detail or 'see compiler output'}"
+            )
             print(f"source={source_path}")
-            print(f"reproduce=python3 tools/run_fuzz.py {binary} {grammar_path} --seed {case_seed} --iterations 1 --timeout {args.timeout:g} --max-depth {args.max_depth}")
-            if result["stderr"].strip():
-                print("stderr:")
-                print(result["stderr"].rstrip())
-            if result["stdout"].strip():
-                print("stdout:")
-                print(result["stdout"].rstrip())
+            reproduce = [
+                "python3", "tools/run_fuzz.py", binary, str(grammar_path),
+                "--cc", reference_cc, "--seed", str(case_seed), "--iterations", "1",
+                "--timeout", f"{args.timeout:g}", "--max-depth", str(args.max_depth),
+            ]
+            print(f"reproduce={shlex.join(reproduce)}")
+            if target["stderr"].strip():
+                print("target stderr:")
+                print(target["stderr"].rstrip())
+            if target["stdout"].strip():
+                print("target stdout:")
+                print(target["stdout"].rstrip())
             print("source:")
             print(source.rstrip())
             print(f"workdir={workdir}")
             return 1
-        if result["returncode"] == 0:
-            accepted += 1
-        else:
-            diagnosed += 1
 
     print(
         f"qcc fuzz: completed cases={args.iterations} accepted={accepted} "
-        f"diagnosed={diagnosed} failures={failures} workdir={workdir if args.keep else 'removed'}"
+        f"rejected={rejected} failures={failures} "
+        f"workdir={workdir if args.keep else 'removed'}"
     )
     if args.keep:
         print(f"kept workdir: {workdir}")
