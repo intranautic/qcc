@@ -46,8 +46,10 @@ Code generation requires QBE (installed or built below) and the system
 
 Use `-v` to trace external commands and `-save-temps` or `--keep-temps`
 to retain intermediates in the reported temporary directories. Both
-`-o app` and `-oapp` work, as do `-I dir` and `-Idir`. Run `./qcc --help`
-for all options.
+`-o app` and `-oapp` work, as do `-I dir` and `-Idir`. Use `-j N` (or
+`-jN`, `--jobs N`) to compile up to `N` translation units in parallel.
+Run `./qcc -h` for a short summary, `./qcc --help` for all options, or
+`./qcc` with no arguments for the short help dialog.
 
 ### GCC-compatible options
 
@@ -68,6 +70,7 @@ detection. The native driver supports these controls:
 | `-Wl,...`, `-Xlinker ARG` | Pass arguments to the linker in input order |
 | `-pie`, `-shared` | Select the executable or shared library link mode |
 | `-B DIR`, `-no-canonical-prefixes` | Search DIR for QBE and pass toolchain prefix controls to cc |
+| `-j N`, `--jobs N` | Compile up to N translation units in parallel worker processes |
 | `-dumpversion`, `--version` | Report the QCC version |
 | `-P`, `-w` | Suppress `-E` line markers / suppress warnings |
 | `-fdiagnostics-show-caret`, `-fno-diagnostics-show-caret` | Enable or disable source-line and caret context after each diagnostic |

@@ -21,6 +21,11 @@ scan -> preprocess -> classify/literal conversion -> parse -> semantics
   input order.
 * `-c`: write an object file (`-o FILE` or `<basename>.o`).
 * `-S`: write assembly (`-o FILE` or `<basename>.s`).
+* `-j N` / `--jobs N`: compile up to `N` translation units in parallel worker
+  processes (default 1). The parent waits for all inputs, then links objects
+  in original input order; final status follows the same first-failure /
+  `-pass-exit-codes` rules as sequential compilation. `-jN` and `--jobs=N`
+  are also accepted.
 * `-E`: print the preprocessed token stream (`-o FILE` redirects it).
 * `-fsyntax-only`: run through parsing and semantics checking without lowering
   or emitting code.
@@ -57,8 +62,9 @@ rendering (see [diagnostics.md](diagnostics.md)).
 GCC-specific frontend or pipeline options (C++/assembly inputs, other
 standards, `-Wp`, `-Xpreprocessor`, `-pipe`, `-specs=`, `--sysroot=`,
 `-g`/`-f`/`-m`/`-O`/`-W` families, etc.) select the installed `gcc` for the
-whole command; QCC AST/IR dumps require native mode. Run `qcc --help` for the
-full option list.
+whole command; QCC AST/IR dumps require native mode. Run `qcc -h` for a short
+help summary, `qcc --help` for the complete option list, or `qcc` with no
+arguments for the short help dialog.
 
 ## Toolchain and temporary files
 
