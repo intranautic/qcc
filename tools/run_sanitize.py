@@ -50,8 +50,6 @@ def main():
         use_bundled = (os.path.isfile(bundled_qbe) and
                        os.access(bundled_qbe, os.X_OK))
         flags = list(CFLAGS)
-        if use_bundled:
-            flags.append("-DQCC_BUNDLED_QBE")
         objdir = os.path.join(root, "obj")
         os.makedirs(objdir)
         print("sanitize: compiling %d sources" % len(SOURCES))

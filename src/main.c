@@ -393,7 +393,8 @@ static char *qbe_program(const Config *config) {
   char *path = find_program("qbe", config->prefix);
   if (path)
     return path;
-#ifdef QCC_BUNDLED_QBE
+  /* Prefer a private backend beside the driver, even when no compile-time
+   * bundled-backend flag was requested; the lookup is harmless if absent. */
   char exe[4096];
   ssize_t n = readlink("/proc/self/exe", exe, sizeof exe);
   if (n > 0 && (size_t)n < sizeof exe) {
@@ -405,7 +406,6 @@ static char *qbe_program(const Config *config) {
         return strdup(exe);
     }
   }
-#endif
   return strdup("qbe");
 }
 

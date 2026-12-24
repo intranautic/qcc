@@ -43,7 +43,6 @@ debug: DEBUG = -DQCC_DEBUG
 debug: qcc
 
 ifeq ($(BACKEND),bundled)
-QBE_FLAGS := -DQCC_BUNDLED_QBE
 QCC_BUNDLED := yes
 qcc: qcc-qbe
 $(RELEASE)/qcc: $(RELEASE)/qcc-qbe
@@ -72,17 +71,17 @@ FORCE:
 $(OBJDIR)/flags: private FLAGS = $(CFLAGS) $(DEBUG)
 $(RELEASE)/obj/flags: private FLAGS = $(RELEASE_CFLAGS)
 # Preserve single quotes in command-line macro definitions.
-flag_string = $(CC) $(COMMON) $(CPPFLAGS) $(FLAGS) $(QBE_FLAGS) $(LDFLAGS) $(LDLIBS)
+flag_string = $(CC) $(COMMON) $(CPPFLAGS) $(FLAGS) $(LDFLAGS) $(LDLIBS)
 $(OBJDIR)/flags $(RELEASE)/obj/flags: FORCE
 	@mkdir -p "$(@D)"
 	@printf '%s\n' '$(subst ','"'"',$(flag_string))' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm -f "$@.tmp" || mv "$@.tmp" "$@"
 
 $(OBJDIR)/%.o: src/%.c $(OBJDIR)/flags
-	$(CC) $(COMMON) $(CPPFLAGS) $(QBE_FLAGS) $(CFLAGS) $(DEBUG) -c "$<" -o "$@"
+	$(CC) $(COMMON) $(CPPFLAGS) $(CFLAGS) $(DEBUG) -c "$<" -o "$@"
 
 $(RELEASE)/obj/%.o: src/%.c $(RELEASE)/obj/flags
-	$(CC) $(COMMON) $(CPPFLAGS) $(QBE_FLAGS) $(RELEASE_CFLAGS) -c "$<" -o "$@"
+	$(CC) $(COMMON) $(CPPFLAGS) $(RELEASE_CFLAGS) -c "$<" -o "$@"
 
 qcc: $(OBJECTS)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJECTS) $(LDLIBS) -o "$@"
