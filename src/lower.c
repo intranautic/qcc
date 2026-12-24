@@ -812,6 +812,8 @@ static IrValue lower_binary(Lower *l, Node *node) {
     (void)lower_expr(l, node->e.lhs);
     if (l->failed)
       return ir_none();
+    if (is_aggregate_type(node->type))
+      return lower_expr(l, node->e.rhs);
     return lower_value(l, node->e.rhs);
   }
 

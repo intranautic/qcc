@@ -826,7 +826,35 @@ static void test_ssa_construct_refuses_unreachable(void) {
   ir_module_destroy(m);
 }
 
+static void test_fold_jnz_phi_pred(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "foldphi", IR_W);
+  IrBlock *entry = ir_block(f, "entry"), *test = ir_block(f, "test");
+  IrBlock *left = ir_block(f, "left"), *right = ir_block(f, "right");
+  IrValue cond, pv = ir_temp(f, IR_W);
+  IrInst *phi;
+  IrPhiArg args[2];
+  assert(ir_param(f, "x", IR_W, &cond) == 0);
+  assert(ir_jnz(entry, cond, test, right) == 0);
+  assert(ir_jnz(test, ir_imm(IR_W, 1), left, right) == 0);
+  assert(ir_ret(left, ir_imm(IR_W, 1)) == 0);
+  args[0].block = entry;
+  args[0].value = ir_imm(IR_W, 2);
+  args[1].block = test;
+  args[1].value = ir_imm(IR_W, 3);
+  assert(ir_phi(right, pv, 2, args) == 0);
+  phi = right->first;
+  assert(phi && phi->op == IR_PHI);
+  assert(ir_ret(right, pv) == 0);
+  assert(ssa_verify(m) == 0);
+  assert(opt_pass_cfg_simplify(m) == 0);
+  assert(test->term == IR_JMP && test->target == left);
+  assert(phi->nphi == 1 && phi->phi[0].block == entry);
+  assert(ssa_verify(m) == 0);
+  ir_module_destroy(m);
+}
 int main(void) {
+  test_fold_jnz_phi_pred();
   test_global_dce();
   test_global_initializers();
   test_global_phi();

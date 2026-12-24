@@ -1113,14 +1113,31 @@ class Frontend(unittest.TestCase):
         self.check("void x;",
                    error="1:1: error: unsupported declaration specifier 'void'")
         self.check("int f(float);", out=("NODE_TRANSLATION_UNIT", "NODE_PROTOTYPE f"))
-        # Pointer assignment requires identical chains and no compound.
+        # Pointer assignment rejects distinct pointee kinds/ranges, but
+        # accepts targets differing only in signedness as GCC does in its
+        # default (non-pedantic) mode.
         self.check("int main(void){int *p; char *c; p = c; return 0;}",
                    error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
+        self.check("int main(void){int *p; long *q; p = q; return 0;}",
+                   error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
+        self.check("int f(int *p){return *p;}"
+                   " int main(void){char c; return f(&c);}",
+                   error="1:59: error: incompatible argument type 'pointer' for parameter 'pointer'")
         self.check("int main(void){int *p; p += 1; return 0;}",
                    out=("NODE_TRANSLATION_UNIT", "NODE_FUNCTION main"))
+        self.check("int main(void){unsigned int u = 1; int *p = &u;"
+                   " unsigned int *q = &u; p = q; q = p; return *p - 1;}",
+                   out=("NODE_OBJECT p #3", "NODE_OBJECT q #4",
+                        "NODE_ASSIGN = assign pointer",
+                        "NODE_ASSIGN = assign pointer"))
+        self.check("int f(int *p){return *p;}"
+                   " int main(void){unsigned int u = 3; return f(&u) - 3;}",
+                   out=("NODE_FUNCTION f", "NODE_FUNCTION main"))
+        self.check("unsigned int g; unsigned int *f(void){return &g;}"
+                   " int *h(void){unsigned int *p = &g; return p;}",
+                   out=("NODE_FUNCTION f", "NODE_FUNCTION h"))
         # A null pointer constant converts to any object pointer and
-        # `void *` interchanges with object pointers (6.5.16.1p1);
-        # distinct object-pointer chains still reject.
+        # `void *` interchanges with object pointers (6.5.16.1p1).
         self.check("int main(void){int *p = 0; p = 0; return 0;}",
                    out=("NODE_OBJECT p #2", "NODE_ASSIGN = assign pointer"))
         self.check("int main(void){int *p; void *v; p = v; v = p; return 0;}",
@@ -1128,17 +1145,26 @@ class Frontend(unittest.TestCase):
                         "NODE_ASSIGN = assign pointer",
                         "NODE_ASSIGN = assign pointer"))
         self.check("int main(void){int *p; void *v; if (p == v) return 1;"
-                   " if (p != v) return 2; if (p == 0) return 3; return 0;}",
+                   " if (p != v) return 2; if (p == 0) return 3;"
+                   " if (p < v) return 4; if (p >= 0) return 5;"
+                   " if (0 < p) return 6; if (v != 0) return 7; return 0;}",
                    out=("NODE_BINARY == eq int", "NODE_BINARY != ne int",
-                        "NODE_BINARY == eq int"))
-        self.check("int main(void){int *p; long *q; p = q; return 0;}",
-                   error="1:37: error: incompatible type 'pointer' in an assignment to 'pointer'")
-        # 6.5.9p2: pointer equality needs identical pointees or the
-        # void-compatible rule, the same shape assignment accepts.
+                        "NODE_BINARY == eq int", "NODE_BINARY < lt int",
+                        "NODE_BINARY >= ge int", "NODE_BINARY < lt int",
+                        "NODE_BINARY != ne int"))
+        # GCC accepts comparisons between distinct pointer types and
+        # signedness variants with -Wcompare-distinct-pointer-types.
         self.check("int main(void){int *p; long *q; return p == q;}",
-                   error="1:42: error: unsupported operand for '==': this slice checks int expressions only (unsupported is not invalid C)")
-        self.check("int main(void){int *p; int **q; return p == q;}",
-                   error="1:42: error: unsupported operand for '==': this slice checks int expressions only (unsupported is not invalid C)")
+                   out=("NODE_BINARY == eq int",))
+        self.check("int main(void){int *p; int **q; return p != q;}",
+                   out=("NODE_BINARY != ne int",))
+        self.check("int main(void){int *p; unsigned int *u;"
+                   " return (p == u) + (p != u);}",
+                   out=("NODE_BINARY == eq int", "NODE_BINARY != ne int"))
+        self.check("int main(void){int *p; char *q;"
+                   " return (p < q) + (p <= q) + (p > q) + (p >= q);}",
+                   out=("NODE_BINARY < lt int", "NODE_BINARY <= le int",
+                        "NODE_BINARY > gt int", "NODE_BINARY >= ge int"))
         self.check("int main(void){int *p; int *q; return p == q;}",
                    out=("NODE_BINARY == eq int",))
         # A block-scope `extern` binds the outer entity (6.2.2p4), so a

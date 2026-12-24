@@ -95,6 +95,27 @@ int main(void) {
   assert(unit->ir != NULL);
 
   unit_destroy(unit);
+  /* Aggregate comma results are valid C values and lower without a scalar
+     conversion annotation on the right operand. */
+  {
+    static const char agg[] =
+      "struct S { long x; int y; };\n"
+      "union U { long x; int y; };\n"
+      "int f(void) { return 1; }\n"
+      "int g(void) {\n"
+      "  struct S s = { 1, 2 };\n"
+      "  union U u = { 3 };\n"
+      "  struct S s2 = (f(), s);\n"
+      "  union U u2 = ((f(), u));\n"
+      "  s2 = (f(), s);\n"
+      "  u2 = (f(), u);\n"
+      "  return (int)(s2.x + u2.x);\n"
+      "}\n";
+    Unit* agg_unit = compile_text(agg);
+    assert(unit_lower(agg_unit) == 0);
+    assert(agg_unit->ir != NULL);
+    unit_destroy(agg_unit);
+  }
   unlink(path);
   return 0;
 }

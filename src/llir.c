@@ -761,6 +761,18 @@ static void retag_phi_pred(IrBlock *succ, IrBlock *oldpred, IrBlock *newpred) {
     }
   }
 }
+static void drop_phi_pred(IrBlock *succ, IrBlock *pred) {
+  if (!succ)
+    return;
+  for (IrInst *i = succ->first; i && i->op == IR_PHI; i = i->next) {
+    for (size_t k = 0; k < i->nphi;) {
+      if (i->phi[k].block == pred)
+        (void)ir_phi_remove_arg(succ, i, pred);
+      else
+        k++;
+    }
+  }
+}
 
 int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out) {
   IrBlock *nb;
@@ -984,12 +996,20 @@ int ir_replace_inst(IrBlock *b, IrInst *i, IrValue value) {
 }
 
 int ir_fold_jnz(IrBlock *b, int condition) {
+  IrBlock *target;
+  IrBlock *otherwise;
+  IrBlock *chosen;
   if (!b || b->term != IR_JNZ)
     return -1;
+  target = b->target;
+  otherwise = b->otherwise;
+  chosen = condition ? target : otherwise;
   b->term = IR_JMP;
-  b->target = condition ? b->target : b->otherwise;
+  b->target = chosen;
   b->otherwise = NULL;
   b->value = ir_none();
+  if (target != otherwise)
+    drop_phi_pred(chosen == target ? otherwise : target, b);
   return 0;
 }
 

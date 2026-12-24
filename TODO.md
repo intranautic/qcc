@@ -49,6 +49,13 @@ errors are genuine qcc failures.
   comma RHS (or make lowering handle aggregate comma results without
   conversion). Add a regression probe/e2e case for aggregate comma
   expressions.
+- **Status: COMPLETED (2026-12-24)**: `check_binary` skips the scalar value
+  annotation for aggregate comma RHS, `validate_expr_tree` accepts that
+  missing annotation for aggregate comma RHS, and `lower_binary` lowers
+  aggregate comma results via `lower_expr` instead of `convert_value`.
+  Both minimal reproducers, `case_0004`, and `case_0020` now compile and
+  run. Regression tests: `tests/e2e/aggregate_comma.c` and
+  `tests/test_semantics.c` (aggregate comma lowering probe).
 
 ### 2. Post-optimization SSA verification fails on valid Csmith program
 
@@ -69,6 +76,16 @@ errors are genuine qcc failures.
 - This is a compiler correctness bug: the optimizer/CFG rewrite leaves IR
   that fails the SSA verifier. It needs root-cause investigation in the
   optimization pipeline (and probably a regression test using this source).
+- **Status: COMPLETED (2026-12-24)**: root cause was `ir_fold_jnz()` in
+  `src/llir.c`: folding a conditional branch to one successor removed the
+  edge but left that predecessor in the discarded successor's PHI nodes.
+  When the discarded successor stayed reachable via another path (as in
+  `case_0031` `func_47`), the second `ssa_verify()` failed on the stale PHI
+  predecessor. `ir_fold_jnz()` now removes the dropped predecessor's PHI
+  argument from the discarded successor (without touching it when both
+  branches shared the same target). `case_0031` compiles and runs.
+  Minimized C reproducer: `tests/e2e/ssa_fold_phi.c`; unit regression:
+  `test_fold_jnz_phi_pred` in `tests/test_optimize.c`.
 
 ## Missing / unimplemented features
 
@@ -96,6 +113,16 @@ errors are genuine qcc failures.
   comparison semantics/conversions or keep strict C diagnostics and make
   the diagnostic clearly intentional. The current wording explicitly calls
   this slice unsupported, so treat it as an unimplemented feature gap.
+- **Status: COMPLETED (2026-12-24)**: decision: implement GCC-compatible
+  relaxed pointer comparison semantics as expected by Csmith/default GCC.
+  `check_binary` in `src/semantics.c` now accepts `==`, `!=`, `<`, `<=`,
+  `>`, and `>=` for any two pointer operands (including distinct target
+  types and signedness variants) and permits a null pointer constant on
+  either side; lowering compares pointer addresses as unsigned. All 18
+  affected Csmith cases now compile. Regression tests:
+  `Frontend.test_decl` in `tools/run_tests.py` (distinct, signedness,
+  null/void equality and relational comparisons) and
+  `tests/e2e/pointer_compat.c`.
 
 ### 4. Pointer assignment / argument compatibility is overly strict for
 distinct pointer types
@@ -116,6 +143,16 @@ distinct pointer types
   output compatibility is desired, implement compatible pointer-assignment
   / argument conversion rules (or explicitly document strict C99 behavior
   and adjust the fuzzer classification accordingly).
+- **Status: COMPLETED (2026-12-24)**: decision: align with GCC's default
+  non-pedantic behavior for pointer-target signedness differences.
+  `pointer_targets_differ_only_in_sign()` in `src/semantics.c` makes
+  `type_assignable` (assignments, initializers, arguments, and returns)
+  accept `int *`/`unsigned int *`-style signedness variants while keeping
+  distinct pointee kinds/ranges (e.g. `char *` to `int *`, `long *` to
+  `int *`) rejected with the existing diagnostics. All 13 affected
+  assignment/argument Csmith cases now compile. Regression tests:
+  `Frontend.test_decl` in `tools/run_tests.py` and
+  `tests/e2e/pointer_compat.c`.
 
 ## Notes
 
@@ -124,3 +161,9 @@ distinct pointer types
 - Pointer diagnostics account for 31/34 compiler errors; the aggregate comma
   bug and post-optimization SSA verification failure are the two clear
   compiler defects to fix first.
+- **Follow-up verification (2026-12-24)**: after the fixes above, rerunning
+  the recorded seed command produced `cases=40 valid=40 errors=0 crashes=0
+  timeouts=0 invalid=0 failures=0` (kept workdir on that run:
+  `/tmp/qcc-fuzz-l2b45wj4`; the historical artifact directory remains
+  `/home/folly/fuzz-results/qcc-fuzz-wjb_xrqo`). `make check-all` (unit,
+  frontend, e2e, selfhost, sanitize) passes.

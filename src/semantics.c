@@ -469,6 +469,19 @@ static int is_null_ptr_const(const Node* node) {
           strtoull(token->spelling, NULL, 0) == 0) ? 1 : 0;
 }
 
+/* GCC accepts assignment/argument conversion between pointers whose
+ * targets differ only in signedness (int32_t * <- uint32_t *) without
+ * -pedantic-errors, diagnosing only -Wpointer-sign.  Csmith emits these
+ * freely.  Distinct pointee kinds/ranges stay incompatible. */
+static int pointer_targets_differ_only_in_sign(const Type* dst,
+                                               const Type* src) {
+  const Type* dp = dst ? dst->ty_ptr : NULL;
+  const Type* sp = src ? src->ty_ptr : NULL;
+  if (!dp || !sp || dp->kind != sp->kind || dp->sign == sp->sign)
+    return 0;
+  return (dp->kind & TYPE_CAT_INTEGER) != 0 &&
+         (sp->kind & TYPE_CAT_INTEGER) != 0 && dp->size == sp->size;
+}
 static int type_assignable(Type* dst, Type* src, const Node* src_node) {
   if (!dst || !src)
     return 0;
@@ -479,10 +492,12 @@ static int type_assignable(Type* dst, Type* src, const Node* src_node) {
       (TYPE_IS_INTEGER(src) || TYPE_IS_FLOATING(src)))
     return 1;
   /* 6.5.16.1p1: 'void *' converts to and from any object pointer; a null
-   * pointer constant converts to any pointer.  Pointer-to-pointer keeps
-   * the exact chain otherwise. */
+   * pointer constant converts to any pointer.  GCC also accepts pointer
+   * targets that differ only in signedness; other pointer chains stay
+   * incompatible. */
   if ((dst->kind & TYPE_POINTER) && (src->kind & TYPE_POINTER))
-    return (type_isvoid(dst->ty_ptr) || type_isvoid(src->ty_ptr)) ? 1 : 0;
+    return (type_isvoid(dst->ty_ptr) || type_isvoid(src->ty_ptr) ||
+            pointer_targets_differ_only_in_sign(dst, src)) ? 1 : 0;
   if ((dst->kind & TYPE_POINTER) && is_null_ptr_const(src_node))
     return 1;
   return 0;
@@ -864,18 +879,19 @@ static Type* check_binary(Checker* checker, Node* node) {
   if (strcmp(op, ",") == 0) {
     node->sem_op = "comma";
     node->type = rhs;
-    annotate_value(node->e.rhs, rhs);
+    if (!is_aggregate_sem(rhs))
+      annotate_value(node->e.rhs, rhs);
     return rhs;
   }
   lptr = (lhs->kind & TYPE_POINTER) != 0;
   rptr = (rhs->kind & TYPE_POINTER) != 0;
-  /* 6.5.9p2: pointers compare for equality only when both operands have
-   * compatible types (identical pointees or the void-compatible rule, the
-   * same shape as type_assignable) or one side is a null pointer constant;
-   * other pointer operands stay out of scope. */
+  /* GCC compares pointers even when their target types differ (with
+   * -Wcompare-distinct-pointer-types), and allows a null pointer constant
+   * on either side.  Void pointers and identical pointers are the
+   * strict-C subset of the same rule. */
   if (!((TYPE_IS_INTEGER(lhs) || TYPE_IS_FLOATING(lhs)) &&
         (TYPE_IS_INTEGER(rhs) || TYPE_IS_FLOATING(rhs)))) {
-    int pointer_eq = 0;
+    int pointer_cmp = 0;
 
     if ((strcmp(op, "+") == 0 || strcmp(op, "-") == 0) && lptr &&
         TYPE_IS_INTEGER(rhs)) {
@@ -903,19 +919,18 @@ static Type* check_binary(Checker* checker, Node* node) {
       node->op_type = pred_long;
       return pred_long;
     }
-    if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0) {
-
-      pointer_eq = (lptr && rptr &&
-                    (type_iseq(lhs, rhs) ||
-                     type_isvoid(lhs->ty_ptr) || type_isvoid(rhs->ty_ptr))) ||
-                   (lptr && is_null_ptr_const(node->e.rhs)) ||
-                   (rptr && is_null_ptr_const(node->e.lhs));
+    if (strcmp(op, "==") == 0 || strcmp(op, "!=") == 0 ||
+        strcmp(op, "<") == 0 || strcmp(op, "<=") == 0 ||
+        strcmp(op, ">") == 0 || strcmp(op, ">=") == 0) {
+      pointer_cmp = (lptr && rptr) ||
+                    (lptr && is_null_ptr_const(node->e.rhs)) ||
+                    (rptr && is_null_ptr_const(node->e.lhs));
     }
     if (is_logical(op) &&
         (TYPE_IS_INTEGER(lhs) || lptr) &&
         (TYPE_IS_INTEGER(rhs) || rptr))
-      pointer_eq = 1;
-    if (!pointer_eq) {
+      pointer_cmp = 1;
+    if (!pointer_cmp) {
       fail_token(checker, node->e.op,
         "unsupported operand for '%s': this slice checks int expressions only "
         "(unsupported is not invalid C)", op);
@@ -2988,7 +3003,8 @@ static int validate_expr_tree(Checker* checker, Node* node) {
           !require_conversion(checker, node->e.rhs, SEM_CONV_TRUTH))
         return 0;
     } else if (op && !strcmp(op, "comma")) {
-      if (!require_conversion(checker, node->e.rhs, SEM_CONV_VALUE))
+      if (!is_aggregate_sem(node->e.rhs ? node->e.rhs->type : NULL) &&
+          !require_conversion(checker, node->e.rhs, SEM_CONV_VALUE))
         return 0;
     } else {
       if (!node->op_type || !node->op_type->kind) {
