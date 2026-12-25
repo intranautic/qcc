@@ -251,9 +251,7 @@ static int unroll(Loop *loop) {
 
   /* Commit after all allocations succeed. The original edge and block
    * identities stay valid, including for PHIs in the exit block. */
-  body->last->next = extra.first;
-  body->last = extra.last;
-  extra.first = NULL;
+  ir_splice_insts(body, &extra);
   for (IrInst *p = loop->header->first; p->op == IR_PHI; p = p->next) {
     IrValue *back = incoming(p, loop->latch);
     *back = remap(*back, map);

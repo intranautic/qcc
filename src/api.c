@@ -77,38 +77,20 @@ IrBlockH ir_block_next(IrFunction *f, IrBlockH h) {
 
 /* Instructions within a block. */
 IrInstH ir_inst_handle(IrBlock *b, IrInst *i) {
-  size_t n = 1;
-  if (!b || !i)
-    return 0;
-  for (IrInst *cur = b->first; cur; cur = cur->next, n++)
-    if (cur == i)
-      return (IrInstH)n;
-  return 0;
+  return i && ir_inst_from_handle(b, i->handle) == i ? i->handle : 0;
 }
 
 IrInst *ir_inst_from_handle(IrBlock *b, IrInstH h) {
-  size_t n = 1;
-  if (!b || h == 0)
-    return NULL;
-  for (IrInst *cur = b->first; cur; cur = cur->next, n++)
-    if (n == h)
-      return cur;
-  return NULL;
+  IrInst *i = b && b->function ? ir_pool_get(b->function->inst_pool, h) : NULL;
+  return i && i->block == b ? i : NULL;
 }
 
 size_t ir_inst_count(IrBlock *b) {
-  size_t n = 0;
-  if (!b)
-    return 0;
-  for (IrInst *cur = b->first; cur; cur = cur->next)
-    n++;
-  return n;
+  return b ? b->inst_count : 0;
 }
 
 IrInstH ir_inst_first(IrBlock *b) {
-  if (!b || !b->first)
-    return 0;
-  return 1;
+  return b && b->first ? b->first->handle : 0;
 }
 
 IrInstH ir_inst_next(IrBlock *b, IrInstH h) {

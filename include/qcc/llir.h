@@ -143,6 +143,7 @@ struct IrFunction {
   IrBlock *first, *last;
   struct IrPool *temp_pool;
   struct IrPool *block_pool;
+  struct IrPool *inst_pool;
   uint32_t newest_temp;
   IrParam *params, *last_param;
   uint64_t version;
@@ -155,6 +156,7 @@ struct IrBlock {
   IrFunction *function;
   IrBlock *next;
   IrInst *first, *last;
+  size_t inst_count;
   IrTerm term;
   IrValue value;
   IrBlock *target, *otherwise;
@@ -174,6 +176,9 @@ struct IrInst {
   int variadic;
   int mem_width;
   int mem_signed;
+  uint32_t handle;
+  IrBlock *block;
+  IrInst *prev;
 };
 
 /* Pointer creators return NULL on failure. Failed value constructors return
@@ -254,6 +259,7 @@ IrBlock *ir_block_insert_after(IrFunction *f, IrBlock *after, const char *name);
 int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out);
 int ir_split_edge(IrBlock *from, IrBlock *to, IrBlock **out);
 int ir_merge_blocks(IrBlock *first, IrBlock *second);
+void ir_splice_insts(IrBlock *dst, IrBlock *src);
 int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with);
 int ir_replace_inst(IrBlock *b, IrInst *i, IrValue value);
 int ir_fold_jnz(IrBlock *b, int condition);

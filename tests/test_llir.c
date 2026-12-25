@@ -113,7 +113,35 @@ static void test_temp_pool_growth(void) {
   ir_module_destroy(m);
 }
 
+static void test_inst_pool_moves(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "moves", IR_VOID);
+  IrBlock *b = ir_block(f, "entry"), *tail;
+  IrBlockH entry = ir_block_first(f);
+  for (int k = 0; k < 3; k++)
+    assert(!ir_neg(b, ir_temp(f, IR_W), ir_imm(IR_W, k)));
+  assert(!ir_ret(b, ir_none()));
+  IrInstH first = ir_inst_first(b), h = ir_inst_next(b, first);
+  IrInst *second = ir_inst_from_handle(b, h);
+  assert(!ir_split_block(b, second, &tail));
+  assert(ir_inst_first(tail) == h && ir_inst_from_handle(tail, h) == second);
+  assert(!ir_inst_from_handle(b, h) && ir_inst_count(b) == 1);
+  assert(ir_inst_count(tail) == 2 && !ir_merge_blocks(b, tail));
+  assert(ir_inst_next(b, first) == h && ir_inst_from_handle(b, h) == second);
+  IrTxn *txn = ir_txn_begin(f);
+  assert(txn && !ir_erase_inst(b, second));
+  assert(!ir_inst_from_handle(b, h) && ir_inst_count(b) == 2);
+  assert(!ir_txn_rollback(txn));
+  ir_txn_free(txn);
+  b = ir_block_from_handle(f, entry);
+  assert(ir_inst_count(b) == 3 && ir_inst_next(b, first) == h);
+  assert(!ir_erase_inst(b, ir_inst_from_handle(b, h)));
+  assert(!ir_inst_from_handle(b, h));
+  ir_module_destroy(m);
+}
+
 int main(void) {
+  test_inst_pool_moves();
   test_block_pool_order();
   test_temp_pool_growth();
   test_scratch();

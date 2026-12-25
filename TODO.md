@@ -250,7 +250,7 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 
 - [x] **Temps:** `test_temp_pool_growth` covers page growth, scratch slot reuse and discarded transaction handles. `ir_temp` preserves `id + 1`; rollback retains the highest issued ID. Snapshot value remapping uses direct handle lookup.
 - [x] **Blocks:** `test_block_pool_order` verifies stable handles across insertion, removal and rollback. Construction, removal, lookup and snapshots use the block pool.
-- [ ] **Instructions:** `test_inst_pool_moves` splits and merges a block, checking pointer identity, block membership, ordering and stale handles after erase. Use function-owned pages so moves preserve addresses; validate the block on lookup. Cover builders, PHI insertion, destruction and snapshots.
+- [x] **Instructions:** `test_inst_pool_moves` verifies stable pointers and handles across block split/merge, block-validated lookup, stale handles after erase, and rollback. Builders, PHI insertion, destruction and snapshots use the function-owned instruction pool.
 - [ ] **Functions and data:** `test_module_pool_prune` grows both pools, prunes a function and checks surviving handles, data order and counts. Migrate module builders, pruning and teardown; keep transaction snapshots independent of module ownership.
 - [ ] **Traversal:** Replace residual list traversal with ordered handle accessors in builders, passes, analyses, emitters and tests. Remove migrated node links from `include/qcc/llir.h`. Check mutation during traversal with `test_pool_erase_iteration` and run the full suite again.
 

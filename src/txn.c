@@ -37,12 +37,13 @@ static void free_function_contents(IrFunction *f) {
       free(in->callee);
       free(in->args);
       free(in->phi);
-      free(in);
       in = ni;
     }
     free(b->name);
     b = nb;
   }
+  ir_pool_free(f->inst_pool);
+  f->inst_pool = NULL;
   ir_pool_free(f->block_pool);
   f->block_pool = NULL;
   f->first = NULL;
@@ -74,6 +75,14 @@ static int reserve_snapshot(IrPool **pool, size_t size, const IrPool *src,
 static int copy_function(IrFunction *dst, const IrFunction *src) {
   IrPool *temps = NULL;
   IrPool *blocks = NULL;
+  IrPool *insts = NULL;
+  if (!reserve_snapshot(&insts, sizeof(IrInst), src->inst_pool, dst->inst_pool))
+    goto fail;
+  for (size_t k = 0; k < ir_pool_count(src->inst_pool); ++k) {
+    const IrInst *i = ir_pool_at(src->inst_pool, k);
+    if (!ir_pool_restore(&insts, sizeof(*i), i->handle))
+      goto fail;
+  }
   if (!reserve_snapshot(&temps, sizeof(IrTemp), src->temp_pool, dst->temp_pool) ||
       !reserve_snapshot(&blocks, sizeof(IrBlock), src->block_pool, dst->block_pool))
     goto fail;
@@ -90,6 +99,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
       goto fail;
   free_function_contents(dst);
   dst->block_pool = blocks;
+  dst->inst_pool = insts;
 
   dst->name = src->name ? strdup(src->name) : NULL;
   dst->result = src->result;
@@ -135,7 +145,11 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
     dst->last = copy;
     IrInst *last_inst = NULL;
     for (const IrInst *in = b->first; in; in = in->next) {
-      IrInst *ni = calloc(1, sizeof(*ni));
+      IrInst *ni = ir_pool_get(insts, in->handle);
+      ni->block = copy;
+      ni->handle = in->handle;
+      ni->prev = last_inst;
+      copy->inst_count++;
       ni->op = in->op;
       ni->dest = map_value(in->dest, dst);
       ni->a = map_value(in->a, dst);
@@ -180,6 +194,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
 
   return 0;
 fail:
+  ir_pool_free(insts);
   ir_pool_free(blocks);
   ir_pool_free(temps);
   return -1;

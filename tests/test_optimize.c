@@ -1,4 +1,5 @@
 #include "qcc/optimize.h"
+#include "qcc/api.h"
 #include "qcc/alloc.h"
 #include "qcc/cfg.h"
 #include "qcc/regalloc.h"
@@ -378,8 +379,9 @@ static void test_mutation_helpers(void) {
   assert(ir_phi_add_arg(e, phi, n, ir_imm(IR_L, 1)) < 0);
   assert(ir_phi_remove_arg(e, phi, n) < 0);
   assert(ir_phi_remove_arg(e, phi, e) == 0);
-  assert(ir_erase_inst(e, phi) == 0);
-  assert(ir_erase_inst(e, phi) < 0);
+  IrInstH erased = ir_inst_handle(e, phi);
+  assert(erased && ir_erase_inst(e, phi) == 0);
+  assert(!ir_inst_from_handle(e, erased));
   assert(ir_replace_uses(f, d.temp, ir_imm(IR_L, 1)) < 0);
   IrInst *copy;
   IrValue t = ir_temp(f, IR_W);
