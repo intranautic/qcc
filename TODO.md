@@ -268,7 +268,7 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 
 
 ### Phase 8 — Port optimization passes to new API (analyses vs transforms)
-- [ ] Separate analyses from optimization passes: create AnalysisRegistry distinct from Optreg. Analyses are read-only, cached, invalidated by version bump. Optimization passes are transformative, return 0/1/-1.
+- [x] Separate analyses from optimization passes: create AnalysisRegistry distinct from Optreg. Analyses are read-only, cached, invalidated by version bump. Optimization passes are transformative, return 0/1/-1. (Phase 8.1, commit dcf588f)
 - [ ] Port all existing TRANSFORMATIVE passes to the new function-level API: constfold, instcombine, copyprop, dce, cfg-simplify, mem2reg, loop-vectorize, loop-unroll. (global-dce stays module-level as it prunes module data.)
 - [ ] Make Optreg invoke function-level passes directly (framework iterates functions, manages PassContext, tracks changed). Remove module-level wrappers or make them thin shims.
 - [ ] Analyses (CFG, dominators, SSA verification, liveness) registered separately and cached via AnalysisCache, invalidated on mutation.
