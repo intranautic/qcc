@@ -158,6 +158,23 @@ extern size_t conditional_depth(void);
  * the use-site locations: every token copied since `first` reports its
  * line shifted by `delta`.  Mirrors the driver in preprocess.c.
  */
+static const char builtin_intrinsics[] =
+    "#ifndef _QCC_INTRINSICS_H\n"
+    "#define _QCC_INTRINSICS_H\n"
+    "extern void __qcc_mm_lfence(void);\n"
+    "extern void __qcc_mm_mfence(void);\n"
+    "extern void __qcc_mm_sfence(void);\n"
+    "extern void __qcc_mm_pause(void);\n"
+    "extern unsigned long long __qcc_rdtsc(void);\n"
+    "extern unsigned long long __qcc_rdtscp(unsigned int *);\n"
+    "#define _mm_lfence() __qcc_mm_lfence()\n"
+    "#define _mm_mfence() __qcc_mm_mfence()\n"
+    "#define _mm_sfence() __qcc_mm_sfence()\n"
+    "#define _mm_pause() __qcc_mm_pause()\n"
+    "#define __rdtsc() __qcc_rdtsc()\n"
+    "#define __rdtscp(a) __qcc_rdtscp(a)\n"
+    "#endif\n";
+
 static void apply_line_delta(PpTokenList *out, size_t first, int delta) {
   if (delta == 0)
     return;
@@ -397,7 +414,8 @@ int include_process(Lexer *lexer, Source *includer, const Token *directive,
     if (!path)
       return pp_located_error(includer, directive,
                               "out of memory while including");
-    header = source_create_memory(path, "\n", 1);
+    header = source_create_memory(path, builtin_intrinsics,
+                                  sizeof builtin_intrinsics - 1);
   }
 
   if (!header && lexer->config) {

@@ -439,8 +439,44 @@ static int host_driver(const Config *config, char **argv) {
 
 static int append_stack_chk_helper(const char *asmpath,
                                    const Config *config) {
-  static const char helper[] =
+  static const char intrinsics[] =
       "\n\t.text\n"
+      "\t.local __qcc_mm_lfence\n"
+      "\t.type __qcc_mm_lfence, @function\n"
+      "__qcc_mm_lfence:\n"
+      "\tlfence\n"
+      "\tret\n"
+      "\t.local __qcc_mm_mfence\n"
+      "\t.type __qcc_mm_mfence, @function\n"
+      "__qcc_mm_mfence:\n"
+      "\tmfence\n"
+      "\tret\n"
+      "\t.local __qcc_mm_sfence\n"
+      "\t.type __qcc_mm_sfence, @function\n"
+      "__qcc_mm_sfence:\n"
+      "\tsfence\n"
+      "\tret\n"
+      "\t.local __qcc_mm_pause\n"
+      "\t.type __qcc_mm_pause, @function\n"
+      "__qcc_mm_pause:\n"
+      "\tpause\n"
+      "\tret\n"
+      "\t.local __qcc_rdtsc\n"
+      "\t.type __qcc_rdtsc, @function\n"
+      "__qcc_rdtsc:\n"
+      "\trdtsc\n"
+      "\tshlq $32, %rdx\n"
+      "\torq %rdx, %rax\n"
+      "\tret\n"
+      "\t.local __qcc_rdtscp\n"
+      "\t.type __qcc_rdtscp, @function\n"
+      "__qcc_rdtscp:\n"
+      "\trdtscp\n"
+      "\tshlq $32, %rdx\n"
+      "\torq %rdx, %rax\n"
+      "\tmovl %ecx, (%rdi)\n"
+      "\tret\n";
+  static const char guard_helper[] =
       "\t.local __qcc_stack_chk_guard\n"
       "\t.type __qcc_stack_chk_guard, @function\n"
       "__qcc_stack_chk_guard:\n"
@@ -453,16 +489,27 @@ static int append_stack_chk_helper(const char *asmpath,
       "\tmovq %rax, (%rdi)\n"
       "\tret\n";
   FILE *f;
-  if (!config || config->stack_protector == CONFIG_SSP_NONE)
-    return 0;
   f = fopen(asmpath, "a");
   if (!f) {
-    fprintf(stderr, "qcc: error: cannot append stack canary helper: %s\n",
+    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
             strerror(errno));
     return -1;
   }
-  if (fputs(helper, f) == EOF || fclose(f) != 0) {
-    fprintf(stderr, "qcc: error: cannot append stack canary helper: %s\n",
+  if (fputs(intrinsics, f) == EOF) {
+    fclose(f);
+    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  if (config && config->stack_protector != CONFIG_SSP_NONE &&
+      fputs(guard_helper, f) == EOF) {
+    fclose(f);
+    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  if (fclose(f) != 0) {
+    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
             strerror(errno));
     return -1;
   }

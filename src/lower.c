@@ -2953,6 +2953,24 @@ static IrValue lower_call(Lower *l, Node *node) {
       it = IR_L;
     return ir_imm(it, node->binding_id);
   }
+  if (builtin && !strcmp(builtin, "__builtin_expect")) {
+    Node *a = node->f.args;
+    Node *b = a ? a->next : NULL;
+    IrValue exp;
+    if (!a || !b) {
+      fail_at(l, node, "invalid builtin_expect arguments");
+      return ir_none();
+    }
+    exp = lower_value(l, a);
+    if (l->failed)
+      return ir_none();
+    (void)lower_value(l, b);
+    if (l->failed)
+      return ir_none();
+    return exp;
+  }
+  if (builtin && !strcmp(builtin, "__builtin_constant_p"))
+    return ir_imm(IR_W, 0);
   if (builtin && !strncmp(builtin, "__qcc_atomic_", 13))
     return lower_atomic_builtin(l, node, builtin + 13);
   if (builtin && !strcmp(builtin, "__builtin_va_arg")) {

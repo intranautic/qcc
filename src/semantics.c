@@ -1897,6 +1897,42 @@ static Type *check_expr(Checker *checker, Node *node) {
     Node *callee = node->f.name;
     if (callee && callee->kind == NODE_IDENT && callee->ident.name &&
         callee->ident.name->spelling &&
+        (!strcmp(callee->ident.name->spelling, "__builtin_expect") ||
+         !strcmp(callee->ident.name->spelling, "__builtin_constant_p"))) {
+      int is_expect = !strcmp(callee->ident.name->spelling, "__builtin_expect");
+      Node *a = node->f.args;
+      Node *b = a ? a->next : NULL;
+      if ((is_expect && (!a || !b || b->next)) ||
+          (!is_expect && (!a || a->next))) {
+        fail_node(checker, node, is_expect
+                                ? "builtin_expect expects 2 arguments"
+                                : "builtin_constant_p expects 1 argument");
+        return NULL;
+      }
+      Type *ta = check_expr(checker, a);
+      if (checker->failed)
+        return NULL;
+      if (is_expect) {
+        Type *tb = check_expr(checker, b);
+        if (checker->failed)
+          return NULL;
+        if (!TYPE_IS_INTEGER(ta) || !TYPE_IS_INTEGER(tb)) {
+          fail_node(checker, node, "builtin_expect requires integer arguments");
+          return NULL;
+        }
+        annotate_value(a, pred_long);
+        annotate_value(b, pred_long);
+        node->type = pred_long;
+        node->sem_op = "builtin_expect";
+        return pred_long;
+      }
+      (void)ta;
+      node->type = pred_int;
+      node->sem_op = "builtin_constant_p";
+      return pred_int;
+    }
+    if (callee && callee->kind == NODE_IDENT && callee->ident.name &&
+        callee->ident.name->spelling &&
         strncmp(callee->ident.name->spelling, "__qcc_atomic_", 13) == 0) {
       return check_atomic_builtin(checker, node,
                                   callee->ident.name->spelling + 13);
@@ -3178,6 +3214,11 @@ static int validate_expr_tree(Checker *checker, Node *node) {
             !require_conversion(checker, arg, SEM_CONV_VALUE))
           return 0;
       }
+    }
+    if (node->sem_op && !strcmp(node->sem_op, "builtin_expect")) {
+      for (arg = node->f.args; arg; arg = arg->next)
+        if (!require_conversion(checker, arg, SEM_CONV_VALUE))
+          return 0;
     }
     if (!validate_expr_tree(checker, node->f.name))
       return 0;
