@@ -255,6 +255,14 @@ All classes in the transformation pass API must use the opaque pointer (PIMPL) i
 - [ ] Update global passes (global DCE, inlining) to use module transactions.
 - [ ] make check.
 
+
+### Phase 8 — Port optimization passes to new API (analyses vs transforms)
+- [ ] Separate analyses from optimization passes: create AnalysisRegistry distinct from Optreg. Analyses are read-only, cached, invalidated by version bump. Optimization passes are transformative, return 0/1/-1.
+- [ ] Port all existing TRANSFORMATIVE passes to the new function-level API: constfold, instcombine, copyprop, dce, cfg-simplify, mem2reg, loop-vectorize, loop-unroll. (global-dce stays module-level as it prunes module data.)
+- [ ] Make Optreg invoke function-level passes directly (framework iterates functions, manages PassContext, tracks changed). Remove module-level wrappers or make them thin shims.
+- [ ] Analyses (CFG, dominators, SSA verification, liveness) registered separately and cached via AnalysisCache, invalidated on mutation.
+- [ ] make check.
+
 ## Recommendation
 
 Start with Phase 0 + Phase 1 (handle foundation + context/analysis cache) to validate the ergonomics and locality gains without breaking existing code. Phase 0 is purely additive (new files, new types behind a flag). Phase 5 (handles migration) is the riskiest and should be its own brainstorm once Phase 0-2 land. Phase 6 (SSA as analysis) depends on Phase 1's version tracking.

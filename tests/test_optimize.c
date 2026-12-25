@@ -334,11 +334,11 @@ static void test_global_dce(void) {
   assert(opt_registry_init(&registry) == 0);
   assert(opt_register_defaults(&registry) == 0);
   const OptPass *pass = opt_registry_find(&registry, "global-dce");
-  assert(pass && pass->run == opt_pass_global_dce);
+  assert(pass && pass->run_module == opt_pass_global_dce);
   pass = opt_registry_find(&registry, "loop-vectorize");
-  assert(pass && pass->run == opt_pass_loop_vectorize);
+  assert(pass && pass->run_func == opt_pass_loop_vectorize_func);
   pass = opt_registry_find(&registry, "loop-unroll");
-  assert(pass && pass->run == opt_pass_loop_unroll);
+  assert(pass && pass->run_func == opt_pass_loop_unroll_func);
   assert(opt_pass_global_dce(NULL) < 0);
   assert(opt_pass_global_dce(m) == 0);
 

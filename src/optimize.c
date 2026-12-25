@@ -33,7 +33,8 @@ void opt_registry_release(Optreg *r) {
   r->count = r->cap = 0;
 }
 
-static int registry_add_pass(Optreg *r, const char *name, optpass_t run) {
+static int registry_add_pass_func(Optreg *r, const char *name,
+                                 optpass_func_t run) {
   if (!r || !name || !*name || !run)
     return -1;
   if (opt_registry_find(r, name))
@@ -52,13 +53,43 @@ static int registry_add_pass(Optreg *r, const char *name, optpass_t run) {
   r->passes[r->count].name = strdup(name);
   if (!r->passes[r->count].name)
     return -1;
-  r->passes[r->count].run = run;
+  r->passes[r->count].run_func = run;
+  r->passes[r->count].run_module = NULL;
+  r->count++;
+  return 0;
+}
+
+static int registry_add_pass_module(Optreg *r, const char *name, optpass_t run) {
+  if (!r || !name || !*name || !run)
+    return -1;
+  if (opt_registry_find(r, name))
+    return -1;
+  if (r->count == r->cap) {
+    size_t cap = r->cap ? r->cap * 2 : 8;
+    OptPass *grown;
+    if (cap <= r->cap)
+      return -1;
+    grown = qcc_realloc_array(r->passes, cap, sizeof(*grown));
+    if (!grown)
+      return -1;
+    r->passes = grown;
+    r->cap = cap;
+  }
+  r->passes[r->count].name = strdup(name);
+  if (!r->passes[r->count].name)
+    return -1;
+  r->passes[r->count].run_func = NULL;
+  r->passes[r->count].run_module = run;
   r->count++;
   return 0;
 }
 
 int opt_registry_add(Optreg *r, const char *name, optpass_t run) {
-  return registry_add_pass(r, name, run);
+  return registry_add_pass_module(r, name, run);
+}
+
+int opt_registry_add_func(Optreg *r, const char *name, optpass_func_t run) {
+  return registry_add_pass_func(r, name, run);
 }
 
 const OptPass *opt_registry_find(const Optreg *r, const char *name) {
@@ -70,26 +101,44 @@ const OptPass *opt_registry_find(const Optreg *r, const char *name) {
   return NULL;
 }
 
-static int run_pass_entry(const OptPass *p, IrModule *m) {
-  int status;
+static int run_pass_entry(const OptPass *p, IrModule *m, PassContext *ctx) {
   if (!p || !m)
     return -1;
-  status = p->run(m);
-  return status < 0 ? -1 : 0;
+  if (p->run_func) {
+    int any_changed = 0;
+    IR_FOREACH_FUNCTION(m, f) {
+      pass_context_set_function(ctx, f);
+      int r = p->run_func(ctx, f);
+      if (r < 0)
+        return -1;
+      if (r > 0)
+        any_changed = 1;
+    }
+    return any_changed ? 1 : 0;
+  } else if (p->run_module) {
+    int r = p->run_module(m);
+    return r < 0 ? -1 : 0;
+  }
+  return -1;
 }
 
 int opt_registry_run_pass_with(Optreg *r, IrModule *m, const char *name,
                                OptRunStats *stats) {
   const OptPass *p = opt_registry_find(r, name);
+  PassContext *ctx;
   int status;
   if (stats)
     stats->executed = 0;
-  if (!p)
+  if (!p || !m)
     return -1;
-  status = run_pass_entry(p, m);
+  ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
+  status = run_pass_entry(p, m, ctx);
+  pass_context_free(ctx);
   if (stats)
     stats->executed = 1;
-  return status;
+  return status < 0 ? -1 : 0;
 }
 
 int opt_registry_run_pass(Optreg *r, IrModule *m, const char *name) {
@@ -106,12 +155,17 @@ int opt_registry_run_pipeline_with(Optreg *r, IrModule *m,
     return -1;
   for (size_t i = 0; i < count; i++) {
     const OptPass *p = opt_registry_find(r, names[i]);
+    PassContext *ctx;
     int status;
     if (!p)
       return -1;
-    status = run_pass_entry(p, m);
+    ctx = pass_context_new(m);
+    if (!ctx)
+      return -1;
+    status = run_pass_entry(p, m, ctx);
+    pass_context_free(ctx);
     executed++;
-    if (status != 0) {
+    if (status < 0) {
       if (stats)
         stats->executed = executed;
       return -1;
@@ -130,14 +184,14 @@ int opt_registry_run_pipeline(Optreg *r, IrModule *m, const char *const *names,
 int opt_register_defaults(Optreg *r) {
   if (!r)
     return -1;
-  if (opt_registry_add(r, "cfg-simplify", opt_pass_cfg_simplify) != 0 ||
-      opt_registry_add(r, "mem2reg", opt_pass_mem2reg) != 0 ||
-      opt_registry_add(r, "constfold", opt_pass_constfold) != 0 ||
-      opt_registry_add(r, "instcombine", opt_pass_instcombine) != 0 ||
-      opt_registry_add(r, "copyprop", opt_pass_copyprop) != 0 ||
-      opt_registry_add(r, "loop-vectorize", opt_pass_loop_vectorize) != 0 ||
-      opt_registry_add(r, "loop-unroll", opt_pass_loop_unroll) != 0 ||
-      opt_registry_add(r, "dce", opt_pass_dce) != 0 ||
+  if (opt_registry_add_func(r, "cfg-simplify", opt_pass_cfg_simplify_func) != 0 ||
+      opt_registry_add_func(r, "mem2reg", opt_pass_mem2reg_func) != 0 ||
+      opt_registry_add_func(r, "constfold", opt_pass_constfold_func) != 0 ||
+      opt_registry_add_func(r, "instcombine", opt_pass_instcombine_func) != 0 ||
+      opt_registry_add_func(r, "copyprop", opt_pass_copyprop_func) != 0 ||
+      opt_registry_add_func(r, "loop-vectorize", opt_pass_loop_vectorize_func) != 0 ||
+      opt_registry_add_func(r, "loop-unroll", opt_pass_loop_unroll_func) != 0 ||
+      opt_registry_add_func(r, "dce", opt_pass_dce_func) != 0 ||
       opt_registry_add(r, "global-dce", opt_pass_global_dce) != 0)
     return -1;
   return 0;

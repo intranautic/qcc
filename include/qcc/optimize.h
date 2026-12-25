@@ -24,9 +24,11 @@ typedef struct OptRunStats {
   size_t executed;
 } OptRunStats;
 
+
 typedef struct OptPass {
   char *name;
-  optpass_t run;
+  optpass_func_t run_func;  /* function-level pass (NULL if module-level) */
+  optpass_t run_module;     /* module-level pass (NULL if function-level) */
 } OptPass;
 
 typedef struct Optreg {
@@ -37,6 +39,7 @@ typedef struct Optreg {
 int opt_registry_init(Optreg *registry);
 void opt_registry_release(Optreg *registry);
 int opt_registry_add(Optreg *registry, const char *name, optpass_t run);
+int opt_registry_add_func(Optreg *registry, const char *name, optpass_func_t run);
 const OptPass *opt_registry_find(const Optreg *registry, const char *name);
 int opt_registry_run_pass(Optreg *registry, IrModule *module, const char *name);
 int opt_registry_run_pass_with(Optreg *registry, IrModule *module,
