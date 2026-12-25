@@ -434,7 +434,7 @@ int opt_pass_constfold_func(PassContext *ctx, IrFunction *f) {
       IrValue folded;
       if (fold_inst(in, &folded) == 0 &&
           ir_replace_inst(b, in, folded) == 0)
-        ctx->changed = 1;
+        pass_context_set_changed(ctx, 1);
     }
   }
   return 0;
@@ -443,25 +443,26 @@ int opt_pass_constfold_func(PassContext *ctx, IrFunction *f) {
 int opt_pass_constfold(IrModule *m) {
   if (!m)
     return -1;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   int changed = 1;
   while (changed) {
     changed = 0;
-    ctx.changed = 0;
+    pass_context_set_changed(ctx, 0);
     IR_FOREACH_FUNCTION(m, f) {
-      ctx.function = f;
-      if (opt_pass_constfold_func(&ctx, f) != 0) {
-        if (ctx.analyses)
-          analysis_cache_free((AnalysisCache *)ctx.analyses);
+      pass_context_set_function(ctx, f);
+      if (opt_pass_constfold_func(ctx, f) != 0) {
+        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+        pass_context_free(ctx);
         return -1;
       }
     }
-    if (ctx.changed)
+    if (pass_context_changed(ctx))
       changed = 1;
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 
@@ -597,7 +598,7 @@ int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f) {
           }
           if (have && repl.type == in->dest.type &&
               ir_replace_inst(b, in, repl) == 0)
-            ctx->changed = 1;
+            pass_context_set_changed(ctx, 1);
     }
   }
   return 0;
@@ -606,25 +607,26 @@ int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f) {
 int opt_pass_instcombine(IrModule *m) {
   if (!m)
     return -1;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   int changed = 1;
   while (changed) {
     changed = 0;
-    ctx.changed = 0;
+    pass_context_set_changed(ctx, 0);
     IR_FOREACH_FUNCTION(m, f) {
-      ctx.function = f;
-      if (opt_pass_instcombine_func(&ctx, f) != 0) {
-        if (ctx.analyses)
-          analysis_cache_free((AnalysisCache *)ctx.analyses);
+      pass_context_set_function(ctx, f);
+      if (opt_pass_instcombine_func(ctx, f) != 0) {
+        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+        pass_context_free(ctx);
         return -1;
       }
     }
-    if (ctx.changed)
+    if (pass_context_changed(ctx))
       changed = 1;
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 
@@ -642,7 +644,7 @@ int opt_pass_copyprop_func(PassContext *ctx, IrFunction *f) {
           retag_const(in->dest.type, in->a, &repl) == 0 &&
           !(repl.temp && repl.temp == in->dest.temp) &&
           ir_replace_inst(b, in, repl) == 0)
-        ctx->changed = 1;
+        pass_context_set_changed(ctx, 1);
     }
   }
   return 0;
@@ -651,25 +653,26 @@ int opt_pass_copyprop_func(PassContext *ctx, IrFunction *f) {
 int opt_pass_copyprop(IrModule *m) {
   if (!m)
     return -1;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   int changed = 1;
   while (changed) {
     changed = 0;
-    ctx.changed = 0;
+    pass_context_set_changed(ctx, 0);
     IR_FOREACH_FUNCTION(m, f) {
-      ctx.function = f;
-      if (opt_pass_copyprop_func(&ctx, f) != 0) {
-        if (ctx.analyses)
-          analysis_cache_free((AnalysisCache *)ctx.analyses);
+      pass_context_set_function(ctx, f);
+      if (opt_pass_copyprop_func(ctx, f) != 0) {
+        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+        pass_context_free(ctx);
         return -1;
       }
     }
-    if (ctx.changed)
+    if (pass_context_changed(ctx))
       changed = 1;
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 
@@ -755,7 +758,7 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
             free(stack);
             return -1;
           }
-          ctx->changed = 1;
+          pass_context_set_changed(ctx, 1);
         }
         in = next;
       }
@@ -769,19 +772,20 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
 int opt_pass_dce(IrModule *m) {
   if (!m)
     return -1;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   IR_FOREACH_FUNCTION(m, f) {
-    ctx.function = f;
-    ctx.changed = 0;
-    if (opt_pass_dce_func(&ctx, f) != 0) {
-      if (ctx.analyses)
-        analysis_cache_free((AnalysisCache *)ctx.analyses);
+    pass_context_set_function(ctx, f);
+    pass_context_set_changed(ctx, 0);
+    if (opt_pass_dce_func(ctx, f) != 0) {
+      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+      pass_context_free(ctx);
       return -1;
     }
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 
@@ -988,25 +992,26 @@ int opt_pass_cfg_simplify_func(PassContext *ctx, IrFunction *f) {
     return -1;
   if (simplify_function(f) != 0)
     return -1;
-  ctx->changed = 1;
+  pass_context_set_changed(ctx, 1);
   return 0;
 }
 
 int opt_pass_cfg_simplify(IrModule *m) {
   if (!m)
     return -1;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   IR_FOREACH_FUNCTION(m, f) {
-    ctx.function = f;
-    if (opt_pass_cfg_simplify_func(&ctx, f) != 0) {
-      if (ctx.analyses)
-        analysis_cache_free((AnalysisCache *)ctx.analyses);
+    pass_context_set_function(ctx, f);
+    if (opt_pass_cfg_simplify_func(ctx, f) != 0) {
+      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+      pass_context_free(ctx);
       return -1;
     }
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 
@@ -1153,25 +1158,26 @@ int opt_pass_mem2reg_func(PassContext *ctx, IrFunction *f) {
     return -1;
   if (mem2reg_function(f) != 0)
     return -1;
-  ctx->changed = 1;
+  pass_context_set_changed(ctx, 1);
   return 0;
 }
 
 int opt_pass_mem2reg(IrModule *m) {
   if (!m)
     return -1;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   IR_FOREACH_FUNCTION(m, f) {
-    ctx.function = f;
-    if (opt_pass_mem2reg_func(&ctx, f) != 0) {
-      if (ctx.analyses)
-        analysis_cache_free((AnalysisCache *)ctx.analyses);
+    pass_context_set_function(ctx, f);
+    if (opt_pass_mem2reg_func(ctx, f) != 0) {
+      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+      pass_context_free(ctx);
       return -1;
     }
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 

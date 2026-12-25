@@ -301,7 +301,7 @@ int opt_pass_loop_vectorize_func(PassContext *ctx, IrFunction *f) {
     return -1;
   if (transform_function(f, vectorize) != 0)
     return -1;
-  ctx->changed = 1;
+  pass_context_set_changed(ctx, 1);
   return 0;
 }
 
@@ -310,40 +310,42 @@ int opt_pass_loop_unroll_func(PassContext *ctx, IrFunction *f) {
     return -1;
   if (transform_function(f, unroll) != 0)
     return -1;
-  ctx->changed = 1;
+  pass_context_set_changed(ctx, 1);
   return 0;
 }
 
 int opt_pass_loop_vectorize(IrModule *m) {
   if (m && m->has_ordered_memory)
     return 0;
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   IR_FOREACH_FUNCTION(m, f) {
-    ctx.function = f;
-    if (opt_pass_loop_vectorize_func(&ctx, f) != 0) {
-      if (ctx.analyses)
-        analysis_cache_free((AnalysisCache *)ctx.analyses);
+    pass_context_set_function(ctx, f);
+    if (opt_pass_loop_vectorize_func(ctx, f) != 0) {
+      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+      pass_context_free(ctx);
       return -1;
     }
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }
 
 int opt_pass_loop_unroll(IrModule *m) { 
-  PassContext ctx = {0};
-  ctx.module = m;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
   IR_FOREACH_FUNCTION(m, f) {
-    ctx.function = f;
-    if (opt_pass_loop_unroll_func(&ctx, f) != 0) {
-      if (ctx.analyses)
-        analysis_cache_free((AnalysisCache *)ctx.analyses);
+    pass_context_set_function(ctx, f);
+    if (opt_pass_loop_unroll_func(ctx, f) != 0) {
+      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+      pass_context_free(ctx);
       return -1;
     }
   }
-  if (ctx.analyses)
-    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+  pass_context_free(ctx);
   return 0;
 }

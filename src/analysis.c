@@ -2,6 +2,142 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* PIMPL: struct definitions live here, not in the public header. */
+struct Analysis {
+  const char *name;
+  void *data;
+  uint64_t version;
+  void (*destroy)(void *);
+};
+
+struct AnalysisCache {
+  IrFunction *function;
+  uint64_t version;
+  Analysis *entries;
+  size_t count;
+  size_t cap;
+};
+
+struct PassContext {
+  IrModule *module;
+  IrFunction *function;
+  void *analyses; /* AnalysisCache* or opaque */
+  void *stats;
+  int changed;
+};
+
+/* PassContext construction / destruction */
+PassContext *pass_context_new(IrModule *m) {
+  PassContext *ctx = calloc(1, sizeof(*ctx));
+  if (ctx)
+    ctx->module = m;
+  return ctx;
+}
+
+void pass_context_free(PassContext *ctx) {
+  if (!ctx)
+    return;
+  if (ctx->analyses)
+    analysis_cache_free((AnalysisCache *)ctx->analyses);
+  free(ctx);
+}
+
+/* PassContext accessors */
+IrModule *pass_context_module(const PassContext *ctx) {
+  return ctx ? ctx->module : NULL;
+}
+
+IrFunction *pass_context_function(const PassContext *ctx) {
+  return ctx ? ctx->function : NULL;
+}
+
+void pass_context_set_function(PassContext *ctx, IrFunction *f) {
+  if (ctx)
+    ctx->function = f;
+}
+
+int pass_context_changed(const PassContext *ctx) {
+  return ctx ? ctx->changed : 0;
+}
+
+void pass_context_set_changed(PassContext *ctx, int v) {
+  if (ctx)
+    ctx->changed = v;
+}
+
+void *pass_context_analyses(const PassContext *ctx) {
+  return ctx ? ctx->analyses : NULL;
+}
+
+void pass_context_set_analyses(PassContext *ctx, void *a) {
+  if (ctx)
+    ctx->analyses = a;
+}
+
+/* AnalysisCache accessors */
+IrFunction *analysis_cache_function(const AnalysisCache *c) {
+  return c ? c->function : NULL;
+}
+
+uint64_t analysis_cache_version(const AnalysisCache *c) {
+  return c ? c->version : 0;
+}
+
+void analysis_cache_set_function(AnalysisCache *c, IrFunction *f) {
+  if (c)
+    c->function = f;
+}
+
+void analysis_cache_set_version(AnalysisCache *c, uint64_t v) {
+  if (c)
+    c->version = v;
+}
+
+Analysis **analysis_cache_entries(AnalysisCache *c) {
+  return c ? &c->entries : NULL;
+}
+
+size_t *analysis_cache_count(AnalysisCache *c) {
+  return c ? &c->count : NULL;
+}
+
+size_t *analysis_cache_cap(AnalysisCache *c) {
+  return c ? &c->cap : NULL;
+}
+
+/* Analysis accessors */
+const char *analysis_name(const Analysis *a) {
+  return a ? a->name : NULL;
+}
+
+void *analysis_data(const Analysis *a) {
+  return a ? a->data : NULL;
+}
+
+uint64_t analysis_version(const Analysis *a) {
+  return a ? a->version : 0;
+}
+
+void analysis_set_name(Analysis *a, const char *name) {
+  if (a)
+    a->name = name;
+}
+
+void analysis_set_data(Analysis *a, void *data) {
+  if (a)
+    a->data = data;
+}
+
+void analysis_set_version(Analysis *a, uint64_t v) {
+  if (a)
+    a->version = v;
+}
+
+void analysis_set_destroy(Analysis *a, void (*destroy)(void *)) {
+  if (a)
+    a->destroy = destroy;
+}
+
 AnalysisCache *analysis_cache_new(void) {
   AnalysisCache *c = calloc(1, sizeof(*c));
   return c;
