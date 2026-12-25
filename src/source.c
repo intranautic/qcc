@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 Source *source_create(const char *path) {
   FILE *file = fopen(path, "rb");
@@ -22,11 +23,13 @@ Source *source_create(const char *path) {
 }
 
 int source_fill(Source *source) {
-  char chunk[8192];
+  enum { CHUNK = 8192 };
   char *contents = NULL;
   size_t size = 0;
   size_t capacity = 0;
   size_t count;
+  struct stat st;
+  bool done = false;
 
   if (!source)
     return 0;
@@ -35,37 +38,67 @@ int source_fill(Source *source) {
   if (!source->file)
     return 0;
 
-  /* Source paths may name pipes or other non-seekable descriptors, as in
-   * `qcc <(csmith)`, so read until EOF instead of trusting fseek/ftell. */
-  while ((count = fread(chunk, 1, sizeof chunk, source->file)) > 0) {
-    size_t needed;
-    size_t next;
-    char *grown;
-
-    if (count > SIZE_MAX - size - 1) {
-      free(contents);
+  /* Regular files name their size up front, so trust st_size for a single
+   * allocation and probe one byte past it to catch files that grew since.
+   * Source paths may also name pipes or other non-seekable descriptors,
+   * as in `qcc <(csmith)`, so otherwise read until EOF. */
+  if (fstat(fileno(source->file), &st) == 0 && S_ISREG(st.st_mode) &&
+      (uintmax_t)st.st_size < SIZE_MAX) {
+    size_t want = (size_t)st.st_size;
+    contents = malloc(want + 1);
+    if (!contents)
       return 0;
+    capacity = want + 1;
+    size = fread(contents, 1, want, source->file);
+    if (size < want) {
+      done = true; /* short read: EOF or error */
+    } else {
+      count = fread(contents + size, 1, 1, source->file);
+      if (count == 0)
+        done = true; /* st_size was exact */
+      else
+        size += 1; /* file grew; drain the rest below */
     }
-    needed = size + count + 1;
-    if (needed > capacity) {
-      next = capacity ? capacity : sizeof chunk;
-      while (next < needed) {
-        if (next > SIZE_MAX / 2) {
-          next = needed;
-          break;
-        }
-        next *= 2;
-      }
-      grown = realloc(contents, next);
-      if (!grown) {
+  }
+  if (!done) {
+    for (;;) {
+      size_t needed;
+      size_t next;
+      size_t room;
+      char *grown;
+
+      if (size > SIZE_MAX - CHUNK - 1) {
         free(contents);
         return 0;
       }
-      contents = grown;
-      capacity = next;
+      needed = size + CHUNK + 1; /* a full chunk plus the NUL */
+      if (needed > capacity) {
+        next = capacity ? capacity : CHUNK;
+        while (next < needed) {
+          if (next > SIZE_MAX / 2) {
+            next = needed;
+            break;
+          }
+          next *= 2;
+        }
+        grown = realloc(contents, next);
+        if (!grown) {
+          free(contents);
+          return 0;
+        }
+        contents = grown;
+        capacity = next;
+      }
+      room = capacity - size - 1;
+      count = fread(contents + size, 1, room, source->file);
+      if (count > SIZE_MAX - size - 1) {
+        free(contents);
+        return 0;
+      }
+      size += count;
+      if (count < room)
+        break;
     }
-    memcpy(contents + size, chunk, count);
-    size += count;
   }
   if (ferror(source->file)) {
     free(contents);

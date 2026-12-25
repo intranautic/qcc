@@ -39,6 +39,22 @@ static int diagnostic(void) {
   return source_error(NULL, 2, 3, "boom %d", 7);
 }
 
+static Source* source_from_temp(const char *data, size_t length) {
+  char path[] = "/tmp/qcc_test_source_XXXXXX";
+  int fd = mkstemp(path);
+  FILE *out;
+  Source *source;
+  assert(fd >= 0);
+  out = fdopen(fd, "wb");
+  assert(out != NULL);
+  if (length > 0)
+    assert(fwrite(data, 1, length, out) == length);
+  fclose(out);
+  source = source_create(path);
+  unlink(path);
+  return source;
+}
+
 int main(void) {
   const char* crlf = "int x;\r\nint y;\n";
   /* "??=" is written "?\x3f=" so the bytes reach source_translate: cc
@@ -263,6 +279,54 @@ int main(void) {
     assert(memcmp(source->contents, piped, length) == 0);
     source_destroy(source);
     close(fds[0]);
+  }
+
+  /* regular file: exact-size read, contents byte-identical */
+  {
+    size_t big = 100000;
+    char *pattern = malloc(big);
+    for (size_t i = 0; i < big - 1; i++)
+      pattern[i] = (char)('a' + i % 26);
+    pattern[big - 1] = '\n';
+    source = source_from_temp(pattern, big);
+    assert(source != NULL);
+    assert(source_fill(source) == 1);
+    assert(source->is_ready);
+    assert(source->size == big);
+    assert(memcmp(source->contents, pattern, big) == 0);
+    assert(source_translate(source) == 0);
+    assert(source->logical_borrowed); /* pattern has no '?', '\\', '\r' */
+    assert(source->logical_size == big);
+    source_destroy(source);
+    free(pattern);
+  }
+
+  /* empty regular file */
+  source = source_from_temp("", 0);
+  assert(source != NULL);
+  assert(source_fill(source) == 1);
+  assert(source->size == 0);
+  assert(source->contents[0] == '\0');
+  source_destroy(source);
+
+  /* large generated file: fill + translate at ~3.5 MB */
+  {
+    enum { LINES = 100000 };
+    size_t cap = (size_t)LINES * 40;
+    char *text = malloc(cap);
+    size_t len = 0;
+    for (int i = 0; i < LINES; i++)
+      len += (size_t)snprintf(text + len, cap - len,
+                              "int f%d(void) { return %d; }\n", i, i);
+    source = source_from_temp(text, len);
+    assert(source != NULL);
+    assert(source_fill(source) == 1);
+    assert(source->size == len);
+    assert(source_translate(source) == 0);
+    assert(source->logical_borrowed);
+    assert(source->logical_size == len);
+    source_destroy(source);
+    free(text);
   }
   return 0;
 }
