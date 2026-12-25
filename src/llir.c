@@ -1515,7 +1515,8 @@ int ir_verify_function(IrFunction *f) {
     if (b->function != f)
       return -1;
     if (!b->first) {
-      if (b->term != IR_OPEN)
+      if (b->term != IR_OPEN && b->term != IR_RET && b->term != IR_JMP &&
+          b->term != IR_JNZ)
         return -1;
     } else {
       if (b->term == IR_OPEN)
