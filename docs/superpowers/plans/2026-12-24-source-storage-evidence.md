@@ -70,7 +70,39 @@ same `/tmp/bench_source.c` rebuilt against the new `src/source.c`):
 | qcc wall | 5.44 s | 5.45 s | unchanged |
 | qcc exit + diagnostics | OOM at 8193, exit 1 | OOM at 8193, exit 1 | identical |
 
-Gate: bench peak RSS must drop ≥ 10x vs 183980 kB, else stop and investigate.
-Result: **PASS** — 22.5x drop (183980 → 8172 kB), with bench cpu 10.3x
-faster and every `make check` / `make check-all` suite (unit, tests, e2e,
-negative, selfhost, sanitize) green after each task.
+## Differential verification (old vs new)
+
+To mechanically prove "byte-identical diagnostics" (the plan's non-goal
+of zero observable behavior change), the old implementation was extracted
+from the pre-change commit (`git show 3bdd7b2:src/source.c` plus its
+header) and compiled standalone as `/tmp/old_source.c` against
+`/tmp/oldinc/qcc/source.h`. Two textually parallel harnesses,
+`/tmp/diff_old.c` and `/tmp/diff_new.c`, differ only in the span lookup
+line (`s->phys_start[j], s->phys_end[j]` vs
+`source_phys_start(s,j), source_phys_end(s,j)`); both print the source
+tag, input bytes, `size`, `logical_size`, logical bytes, spans
+`j=0..logical_size` (including the sentinel), and `line_count` +
+`line_starts`.
+
+Inputs: 50 hand-listed edge cases (empty, LF, CR, CRLF, mixed, backslash
+splice — lone, CRLF, repeated, trailing, incomplete — trigraphs single,
+incomplete, greedy, multiple, at EOF, NUL-inclusive, `int x;\\r\\nint
+y;\\n`, etc.) plus 200000 deterministic random cases (lengths 0..48,
+alphabet `{a, ?, \\, \\r, \\n, =, /, #, \\0, b}`, LCG seed 12345).
+
+Result: 200049 lines per side, `diff -q` reports no difference — OLD and
+NEW are byte-identical across logical bytes, spans (sentinel included),
+and the line index. `git rev-parse HEAD` at the time:
+`8f794ff730468a31b806942fe4aaa964f1c07865`.
+
+The same ground truth settled two reviewer findings' pins:
+- `a\\` (2 bytes) -> size 2, logical_size 3, logical `61 5c 0a`,
+  spans `0/1 1/2 2/2 2/2`, line_starts `0` (backslash-at-EOF edge case,
+  pinned in `tests/test_source.c`).
+- `??` (2 bytes) -> size 2, logical_size 3, logical `3f 3f 0a`,
+  spans `0/1 1/2 2/2 2/2`, line_starts `0` (lone-trigraph edge case,
+  pinned in `tests/test_source.c`).
+
+The reviewer's suggested `logical_size==2` for the backslash case was
+off by one; the old-side ground truth (and the new code) give 3, which is
+what the added test asserts.
