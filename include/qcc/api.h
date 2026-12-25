@@ -33,7 +33,8 @@ size_t ir_inst_count(IrBlock *b);
 IrInstH ir_inst_first(IrBlock *b);
 IrInstH ir_inst_next(IrBlock *b, IrInstH h);
 
-/* Temporaries within a function. */
+/* Temporary handles remain stable across additions and scratch cleanup.
+ * Traverse with first/next; handles need not be contiguous. */
 IrTempH ir_temp_handle(IrFunction *f, IrTemp *t);
 IrTemp *ir_temp_from_handle(IrFunction *f, IrTempH h);
 /* ir_temp_count is declared in llir.h. */

@@ -293,6 +293,18 @@ class E2E(unittest.TestCase):
             self.assertNotIn("unused_fn", asm)
             self.assertNotIn("unused_data", asm)
 
+    def test_trace_passes(self):
+        src = os.path.join(FIXTURES, "basic.c")
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = run([QCC, "--dump-ir", src], cwd=tmp)
+            traced = run([QCC, "--trace-passes", "--dump-ir", src], cwd=tmp)
+            self.assertEqual(plain.returncode, 0, plain.stderr)
+            self.assertEqual(traced.returncode, 0, traced.stderr)
+            self.assertEqual(plain.stdout, traced.stdout)
+            self.assertNotIn("pass:", plain.stderr)
+            for name in ("constfold", "instcombine", "global-dce"):
+                self.assertIn("pass: " + name, traced.stderr)
+
     def test_modes(self):
         src = os.path.join(FIXTURES, "basic.c")
         with tempfile.TemporaryDirectory() as tmp:

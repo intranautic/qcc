@@ -59,7 +59,7 @@ static int verify_use(IrFunction *f, const Cfg *cfg, const size_t *idom,
 }
 
 static int verify_function(IrFunction *f) {
-  size_t ntemps = ir_temp_count(f), i;
+  size_t ntemps = ir_temp_id_limit(f), i;
   DefInfo *defs;
   Cfg *cfg = NULL;
   size_t *idom = NULL;

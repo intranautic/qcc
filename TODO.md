@@ -231,10 +231,10 @@ All classes in the transformation pass API must use the opaque pointer (PIMPL) i
 - [x] Collapse opt_run_default 18-step list to ~6 passes iterated. make check.
 
 ### Phase 4 — Matchers (ergonomics)
-- [ ] Rewrite instcombine as rule table over ir_rewrite_insts.
-- [ ] Rewrite constfold binary/unary folding as rule table.
-- [ ] Add IR_TRACE tracing gated by --trace-passes.
-- [ ] Add ir_temp_scratch auto-cleanup. make check.
+- [x] Rewrite instcombine as a rule table over `ir_rewrite_insts`.
+- [x] Dispatch unary and binary constfold rules through the same rewrite traversal.
+- [x] Gate `IR_TRACE` with `--trace-passes`; send pass names and rewrite counts to stderr.
+- [x] Clean up unreferenced `ir_temp_scratch` values after registered passes and on transaction commit. Use `ir_temp_id_limit` for ID-indexed storage because surviving handles can have gaps.
 
 ### Phase 5 — Handles migration (locality)
 - [ ] Migrate IrFunction temps from linked list to dense array (handle-indexed). make check.

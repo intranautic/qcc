@@ -49,6 +49,81 @@ static void test_registry(void) {
   ir_module_destroy(m);
 }
 
+static int add_scratch(PassContext *ctx, IrFunction *f) {
+  assert(pass_context_function(ctx) == f);
+  assert(ir_temp_scratch(f).temp);
+  IrValue x;
+  assert(ir_param(f, "x", IR_W, &x) == 0);
+  assert(ir_ret(f->first, x) == 0);
+  return 1;
+}
+
+static void test_pass_scratch_cleanup(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "scratch", IR_W);
+  Optreg r;
+  assert(ir_block(f, "entry"));
+  assert(opt_registry_init(&r) == 0);
+  assert(opt_registry_add_func(&r, "scratch", add_scratch) == 0);
+  assert(opt_registry_run_pass(&r, m, "scratch") == 0);
+  assert(ir_temp_count(f) == 1 && ir_temp_id_limit(f) == 2);
+  assert(ssa_verify(m) == 0);
+  assert(opt_run_default(m) == 0);
+  assert(ssa_verify(m) == 0);
+  opt_registry_release(&r);
+  ir_module_destroy(m);
+}
+
+static void test_float_immediate_folds(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "floating", IR_D);
+  IrBlock *entry = ir_block(f, "entry"), *exit = ir_block(f, "exit");
+  IrValue copy = ir_temp(f, IR_S), phi = ir_temp(f, IR_D);
+  IrPhiArg arg = {.block = entry, .value = ir_imm(IR_D, 0)};
+  assert(ir_append(entry, IR_COPY, copy, ir_imm(IR_S, 0), ir_none()) == 0);
+  assert(ir_jmp(entry, exit) == 0);
+  assert(ir_phi(exit, phi, 1, &arg) == 0);
+  assert(ir_ret(exit, phi) == 0);
+  assert(opt_pass_constfold(m) == 0);
+  assert(entry->first && exit->first && exit->value.temp == phi.temp);
+  ir_module_destroy(m);
+}
+
+static void test_rewrite_sweeps(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "rules", IR_W);
+  IrBlock *b = ir_block(f, "entry");
+  PassContext *ctx = pass_context_new(m);
+  IrValue x, neg = ir_temp(f, IR_W), wide = ir_temp(f, IR_L);
+  IrValue word = ir_temp(f, IR_W), mask = ir_temp(f, IR_W);
+  IrValue diff = ir_temp(f, IR_W), div = ir_temp(f, IR_W);
+  pass_context_set_function(ctx, f);
+  assert(ir_param(f, "x", IR_W, &x) == 0);
+  assert(ir_neg(b, neg, ir_imm(IR_W, 1)) == 0);
+  assert(ir_ext(b, wide, neg, 1) == 0);
+  assert(ir_trunc(b, word, wide) == 0);
+  assert(ir_append(b, IR_AND, mask, word, x) == 0);
+  assert(ir_append(b, IR_XOR, diff, mask, x) == 0);
+  assert(ir_append(b, IR_DIV, div, ir_imm(IR_W, 3), diff) == 0);
+  assert(ir_ret(b, div) == 0);
+  assert(opt_pass_constfold_func(ctx, f) == 1);
+  assert(b->first->op == IR_AND && b->first->a.imm == -1);
+  assert(pass_context_changed(ctx));
+  pass_context_set_changed(ctx, 0);
+  assert(opt_pass_instcombine_func(ctx, f) == 1);
+  assert(pass_context_changed(ctx));
+  assert(b->first == b->last && b->first->op == IR_DIV);
+  assert(!b->first->b.temp && b->first->b.imm == 0);
+  pass_context_set_changed(ctx, 0);
+  uint64_t version = f->version;
+  assert(opt_pass_constfold_func(ctx, f) == 0);
+  assert(opt_pass_instcombine_func(ctx, f) == 0);
+  assert(!pass_context_changed(ctx) && f->version == version);
+  assert(ssa_verify(m) == 0);
+  pass_context_free(ctx);
+  ir_module_destroy(m);
+}
+
 static void test_folding_and_instcombine(void) {
   IrModule *m = ir_module_new();
   IrFunction *f = ir_function(m, "fold", IR_W);
@@ -933,6 +1008,9 @@ static void test_cfg_fanin_split(void) {
 }
 
 int main(void) {
+  test_pass_scratch_cleanup();
+  test_float_immediate_folds();
+  test_rewrite_sweeps();
   test_fold_jnz_phi_pred();
   test_dce_dead_phi_cycles();
   test_cfg_fanin_split();

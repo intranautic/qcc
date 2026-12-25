@@ -141,21 +141,19 @@ IrInstH ir_inst_next(IrBlock *b, IrInstH h) {
 
 /* Temporaries within a function. */
 IrTempH ir_temp_handle(IrFunction *f, IrTemp *t) {
-  size_t n = 1;
   if (!f || !t)
     return 0;
-  for (IrTemp *cur = f->temps; cur; cur = cur->next, n++)
+  for (IrTemp *cur = f->temps; cur; cur = cur->next)
     if (cur == t)
-      return (IrTempH)n;
+      return (IrTempH)(cur->id + 1);
   return 0;
 }
 
 IrTemp *ir_temp_from_handle(IrFunction *f, IrTempH h) {
-  size_t n = 1;
   if (!f || h == 0)
     return NULL;
-  for (IrTemp *cur = f->temps; cur; cur = cur->next, n++)
-    if (n == h)
+  for (IrTemp *cur = f->temps; cur; cur = cur->next)
+    if (cur->id == h - 1)
       return cur;
   return NULL;
 }
@@ -163,7 +161,7 @@ IrTemp *ir_temp_from_handle(IrFunction *f, IrTempH h) {
 IrTempH ir_temp_first(IrFunction *f) {
   if (!f || !f->temps)
     return 0;
-  return 1;
+  return ir_temp_handle(f, f->temps);
 }
 
 IrTempH ir_temp_next(IrFunction *f, IrTempH h) {

@@ -223,7 +223,7 @@ static int unroll(Loop *loop) {
         (i->op > IR_TRUNC && i->op != IR_LOAD && i->op != IR_STORE))
       return 0;
   }
-  IrValue *map = qcc_calloc_array(ir_temp_count(f), sizeof *map);
+  IrValue *map = qcc_calloc_array(ir_temp_id_limit(f), sizeof *map);
   if (!map)
     return -1;
   IrBlock extra = {.function = f};

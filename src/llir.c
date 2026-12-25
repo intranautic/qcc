@@ -131,15 +131,71 @@ IrValue ir_global_tls(const char *name, IrType type) {
 }
 
 IrValue ir_temp(IrFunction *f, IrType type) {
-  if (!f || !scalar(type))
+  if (!f || !scalar(type) || f->next_temp_id >= UINT32_MAX)
     return invalid_value();
   IrTemp *t = malloc(sizeof(*t));
   if (!t)
     return invalid_value();
-  *t = (IrTemp){f->temps, f, type, f->temps ? f->temps->id + 1 : 0};
+  *t = (IrTemp){.next = f->temps, .owner = f, .type = type,
+                .id = f->next_temp_id++};
   f->temps = t;
   f->version++;
   return (IrValue){type, t, 0, NULL};
+}
+
+IrValue ir_temp_scratch_typed(IrFunction *f, IrType type) {
+  IrValue v = ir_temp(f, type);
+  if (v.temp) {
+    f->temps->scratch = 1;
+    f->scratch_count++;
+  }
+  return v;
+}
+
+IrValue ir_temp_scratch(IrFunction *f) {
+  return ir_temp_scratch_typed(f, IR_W);
+}
+
+static void mark_scratch(IrFunction *f, IrValue v) {
+  if (v.temp && v.temp->owner == f && v.temp->scratch)
+    ((IrTemp *)v.temp)->referenced = 1;
+}
+
+size_t ir_temp_cleanup(IrFunction *f) {
+  if (!f || !f->scratch_count)
+    return 0;
+  for (IrParam *p = f->params; p; p = p->next)
+    mark_scratch(f, p->value);
+  for (IrBlock *b = f->first; b; b = b->next) {
+    mark_scratch(f, b->value);
+    for (IrInst *i = b->first; i; i = i->next) {
+      mark_scratch(f, i->dest);
+      mark_scratch(f, i->a);
+      mark_scratch(f, i->b);
+      mark_scratch(f, i->callee_val);
+      for (size_t k = 0; k < i->nargs; k++)
+        mark_scratch(f, i->args[k]);
+      for (size_t k = 0; k < i->nphi; k++)
+        mark_scratch(f, i->phi[k].value);
+    }
+  }
+  size_t removed = 0;
+  IrTemp **link = &f->temps;
+  while (*link) {
+    IrTemp *t = *link;
+    if (t->scratch && !t->referenced) {
+      *link = t->next;
+      free(t);
+      removed++;
+    } else {
+      t->referenced = 0;
+      link = &t->next;
+    }
+  }
+  f->scratch_count -= removed;
+  if (removed)
+    f->version++;
+  return removed;
 }
 
 size_t ir_temp_id(const IrTemp *t) { return t ? t->id : 0; }
@@ -163,8 +219,11 @@ size_t ir_temp_id_limit(const IrFunction *f) {
 int ir_temp_types(const IrFunction *f, IrType *out, size_t count) {
   if (!f || (count && !out))
     return -1;
-  if (ir_temp_id_limit(f) > count)
+  size_t limit = ir_temp_id_limit(f);
+  if (limit > count)
     return -1;
+  for (size_t id = 0; id < limit; id++)
+    out[id] = IR_INVALID;
   for (const IrTemp *t = f->temps; t; t = t->next) {
     if (t->id >= count)
       return -1;

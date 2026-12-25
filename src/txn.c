@@ -94,7 +94,9 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
   dst->variadic = src->variadic;
   dst->exported = src->exported;
   dst->version = src->version;
-  dst->next = NULL;
+  /* The module owns dst->next. A rollback must preserve its siblings. */
+  dst->next_temp_id = src->next_temp_id;
+  dst->scratch_count = src->scratch_count;
 
   /* temps */
   size_t ntemp = 0;
@@ -109,6 +111,7 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
     new_temps[ti]->owner = dst;
     new_temps[ti]->type = t->type;
     new_temps[ti]->id = t->id;
+    new_temps[ti]->scratch = t->scratch;
     new_temps[ti]->next = NULL;
     ti++;
   }
@@ -249,6 +252,7 @@ IrTxn *ir_txn_begin(IrFunction *f) {
 int ir_txn_commit(IrTxn *txn) {
   if (!txn)
     return -1;
+  ir_temp_cleanup(txn->function);
   free_function_contents(txn->snapshot);
   free(txn->snapshot);
   txn->snapshot = NULL;

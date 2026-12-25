@@ -191,7 +191,8 @@ int unit_lower(Unit *unit) {
     ir_module_destroy(module);
     return 1;
   }
-  if (opt_run_default(module) != 0 || ir_materialize_phi_globals(module) != 0) {
+  if (opt_run_default_with_trace(module, unit->config.trace_passes) != 0 ||
+      ir_materialize_phi_globals(module) != 0) {
     source_error(unit->source, 1, 1, "IR optimization failed");
     ir_module_destroy(module);
     return 1;

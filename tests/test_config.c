@@ -330,11 +330,20 @@ int main(void) {
     config_release(config);
   }
   {
+    char* argv[] = {"qcc", "--dump-ir", "--trace-passes", "a.c"};
+    Config* config = parse(argv, 4);
+    assert(config->status == CONFIG_OK);
+    assert(config->mode == CONFIG_MODE_DUMP_IR && !config->verbose);
+    assert(config->trace_passes == 1);
+    config_release(config);
+  }
+  {
     char* argv[] = {(char*)"qcc", (char*)"--dump-ir", (char*)"a.c"};
     Config* config = parse(argv, 3);
     assert(config->status == CONFIG_OK);
     assert(config->mode == CONFIG_MODE_DUMP_IR);
     assert(config->dump_ir == 1);
+    assert(config->trace_passes == 0);
     config_release(config);
   }
   {

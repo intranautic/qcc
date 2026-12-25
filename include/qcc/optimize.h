@@ -19,6 +19,16 @@ int pass_context_changed(const PassContext *ctx);
 void pass_context_set_changed(PassContext *ctx, int v);
 void *pass_context_analyses(const PassContext *ctx);
 void pass_context_set_analyses(PassContext *ctx, void *a);
+int pass_context_trace_enabled(const PassContext *ctx);
+void pass_context_set_trace(PassContext *ctx, int enabled);
+void ir_trace_printf(const char *format, ...);
+
+/* Emit one line to stderr. Disabled traces skip argument evaluation. */
+#define IR_TRACE(ctx, ...)                     \
+  do {                                         \
+    if (pass_context_trace_enabled(ctx))       \
+      ir_trace_printf(__VA_ARGS__);            \
+  } while (0)
 
 typedef struct OptRunStats {
   size_t executed;
@@ -52,6 +62,7 @@ int opt_registry_run_pipeline_with(Optreg *registry, IrModule *module,
 
 int opt_register_defaults(Optreg *registry);
 int opt_run_default(IrModule *module);
+int opt_run_default_with_trace(IrModule *module, int trace_passes);
 
 int opt_pass_cfg_simplify(IrModule *module);
 int opt_pass_mem2reg(IrModule *module);

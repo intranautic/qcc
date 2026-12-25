@@ -42,6 +42,7 @@ Code generation requires QBE (installed or built below) and the system
 ./qcc -fsyntax-only test.c   # check syntax and types
 ./qcc --dump-ast test.c      # print the syntax tree
 ./qcc --dump-ir test.c       # print intermediate representation
+./qcc --trace-passes --dump-ir test.c  # print IR to stdout and pass traces to stderr
 ```
 
 Use `-v` to trace external commands and `-save-temps` or `--keep-temps`

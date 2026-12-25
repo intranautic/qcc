@@ -35,6 +35,8 @@ struct IrTemp {
   struct IrFunction *owner;
   IrType type;
   size_t id;
+  unsigned scratch : 1;
+  unsigned referenced : 1; /* transient mark during ir_temp_cleanup */
 };
 typedef enum {
   IR_COPY,
@@ -142,6 +144,7 @@ struct IrFunction {
   IrTemp *temps;
   IrParam *params, *last_param;
   uint64_t version;
+  size_t next_temp_id, scratch_count;
 };
 struct IrBlock {
   char *name;
@@ -180,6 +183,12 @@ void ir_module_prune(IrModule *m, const unsigned char *keep);
 IrFunction *ir_function(IrModule *m, const char *name, IrType result);
 IrBlock *ir_block(IrFunction *f, const char *name);
 IrValue ir_temp(IrFunction *f, IrType type);
+/* Scratch defaults to IR_W. At pass end or transaction commit, only
+ * scratch values absent from the IR (including definitions) expire. */
+IrValue ir_temp_scratch(IrFunction *f);
+IrValue ir_temp_scratch_typed(IrFunction *f, IrType type);
+/* Call after finishing a standalone function edit. Returns the number freed. */
+size_t ir_temp_cleanup(IrFunction *f);
 IrValue ir_imm(IrType type, int64_t imm);
 IrValue ir_global(const char *name, IrType type);
 IrValue ir_global_tls(const char *name, IrType type);
@@ -188,6 +197,8 @@ size_t ir_temp_id(const IrTemp *t);
 IrFunction *ir_temp_owner(const IrTemp *t);
 IrType ir_temp_type(const IrTemp *t);
 size_t ir_temp_count(const IrFunction *f);
+/* IDs may have gaps. Size ID-indexed arrays by this limit, not the count.
+ * ir_temp_types reports IR_INVALID for gaps below the limit. */
 size_t ir_temp_id_limit(const IrFunction *f);
 int ir_temp_types(const IrFunction *f, IrType *out, size_t count);
 const char *ir_data_string(IrModule *m, const char *bytes, size_t length);

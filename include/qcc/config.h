@@ -83,6 +83,7 @@ struct config {
   char *output;
   /* --dump-ir flag (also reflected by mode) */
   int dump_ir;
+  int trace_passes;
   /* --keep-temps */
   int keep_temps;
   int verbose, dry_run, timing, pass_exit_codes;

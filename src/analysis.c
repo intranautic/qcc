@@ -1,4 +1,6 @@
 #include "qcc/analysis.h"
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -24,6 +26,7 @@ struct PassContext {
   void *analyses; /* AnalysisCache* or opaque */
   void *stats;
   int changed;
+  int trace_passes;
 };
 
 /* PassContext construction / destruction */
@@ -63,6 +66,23 @@ int pass_context_changed(const PassContext *ctx) {
 void pass_context_set_changed(PassContext *ctx, int v) {
   if (ctx)
     ctx->changed = v;
+}
+
+int pass_context_trace_enabled(const PassContext *ctx) {
+  return ctx && ctx->trace_passes;
+}
+
+void pass_context_set_trace(PassContext *ctx, int enabled) {
+  if (ctx)
+    ctx->trace_passes = enabled != 0;
+}
+
+void ir_trace_printf(const char *format, ...) {
+  va_list args;
+  va_start(args, format);
+  vfprintf(stderr, format, args);
+  va_end(args);
+  fputc('\n', stderr);
 }
 
 void *pass_context_analyses(const PassContext *ctx) {

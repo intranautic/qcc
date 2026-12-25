@@ -1,7 +1,75 @@
-#include "qcc/llir.h"
+#include "qcc/api.h"
+#include "qcc/txn.h"
 #include <assert.h>
 
+static void test_scratch(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "scratch", IR_W);
+  IrBlock *b = ir_block(f, "entry");
+  IrValue regular = ir_temp(f, IR_D);
+  IrTempH first = ir_temp_first(f);
+  assert(ir_temp_scratch(NULL).type == IR_INVALID);
+  assert(ir_temp_scratch_typed(f, IR_VOID).type == IR_INVALID);
+  assert(ir_temp_scratch(f).type == IR_W);
+  IrTempH hole = ir_temp_first(f);
+  IrValue dest = ir_temp_scratch(f);
+  IrTempH kept = ir_temp_first(f);
+  IrValue fn = ir_temp_scratch_typed(f, IR_PTR);
+  IrValue arg = ir_temp_scratch_typed(f, IR_L);
+  IrValue result = ir_temp_scratch(f);
+  assert(ir_append(b, IR_COPY, dest, ir_imm(IR_W, 1), ir_none()) == 0);
+  assert(ir_call_indirect(b, ir_none(), fn, 1, &arg) == 0);
+  assert(ir_ret(b, result) == 0);
+  assert(ir_temp_scratch(f).temp);
+  IrTempH tail = ir_temp_first(f);
+  uint64_t version = f->version;
+  assert(ir_temp_cleanup(f) == 2);
+  assert(f->version > version && ir_temp_count(f) == 5);
+  assert(ir_temp_id_limit(f) == 6 && ir_temp_id(dest.temp) == 2);
+  assert(ir_temp_from_handle(f, kept) == dest.temp);
+  assert(ir_temp_next(f, kept) == first);
+  assert(ir_temp_from_handle(f, first) == regular.temp);
+  assert(!ir_temp_from_handle(f, hole));
+  IrType types[6] = {0};
+  assert(ir_temp_types(f, types, 6) == 0);
+  assert(types[0] == IR_D && types[1] == IR_INVALID && types[2] == IR_W);
+  assert(types[3] == IR_PTR && types[4] == IR_L && types[5] == IR_W);
+  version = f->version;
+  assert(ir_temp_cleanup(f) == 0 && f->version == version);
+  assert(ir_temp_id(ir_temp(f, IR_W).temp) == 7);
+  assert(!ir_temp_from_handle(f, tail));
+  assert(ir_replace_uses(f, result.temp, dest) == 0);
+  assert(ir_temp_cleanup(f) == 1 && b->value.temp == dest.temp);
+  ir_module_destroy(m);
+}
+
+static void test_scratch_transaction(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "txn", IR_L);
+  IrFunction *next = ir_function(m, "next", IR_VOID);
+  IrBlock *b = ir_block(f, "entry");
+  IrValue v = ir_temp_scratch_typed(f, IR_L);
+  assert(ir_ret(b, v) == 0);
+  assert(ir_temp_scratch(f).temp);
+  IrTxn *txn = ir_txn_begin(f);
+  assert(txn && ir_temp_cleanup(f) == 1);
+  assert(ir_temp(f, IR_D).temp);
+  assert(ir_txn_rollback(txn) == 0);
+  ir_txn_free(txn);
+  assert(f->next == next && ir_temp_count(f) == 2);
+  assert(ir_temp_cleanup(f) == 1);
+  assert(f->first->value.temp == f->temps && f->temps->type == IR_L);
+  txn = ir_txn_begin(f);
+  assert(txn && ir_temp_scratch(f).temp);
+  assert(ir_txn_commit(txn) == 0);
+  ir_txn_free(txn);
+  assert(ir_temp_count(f) == 1);
+  ir_module_destroy(m);
+}
+
 int main(void) {
+  test_scratch();
+  test_scratch_transaction();
   char name[] = "choose";
   IrModule *m = ir_module_new();
   IrFunction *f = ir_function(m, name, IR_W);

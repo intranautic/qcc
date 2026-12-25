@@ -108,7 +108,9 @@ static int run_pass_entry(const OptPass *p, IrModule *m, PassContext *ctx) {
     int any_changed = 0;
     IR_FOREACH_FUNCTION(m, f) {
       pass_context_set_function(ctx, f);
+      pass_context_set_changed(ctx, 0);
       int r = p->run_func(ctx, f);
+      ir_temp_cleanup(f);
       if (r < 0)
         return -1;
       if (r > 0)
@@ -117,6 +119,8 @@ static int run_pass_entry(const OptPass *p, IrModule *m, PassContext *ctx) {
     return any_changed ? 1 : 0;
   } else if (p->run_module) {
     int r = p->run_module(m);
+    IR_FOREACH_FUNCTION(m, f)
+      ir_temp_cleanup(f);
     return r < 0 ? -1 : 0;
   }
   return -1;
@@ -198,53 +202,50 @@ int opt_register_defaults(Optreg *r) {
 }
 
 int opt_run_default(IrModule *m) {
+  return opt_run_default_with_trace(m, 0);
+}
+
+int opt_run_default_with_trace(IrModule *m, int trace_passes) {
+  static const OptPass core[] = {
+      {"cfg-simplify", opt_pass_cfg_simplify_func, NULL},
+      {"constfold", opt_pass_constfold_func, NULL},
+      {"instcombine", opt_pass_instcombine_func, NULL},
+      {"copyprop", opt_pass_copyprop_func, NULL},
+      {"mem2reg", opt_pass_mem2reg_func, NULL},
+      {"dce", opt_pass_dce_func, NULL},
+  };
+  static const OptPass tail[] = {
+      {"loop-vectorize", NULL, opt_pass_loop_vectorize},
+      {"loop-unroll", NULL, opt_pass_loop_unroll},
+      {"global-dce", NULL, opt_pass_global_dce},
+  };
   if (!m)
     return -1;
-  int any_changed;
-  int iterations = 0;
-  do {
-    any_changed = 0;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
+  pass_context_set_trace(ctx, trace_passes);
+  int status = -1;
+  /* Preserve each module wrapper's fixed point and the loop pass guards. */
+  for (size_t i = 0; i < sizeof(core) / sizeof(*core); i++) {
+    IR_TRACE(ctx, "pass: %s", core[i].name);
     int r;
-    r = opt_pass_cfg_simplify(m);
+    do {
+      r = run_pass_entry(&core[i], m, ctx);
+    } while (r > 0);
     if (r < 0)
-      return -1;
-    if (r > 0)
-      any_changed = 1;
-    r = opt_pass_constfold(m);
-    if (r < 0)
-      return -1;
-    if (r > 0)
-      any_changed = 1;
-    r = opt_pass_instcombine(m);
-    if (r < 0)
-      return -1;
-    if (r > 0)
-      any_changed = 1;
-    r = opt_pass_copyprop(m);
-    if (r < 0)
-      return -1;
-    if (r > 0)
-      any_changed = 1;
-    r = opt_pass_mem2reg(m);
-    if (r < 0)
-      return -1;
-    if (r > 0)
-      any_changed = 1;
-    r = opt_pass_dce(m);
-    if (r < 0)
-      return -1;
-    if (r > 0)
-      any_changed = 1;
-    iterations++;
-  } while (any_changed && iterations < 10);
-
-  if (opt_pass_loop_vectorize(m) < 0)
-    return -1;
-  if (opt_pass_loop_unroll(m) < 0)
-    return -1;
-  if (opt_pass_global_dce(m) < 0)
-    return -1;
-  return 0;
+      goto done;
+  }
+  pass_context_set_function(ctx, NULL);
+  for (size_t i = 0; i < sizeof(tail) / sizeof(*tail); i++) {
+    IR_TRACE(ctx, "pass: %s", tail[i].name);
+    if (run_pass_entry(&tail[i], m, ctx) < 0)
+      goto done;
+  }
+  status = 0;
+done:
+  pass_context_free(ctx);
+  return status;
 }
 
 
@@ -263,8 +264,6 @@ static int value_same(IrValue a, IrValue b) {
            !strcmp(a.global, b.global);
   return a.imm == b.imm;
 }
-
-static IrValue zero_of(IrType type) { return ir_imm(type, 0); }
 
 static int retag_const(IrType type, IrValue v, IrValue *out) {
   if (v.type == type) {
@@ -437,92 +436,107 @@ static int fold_compare(IrOp op, IrType type, int64_t av, int64_t bv,
   return 0;
 }
 
-static int fold_inst(const IrInst *in, IrValue *out) {
-  IrValue a = in->a, b = in->b;
-  if (!in->dest.temp)
+static int replace_match(IrBlock *b, IrInst *in, void *data) {
+  return ir_replace_inst(b, in, *(IrValue *)data);
+}
+
+static int rewrite_function(PassContext *ctx, IrFunction *f,
+                            ir_inst_match_fn match, const char *name) {
+  if (!ctx || !f)
     return -1;
-  if (in->op == IR_COPY) {
-    if (a.temp)
+  size_t count = 0;
+  IR_FOREACH_BLOCK(f, b) {
+    IrValue replacement;
+    int n = ir_rewrite_insts(b, match, replace_match, &replacement);
+    if (n < 0)
       return -1;
-    return retag_const(in->dest.type, a, out);
+    count += (size_t)n;
   }
-  if (in->op == IR_PHI) {
-    if (in->nphi == 0)
-      return -1;
-    IrValue first = in->phi[0].value;
-    if (first.temp == in->dest.temp)
-      return -1;
-    for (size_t k = 1; k < in->nphi; k++) {
-      if (!value_same(first, in->phi[k].value))
-        return -1;
-    }
-    if (first.type != in->dest.type)
-      return -1;
-    *out = first;
+  if (count) {
+    pass_context_set_changed(ctx, 1);
+    IR_TRACE(ctx, "%s: rewrote %zu instructions in %s", name, count, f->name);
+  }
+  return count != 0;
+}
+
+static int fold_copy(const IrInst *in, IrValue *out) {
+  return !in->a.temp && retag_const(in->dest.type, in->a, out) == 0;
+}
+
+static int fold_phi(const IrInst *in, IrValue *out) {
+  if (!in->nphi)
     return 0;
-  }
-  if (!is_imm(a))
-    return -1;
-  if (a.type == IR_S || a.type == IR_D)
-    return -1;
-  if (in->op == IR_NEG) {
-    uint64_t v = (uint64_t)0 - (uint64_t)a.imm;
-    *out = ir_imm(in->dest.type, norm_value(in->dest.type, v));
-    return out->type == IR_INVALID ? -1 : 0;
-  }
-  if (in->op == IR_EXT || in->op == IR_EXTU) {
-    int64_t v;
-    if (a.type != IR_W)
-      return -1;
-    if (in->op == IR_EXT)
-      v = (int32_t)a.imm;
-    else
-      v = (uint32_t)a.imm;
-    *out = ir_imm(in->dest.type, v);
-    return out->type == IR_INVALID ? -1 : 0;
-  }
-  if (in->op == IR_TRUNC) {
-    if (a.type != IR_L && a.type != IR_PTR)
-      return -1;
-    *out = ir_imm(IR_W, norm_value(IR_W, (uint64_t)a.imm));
-    return out->type == IR_INVALID ? -1 : 0;
-  }
-  if (in->op >= IR_ADD && in->op <= IR_SAR) {
-    int64_t v;
-    if (!is_imm(b) || a.type != b.type || a.type != in->dest.type)
-      return -1;
-    if (fold_binary(in->op, a.type, a.imm, b.imm, &v) != 0)
-      return -1;
-    *out = ir_imm(in->dest.type, v);
-    return out->type == IR_INVALID ? -1 : 0;
-  }
-  if (in->op >= IR_EQ && in->op <= IR_UGE) {
-    int64_t v;
-    if (!is_imm(b) || a.type != b.type || in->dest.type != IR_W)
-      return -1;
-    if (fold_compare(in->op, a.type, a.imm, b.imm, &v) != 0)
-      return -1;
-    *out = ir_imm(IR_W, v);
-    return out->type == IR_INVALID ? -1 : 0;
-  }
-  return -1;
+  *out = in->phi[0].value;
+  for (size_t k = 1; k < in->nphi; k++)
+    if (!value_same(*out, in->phi[k].value))
+      return 0;
+  return 1;
+}
+
+static int integer_constant(IrValue v) {
+  return is_imm(v) && (v.type == IR_W || v.type == IR_L || v.type == IR_PTR);
+}
+
+static int fold_neg(const IrInst *in, IrValue *out) {
+  if (!integer_constant(in->a))
+    return 0;
+  *out = ir_imm(in->dest.type, norm_value(in->dest.type, -(uint64_t)in->a.imm));
+  return 1;
+}
+
+static int fold_extend(const IrInst *in, IrValue *out) {
+  if (!is_imm(in->a) || in->a.type != IR_W)
+    return 0;
+  int64_t v = in->op == IR_EXT ? (int64_t)(int32_t)in->a.imm
+                               : (int64_t)(uint32_t)in->a.imm;
+  *out = ir_imm(in->dest.type, v);
+  return 1;
+}
+
+static int fold_truncate(const IrInst *in, IrValue *out) {
+  if (!is_imm(in->a) || (in->a.type != IR_L && in->a.type != IR_PTR))
+    return 0;
+  *out = ir_imm(IR_W, norm_value(IR_W, (uint64_t)in->a.imm));
+  return 1;
+}
+
+static int fold_pair(const IrInst *in, IrValue *out) {
+  IrValue a = in->a, b = in->b;
+  int64_t v;
+  if (!integer_constant(a) || !is_imm(b) || a.type != b.type)
+    return 0;
+  if (in->op >= IR_EQ) {
+    if (in->dest.type != IR_W || fold_compare(in->op, a.type, a.imm, b.imm, &v))
+      return 0;
+  } else if (a.type != in->dest.type || fold_binary(in->op, a.type, a.imm, b.imm, &v))
+    return 0;
+  *out = ir_imm(in->dest.type, v);
+  return 1;
+}
+
+static int match_fold(IrInst *in, void *data) {
+  static const struct {
+    IrOp first, last;
+    int (*evaluate)(const IrInst *, IrValue *);
+  } rules[] = {
+      {IR_COPY, IR_COPY, fold_copy}, {IR_PHI, IR_PHI, fold_phi},
+      {IR_ADD, IR_SAR, fold_pair},   {IR_EQ, IR_UGE, fold_pair},
+      {IR_NEG, IR_NEG, fold_neg},    {IR_EXT, IR_EXTU, fold_extend},
+      {IR_TRUNC, IR_TRUNC, fold_truncate},
+  };
+  IrValue *out = data;
+  if (!in->dest.temp)
+    return 0;
+  for (size_t i = 0; i < sizeof(rules) / sizeof(*rules); i++)
+    if (in->op >= rules[i].first && in->op <= rules[i].last)
+      /* ir_replace_uses cannot substitute floating-point immediates. */
+      return rules[i].evaluate(in, out) && out->type == in->dest.type &&
+             out->temp != in->dest.temp && (!is_imm(*out) || integer_constant(*out));
+  return 0;
 }
 
 int opt_pass_constfold_func(PassContext *ctx, IrFunction *f) {
-  if (!ctx || !f)
-    return -1;
-  int changed = 0;
-  /* single sweep; module wrapper drives fixpoint */
-  IR_FOREACH_BLOCK(f, b) {
-    IR_FOREACH_INST_SAFE(b, in, next) {
-      IrValue folded;
-      if (fold_inst(in, &folded) == 0 &&
-          ir_replace_inst(b, in, folded) == 0) {
-        changed = 1;
-      }
-    }
-  }
-  return changed;
+  return rewrite_function(ctx, f, match_fold, "constfold");
 }
 
 int opt_pass_constfold(IrModule *m) {
@@ -555,139 +569,69 @@ int opt_pass_constfold(IrModule *m) {
 /* Algebraic simplification                                            */
 /* ------------------------------------------------------------------ */
 
-int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f) {
-  if (!ctx || !f)
-    return -1;
-  int changed = 0;
-  IR_FOREACH_BLOCK(f, b) {
-    IR_FOREACH_INST_SAFE(b, in, next) {
-      IrValue a = in->a, bv = in->b, repl;
-          int have = 0;
-          if (in->dest.temp) {
-            if (a.type != IR_S && a.type != IR_D && in->op >= IR_ADD &&
-                in->op <= IR_SAR && a.type == in->dest.type &&
-                bv.type == in->dest.type) {
-              int a0 = is_imm(a) && a.imm == 0;
-              int b0 = is_imm(bv) && bv.imm == 0;
-              int a1 = is_imm(a) && a.imm == 1;
-              int b1 = is_imm(bv) && bv.imm == 1;
-              int am1 = is_imm(a) && a.imm == -1;
-              int bm1 = is_imm(bv) && bv.imm == -1;
-              int same = value_same(a, bv);
-              switch (in->op) {
-              case IR_ADD:
-                if (b0) {
-                  repl = a;
-                  have = 1;
-                } else if (a0) {
-                  repl = bv;
-                  have = 1;
-                }
-                break;
-              case IR_SUB:
-                if (b0) {
-                  repl = a;
-                  have = 1;
-                } else if (same) {
-                  repl = zero_of(in->dest.type);
-                  have = 1;
-                }
-                break;
-              case IR_MUL:
-                if (a0 || b0) {
-                  repl = zero_of(in->dest.type);
-                  have = 1;
-                } else if (b1) {
-                  repl = a;
-                  have = 1;
-                } else if (a1) {
-                  repl = bv;
-                  have = 1;
-                }
-                break;
-              case IR_DIV:
-              case IR_UDIV:
-                if (b1) {
-                  repl = a;
-                  have = 1;
-                }
-                break;
-              case IR_REM:
-              case IR_UREM:
-                if (b1) {
-                  repl = zero_of(in->dest.type);
-                  have = 1;
-                }
-                break;
-              case IR_AND:
-                if (a0 || b0) {
-                  repl = zero_of(in->dest.type);
-                  have = 1;
-                } else if (bm1) {
-                  repl = a;
-                  have = 1;
-                } else if (am1) {
-                  repl = bv;
-                  have = 1;
-                } else if (same) {
-                  repl = a;
-                  have = 1;
-                }
-                break;
-              case IR_OR:
-                if (b0) {
-                  repl = a;
-                  have = 1;
-                } else if (a0) {
-                  repl = bv;
-                  have = 1;
-                } else if (same) {
-                  repl = a;
-                  have = 1;
-                } else if (am1 || bm1) {
-                  repl = ir_imm(in->dest.type, -1);
-                  have = 1;
-                }
-                break;
-              case IR_XOR:
-                if (b0) {
-                  repl = a;
-                  have = 1;
-                } else if (a0) {
-                  repl = bv;
-                  have = 1;
-                } else if (same) {
-                  repl = zero_of(in->dest.type);
-                  have = 1;
-                }
-                break;
-              case IR_SHL:
-              case IR_SHR:
-              case IR_SAR:
-                if (b0) {
-                  repl = a;
-                  have = 1;
-                }
-                break;
-              default:
-                break;
-              }
-            } else if (a.type != IR_S && a.type != IR_D && in->op >= IR_EQ &&
-                       in->op <= IR_UGE && in->dest.type == IR_W &&
-                       value_same(a, bv)) {
-              int truth =
-                  (in->op == IR_EQ || in->op == IR_LE || in->op == IR_GE ||
-                   in->op == IR_ULE || in->op == IR_UGE);
-              repl = ir_imm(IR_W, truth ? 1 : 0);
-              have = 1;
-            }
-          }
-          if (have && repl.type == in->dest.type &&
-              ir_replace_inst(b, in, repl) == 0)
-            changed = 1;
+static int match_combine(IrInst *in, void *data) {
+  enum Pattern { END, RIGHT_ZERO, EITHER_ZERO, RIGHT_ONE, EITHER_ONE,
+                 EITHER_MASK, SAME };
+  enum Result { LEFT, OTHER, ZERO, ONE, MASK };
+  static const struct {
+    enum Pattern pattern;
+    enum Result result;
+  } rules[][3] = {
+      [IR_ADD] = {{EITHER_ZERO, OTHER}},
+      [IR_SUB] = {{RIGHT_ZERO, LEFT}, {SAME, ZERO}},
+      [IR_MUL] = {{EITHER_ZERO, ZERO}, {EITHER_ONE, OTHER}},
+      [IR_DIV] = {{RIGHT_ONE, LEFT}},
+      [IR_UDIV] = {{RIGHT_ONE, LEFT}},
+      [IR_REM] = {{RIGHT_ONE, ZERO}},
+      [IR_UREM] = {{RIGHT_ONE, ZERO}},
+      [IR_AND] = {{EITHER_ZERO, ZERO}, {EITHER_MASK, OTHER}, {SAME, LEFT}},
+      [IR_OR] = {{EITHER_ZERO, OTHER}, {SAME, LEFT}, {EITHER_MASK, MASK}},
+      [IR_XOR] = {{EITHER_ZERO, OTHER}, {SAME, ZERO}},
+      [IR_SHL] = {{RIGHT_ZERO, LEFT}},
+      [IR_SHR] = {{RIGHT_ZERO, LEFT}},
+      [IR_SAR] = {{RIGHT_ZERO, LEFT}},
+      [IR_EQ] = {{SAME, ONE}}, [IR_NE] = {{SAME, ZERO}},
+      [IR_LT] = {{SAME, ZERO}}, [IR_LE] = {{SAME, ONE}},
+      [IR_GT] = {{SAME, ZERO}}, [IR_GE] = {{SAME, ONE}},
+      [IR_ULT] = {{SAME, ZERO}}, [IR_ULE] = {{SAME, ONE}},
+      [IR_UGT] = {{SAME, ZERO}}, [IR_UGE] = {{SAME, ONE}},
+  };
+  IrValue a = in->a, b = in->b, *out = data;
+  IrType type = in->dest.type;
+  if (!in->dest.temp || (unsigned)in->op >= sizeof(rules) / sizeof(*rules) ||
+      a.type == IR_S || a.type == IR_D || a.type != b.type ||
+      type != (in->op >= IR_EQ ? IR_W : a.type))
+    return 0;
+  for (size_t i = 0; i < sizeof(*rules) / sizeof(**rules); i++) {
+    enum Pattern p = rules[in->op][i].pattern;
+    IrValue other = a;
+    if (p == END)
+      break;
+    if (p == SAME) {
+      if (!value_same(a, b))
+        continue;
+    } else {
+      int imm = p == EITHER_MASK ? -1 : (p == RIGHT_ONE || p == EITHER_ONE);
+      if (!is_imm(b) || b.imm != imm) {
+        if (p == RIGHT_ZERO || p == RIGHT_ONE || !is_imm(a) || a.imm != imm)
+          continue;
+        other = b;
+      }
     }
+    switch (rules[in->op][i].result) {
+    case LEFT: *out = a; break;
+    case OTHER: *out = other; break;
+    case ZERO: *out = ir_imm(type, 0); break;
+    case ONE: *out = ir_imm(type, 1); break;
+    case MASK: *out = ir_imm(type, -1); break;
+    }
+    return out->temp != in->dest.temp;
   }
-  return changed;
+  return 0;
+}
+
+int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f) {
+  return rewrite_function(ctx, f, match_combine, "instcombine");
 }
 
 int opt_pass_instcombine(IrModule *m) {
@@ -801,7 +745,7 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
   int changed = 0;
-  size_t n = ir_temp_count(f);
+  size_t n = ir_temp_id_limit(f);
     IrInst **defs = n ? qcc_calloc_array(n, sizeof(*defs)) : NULL;
     unsigned char *live = n ? qcc_calloc_array(n, 1) : NULL;
     size_t *stack = n ? qcc_malloc_array(n, sizeof(*stack)) : NULL;

@@ -18,6 +18,7 @@ enum option_id {
   OPT_NO_SSP,
   OPT_VERSION,
   OPT_DUMP_IR,
+  OPT_TRACE_PASSES,
   OPT_KEEP_TEMPS,
   OPT_OBJECT,
   OPT_ASSEMBLY,
@@ -72,6 +73,8 @@ static const struct opt {
     {OPT_SAVE_TEMPS, "-save-temps", NULL, NULL,
      "Keep and report intermediate files"},
     {OPT_DUMP_IR, "--dump-ir", NULL, NULL, "Dump intermediate representation"},
+    {OPT_TRACE_PASSES, "--trace-passes", NULL, NULL,
+     "Trace IR optimization passes to stderr"},
     {OPT_KEEP_TEMPS, "--keep-temps", NULL, NULL, "Keep temporary files"},
     {OPT_OBJECT, "-c", NULL, NULL, "Produce an object file without linking"},
     {OPT_ASSEMBLY, "-S", NULL, NULL, "Stop after generating assembly"},
@@ -730,6 +733,9 @@ Config *config_parse(int argc, char **argv) {
     case OPT_DUMP_IR:
       config->mode = CONFIG_MODE_DUMP_IR;
       config->dump_ir = 1;
+      break;
+    case OPT_TRACE_PASSES:
+      config->trace_passes = 1;
       break;
     case OPT_AST:
       config->mode = CONFIG_MODE_DUMP_AST;
