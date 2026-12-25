@@ -15,6 +15,7 @@ typedef struct IrTemp IrTemp;
 typedef struct IrInst IrInst;
 typedef struct IrParam IrParam;
 typedef struct IrData IrData;
+typedef struct IrTxn IrTxn;
 typedef struct IrAsmHelper {
   char *name;
   char *body;
@@ -261,4 +262,13 @@ int ir_rewrite_insts(IrBlock *b, ir_inst_match_fn match, ir_inst_apply_fn apply,
                      void *data);
 
 int ir_verify_function(IrFunction *f);
+
+/* Transactions (per-function snapshot/rollback). */
+IrTxn *ir_txn_begin(IrFunction *f);
+int ir_txn_commit(IrTxn *txn);
+int ir_txn_rollback(IrTxn *txn);
+void ir_txn_free(IrTxn *txn);
+int ir_txn_changed(const IrTxn *txn);
+void ir_txn_set_changed(IrTxn *txn, int v);
+IrFunction *ir_txn_function(const IrTxn *txn);
 #endif

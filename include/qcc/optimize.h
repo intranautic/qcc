@@ -5,9 +5,10 @@
 #include "qcc/llir.h"
 #include <stddef.h>
 
-typedef int (*optpass_t)(IrModule *module);
-
 typedef struct PassContext PassContext;
+
+typedef int (*optpass_t)(IrModule *module);
+typedef int (*optpass_func_t)(PassContext *ctx, IrFunction *f);
 
 PassContext *pass_context_new(IrModule *m);
 void pass_context_free(PassContext *ctx);

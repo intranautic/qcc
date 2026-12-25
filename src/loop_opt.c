@@ -178,7 +178,7 @@ static int vectorize(Loop *loop) {
   store->a = packed;
   store->mem_width = 8;
   loop->step->b = ir_imm(IR_W, 2);
-  return 0;
+  return 1;
 }
 
 /* Second-iteration inputs are the first iteration's backedge values.
@@ -259,7 +259,7 @@ static int unroll(Loop *loop) {
     *back = remap(*back, map);
   }
   loop->step->b = ir_imm(IR_W, 2);
-  status = 0;
+  status = 1;
 done:
   while (extra.first)
     ir_erase_inst(&extra, extra.first);
@@ -275,15 +275,21 @@ static int transform_function(IrFunction *f, int (*transform)(Loop *)) {
   Cfg *cfg = NULL;
   if (cfg_create(f, &cfg))
     return -1;
+  int changed = 0;
   for (IrBlock *h = f->first; h; h = h->next) {
     Loop loop;
-    if (match_loop(cfg, h, &loop) && transform(&loop)) {
-      cfg_destroy(cfg);
-      return -1;
+    if (match_loop(cfg, h, &loop)) {
+      int r = transform(&loop);
+      if (r < 0) {
+        cfg_destroy(cfg);
+        return -1;
+      }
+      if (r > 0)
+        changed = 1;
     }
   }
   cfg_destroy(cfg);
-  return 0;
+  return changed;
 }
 
 static int transform_loops(IrModule *m, int (*transform)(Loop *)) {
@@ -299,19 +305,25 @@ static int transform_loops(IrModule *m, int (*transform)(Loop *)) {
 int opt_pass_loop_vectorize_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
-  if (transform_function(f, vectorize) != 0)
+  int r = transform_function(f, vectorize);
+  if (r < 0)
     return -1;
-  pass_context_set_changed(ctx, 1);
-  return 0;
+  int changed = 0;
+  if (r > 0)
+    changed = 1;
+  return changed;
 }
 
 int opt_pass_loop_unroll_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
-  if (transform_function(f, unroll) != 0)
+  int r = transform_function(f, unroll);
+  if (r < 0)
     return -1;
-  pass_context_set_changed(ctx, 1);
-  return 0;
+  int changed = 0;
+  if (r > 0)
+    changed = 1;
+  return changed;
 }
 
 int opt_pass_loop_vectorize(IrModule *m) {
@@ -320,32 +332,40 @@ int opt_pass_loop_vectorize(IrModule *m) {
   PassContext *ctx = pass_context_new(m);
   if (!ctx)
     return -1;
+  int made_change = 0;
   IR_FOREACH_FUNCTION(m, f) {
     pass_context_set_function(ctx, f);
-    if (opt_pass_loop_vectorize_func(ctx, f) != 0) {
+    int r = opt_pass_loop_vectorize_func(ctx, f);
+    if (r < 0) {
       analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
       pass_context_free(ctx);
       return -1;
     }
+    if (r > 0)
+      made_change = 1;
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
-  return 0;
+  return made_change ? 1 : 0;
 }
 
 int opt_pass_loop_unroll(IrModule *m) { 
   PassContext *ctx = pass_context_new(m);
   if (!ctx)
     return -1;
+  int made_change = 0;
   IR_FOREACH_FUNCTION(m, f) {
     pass_context_set_function(ctx, f);
-    if (opt_pass_loop_unroll_func(ctx, f) != 0) {
+    int r = opt_pass_loop_unroll_func(ctx, f);
+    if (r < 0) {
       analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
       pass_context_free(ctx);
       return -1;
     }
+    if (r > 0)
+      made_change = 1;
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
-  return 0;
+  return made_change ? 1 : 0;
 }

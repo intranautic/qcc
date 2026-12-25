@@ -75,7 +75,7 @@ static int run_pass_entry(const OptPass *p, IrModule *m) {
   if (!p || !m)
     return -1;
   status = p->run(m);
-  return status == 0 ? 0 : -1;
+  return status < 0 ? -1 : 0;
 }
 
 int opt_registry_run_pass_with(Optreg *r, IrModule *m, const char *name,
@@ -144,27 +144,56 @@ int opt_register_defaults(Optreg *r) {
 }
 
 int opt_run_default(IrModule *m) {
-  static const char *const pipeline[] = {
-      "cfg-simplify", "constfold",    "instcombine",    "copyprop",
-      "cfg-simplify", "mem2reg",      "constfold",      "instcombine",
-      "copyprop",     "cfg-simplify", "constfold",      "instcombine",
-      "copyprop",     "dce",          "loop-vectorize", "loop-unroll",
-      "dce",          "global-dce"};
-  Optreg r;
-  int status;
   if (!m)
     return -1;
-  if (opt_registry_init(&r) != 0 || opt_register_defaults(&r) != 0) {
-    opt_registry_release(&r);
+  int any_changed;
+  int iterations = 0;
+  do {
+    any_changed = 0;
+    int r;
+    r = opt_pass_cfg_simplify(m);
+    if (r < 0)
+      return -1;
+    if (r > 0)
+      any_changed = 1;
+    r = opt_pass_constfold(m);
+    if (r < 0)
+      return -1;
+    if (r > 0)
+      any_changed = 1;
+    r = opt_pass_instcombine(m);
+    if (r < 0)
+      return -1;
+    if (r > 0)
+      any_changed = 1;
+    r = opt_pass_copyprop(m);
+    if (r < 0)
+      return -1;
+    if (r > 0)
+      any_changed = 1;
+    r = opt_pass_mem2reg(m);
+    if (r < 0)
+      return -1;
+    if (r > 0)
+      any_changed = 1;
+    r = opt_pass_dce(m);
+    if (r < 0)
+      return -1;
+    if (r > 0)
+      any_changed = 1;
+    iterations++;
+  } while (any_changed && iterations < 10);
+
+  if (opt_pass_loop_vectorize(m) < 0)
     return -1;
-  }
-  status = opt_registry_run_pipeline(&r, m, pipeline,
-                                     sizeof(pipeline) / sizeof(pipeline[0]));
-  opt_registry_release(&r);
-  return status;
+  if (opt_pass_loop_unroll(m) < 0)
+    return -1;
+  if (opt_pass_global_dce(m) < 0)
+    return -1;
+  return 0;
 }
 
-/* ------------------------------------------------------------------ */
+
 /* Shared value helpers                                                */
 /* ------------------------------------------------------------------ */
 
@@ -428,16 +457,18 @@ static int fold_inst(const IrInst *in, IrValue *out) {
 int opt_pass_constfold_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
+  int changed = 0;
   /* single sweep; module wrapper drives fixpoint */
   IR_FOREACH_BLOCK(f, b) {
     IR_FOREACH_INST_SAFE(b, in, next) {
       IrValue folded;
       if (fold_inst(in, &folded) == 0 &&
-          ir_replace_inst(b, in, folded) == 0)
-        pass_context_set_changed(ctx, 1);
+          ir_replace_inst(b, in, folded) == 0) {
+        changed = 1;
+      }
     }
   }
-  return 0;
+  return changed;
 }
 
 int opt_pass_constfold(IrModule *m) {
@@ -449,17 +480,17 @@ int opt_pass_constfold(IrModule *m) {
   int changed = 1;
   while (changed) {
     changed = 0;
-    pass_context_set_changed(ctx, 0);
     IR_FOREACH_FUNCTION(m, f) {
       pass_context_set_function(ctx, f);
-      if (opt_pass_constfold_func(ctx, f) != 0) {
+      int r = opt_pass_constfold_func(ctx, f);
+      if (r < 0) {
         analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
+      if (r > 0)
+        changed = 1;
     }
-    if (pass_context_changed(ctx))
-      changed = 1;
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
@@ -473,6 +504,7 @@ int opt_pass_constfold(IrModule *m) {
 int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
+  int changed = 0;
   IR_FOREACH_BLOCK(f, b) {
     IR_FOREACH_INST_SAFE(b, in, next) {
       IrValue a = in->a, bv = in->b, repl;
@@ -598,10 +630,10 @@ int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f) {
           }
           if (have && repl.type == in->dest.type &&
               ir_replace_inst(b, in, repl) == 0)
-            pass_context_set_changed(ctx, 1);
+            changed = 1;
     }
   }
-  return 0;
+  return changed;
 }
 
 int opt_pass_instcombine(IrModule *m) {
@@ -613,17 +645,17 @@ int opt_pass_instcombine(IrModule *m) {
   int changed = 1;
   while (changed) {
     changed = 0;
-    pass_context_set_changed(ctx, 0);
     IR_FOREACH_FUNCTION(m, f) {
       pass_context_set_function(ctx, f);
-      if (opt_pass_instcombine_func(ctx, f) != 0) {
+      int r = opt_pass_instcombine_func(ctx, f);
+      if (r < 0) {
         analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
+      if (r > 0)
+        changed = 1;
     }
-    if (pass_context_changed(ctx))
-      changed = 1;
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
@@ -637,6 +669,7 @@ int opt_pass_instcombine(IrModule *m) {
 int opt_pass_copyprop_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
+  int changed = 0;
   IR_FOREACH_BLOCK(f, b) {
     IR_FOREACH_INST_SAFE(b, in, next) {
       IrValue repl;
@@ -644,10 +677,10 @@ int opt_pass_copyprop_func(PassContext *ctx, IrFunction *f) {
           retag_const(in->dest.type, in->a, &repl) == 0 &&
           !(repl.temp && repl.temp == in->dest.temp) &&
           ir_replace_inst(b, in, repl) == 0)
-        pass_context_set_changed(ctx, 1);
+        changed = 1;
     }
   }
-  return 0;
+  return changed;
 }
 
 int opt_pass_copyprop(IrModule *m) {
@@ -659,17 +692,17 @@ int opt_pass_copyprop(IrModule *m) {
   int changed = 1;
   while (changed) {
     changed = 0;
-    pass_context_set_changed(ctx, 0);
     IR_FOREACH_FUNCTION(m, f) {
       pass_context_set_function(ctx, f);
-      if (opt_pass_copyprop_func(ctx, f) != 0) {
+      int r = opt_pass_copyprop_func(ctx, f);
+      if (r < 0) {
         analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
+      if (r > 0)
+        changed = 1;
     }
-    if (pass_context_changed(ctx))
-      changed = 1;
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
@@ -713,6 +746,7 @@ static void dce_mark_uses(IrInst *in, unsigned char *live, size_t n,
 int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
+  int changed = 0;
   size_t n = ir_temp_count(f);
     IrInst **defs = n ? qcc_calloc_array(n, sizeof(*defs)) : NULL;
     unsigned char *live = n ? qcc_calloc_array(n, 1) : NULL;
@@ -758,7 +792,7 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
             free(stack);
             return -1;
           }
-          pass_context_set_changed(ctx, 1);
+          changed = 1;
         }
         in = next;
       }
@@ -766,7 +800,7 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
     free(defs);
     free(live);
     free(stack);
-  return 0;
+  return changed;
 }
 
 int opt_pass_dce(IrModule *m) {
@@ -775,13 +809,19 @@ int opt_pass_dce(IrModule *m) {
   PassContext *ctx = pass_context_new(m);
   if (!ctx)
     return -1;
-  IR_FOREACH_FUNCTION(m, f) {
-    pass_context_set_function(ctx, f);
-    pass_context_set_changed(ctx, 0);
-    if (opt_pass_dce_func(ctx, f) != 0) {
-      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
-      pass_context_free(ctx);
-      return -1;
+  int changed = 1;
+  while (changed) {
+    changed = 0;
+    IR_FOREACH_FUNCTION(m, f) {
+      pass_context_set_function(ctx, f);
+      int r = opt_pass_dce_func(ctx, f);
+      if (r < 0) {
+        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+        pass_context_free(ctx);
+        return -1;
+      }
+      if (r > 0)
+        changed = 1;
     }
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
@@ -890,6 +930,7 @@ static int split_block_fanin(IrFunction *f, IrBlock *s, IrBlock **group,
 #define QCC_MAX_FANIN 60
 
 static int split_function_fanin(IrFunction *f) {
+  int any_changed = 0;
   for (;;) {
     Cfg *cfg = NULL;
     IrBlock *target = NULL;
@@ -907,7 +948,7 @@ static int split_function_fanin(IrFunction *f) {
     }
     if (!target) {
       cfg_destroy(cfg);
-      return 0;
+      return any_changed ? 1 : 0;
     }
     ng = npreds - (QCC_MAX_FANIN - 1);
     if (ng > QCC_MAX_FANIN - 1)
@@ -929,10 +970,12 @@ static int split_function_fanin(IrFunction *f) {
       return -1;
     }
     free(group);
+    any_changed = 1;
   }
 }
 
 static int simplify_function(IrFunction *f) {
+  int any_changed = 0;
   for (;;) {
     Cfg *cfg = NULL;
     int changed = 0;
@@ -956,6 +999,7 @@ static int simplify_function(IrFunction *f) {
       }
     }
     if (changed) {
+      any_changed = 1;
       cfg_destroy(cfg);
       continue;
     }
@@ -979,21 +1023,30 @@ static int simplify_function(IrFunction *f) {
         }
       free(dead);
       cfg_destroy(cfg);
+      any_changed = 1;
       continue;
     }
     cfg_destroy(cfg);
     break;
   }
-  return split_function_fanin(f);
+  int sf = split_function_fanin(f);
+  if (sf < 0)
+    return -1;
+  if (sf == 1)
+    any_changed = 1;
+  return any_changed ? 1 : 0;
 }
 
 int opt_pass_cfg_simplify_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
-  if (simplify_function(f) != 0)
+  int r = simplify_function(f);
+  if (r < 0)
     return -1;
-  pass_context_set_changed(ctx, 1);
-  return 0;
+  int changed = 0;
+  if (r == 1)
+    changed = 1;
+  return changed;
 }
 
 int opt_pass_cfg_simplify(IrModule *m) {
@@ -1002,12 +1055,19 @@ int opt_pass_cfg_simplify(IrModule *m) {
   PassContext *ctx = pass_context_new(m);
   if (!ctx)
     return -1;
-  IR_FOREACH_FUNCTION(m, f) {
-    pass_context_set_function(ctx, f);
-    if (opt_pass_cfg_simplify_func(ctx, f) != 0) {
-      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
-      pass_context_free(ctx);
-      return -1;
+  int changed = 1;
+  while (changed) {
+    changed = 0;
+    IR_FOREACH_FUNCTION(m, f) {
+      pass_context_set_function(ctx, f);
+      int r = opt_pass_cfg_simplify_func(ctx, f);
+      if (r < 0) {
+        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+        pass_context_free(ctx);
+        return -1;
+      }
+      if (r > 0)
+        changed = 1;
     }
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
@@ -1145,7 +1205,7 @@ static int mem2reg_function(IrFunction *f) {
   }
   if (nlist && ssa_construct_function(f, list, nlist) != 0)
     goto done;
-  rc = 0;
+  rc = (nlist > 0) ? 1 : 0;
 
 done:
   free(list);
@@ -1156,10 +1216,13 @@ done:
 int opt_pass_mem2reg_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
-  if (mem2reg_function(f) != 0)
+  int r = mem2reg_function(f);
+  if (r < 0)
     return -1;
-  pass_context_set_changed(ctx, 1);
-  return 0;
+  int changed = 0;
+  if (r == 1)
+    changed = 1;
+  return changed;
 }
 
 int opt_pass_mem2reg(IrModule *m) {
@@ -1168,12 +1231,19 @@ int opt_pass_mem2reg(IrModule *m) {
   PassContext *ctx = pass_context_new(m);
   if (!ctx)
     return -1;
-  IR_FOREACH_FUNCTION(m, f) {
-    pass_context_set_function(ctx, f);
-    if (opt_pass_mem2reg_func(ctx, f) != 0) {
-      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
-      pass_context_free(ctx);
-      return -1;
+  int changed = 1;
+  while (changed) {
+    changed = 0;
+    IR_FOREACH_FUNCTION(m, f) {
+      pass_context_set_function(ctx, f);
+      int r = opt_pass_mem2reg_func(ctx, f);
+      if (r < 0) {
+        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
+        pass_context_free(ctx);
+        return -1;
+      }
+      if (r > 0)
+        changed = 1;
     }
   }
   analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
