@@ -259,6 +259,10 @@ IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
 int ir_phi_add_arg(IrBlock *b, IrInst *phi, IrBlock *pred, IrValue value);
 int ir_phi_remove_arg(IrBlock *b, IrInst *phi, IrBlock *pred);
 int ir_erase_inst(IrBlock *b, IrInst *i);
+/* Open a terminated block by clearing its terminator. The caller must set a
+ * new terminator (ir_ret/ir_jmp/ir_jnz) afterwards; clears target/otherwise/
+ * value. Bumps the function version. */
+int ir_open_block(IrBlock *b);
 int ir_block_remove(IrFunction *f, IrBlock *b);
 IrBlock *ir_block_insert_after(IrFunction *f, IrBlock *after, const char *name);
 int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out);

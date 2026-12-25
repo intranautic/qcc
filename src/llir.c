@@ -864,6 +864,18 @@ int ir_erase_inst(IrBlock *b, IrInst *i) {
   return 0;
 }
 
+int ir_open_block(IrBlock *b) {
+  if (!b)
+    return -1;
+  b->term = IR_OPEN;
+  b->target = NULL;
+  b->otherwise = NULL;
+  b->value = ir_none();
+  if (b->function)
+    b->function->version++;
+  return 0;
+}
+
 int ir_block_remove(IrFunction *f, IrBlock *b) {
   if (!f || !b || ir_pool_get(f->block_pool, b->handle) != b)
     return -1;
