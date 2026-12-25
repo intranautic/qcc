@@ -204,6 +204,23 @@ int main(void) {
   assert(line == 2 && column == 1);
   source_destroy(source);
 
+  /* trailing backslash at EOF: emitted, then appended newline */
+  source = source_create_memory("eofbackslash.c", "a\\", 2);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "a\\\n") == 0);
+  assert(source->logical_size == 3);
+  assert(source_phys_start(source, 0) == 0);
+  assert(source_phys_end(source, 0) == 1);
+  assert(source_phys_start(source, 1) == 1);
+  assert(source_phys_end(source, 1) == 2);
+  assert(source_phys_start(source, 2) == 2); /* appended newline */
+  assert(source_phys_end(source, 2) == 2);
+  assert(source_phys_start(source, 3) == 2); /* sentinel */
+  assert(source_phys_end(source, 3) == 2);
+  assert(source->span_count == 1);
+  source_destroy(source);
+
   /* NUL bytes pass through; size-driven, never strlen */
   source = source_create_memory("nul.c", "a\0b\n", 4);
   assert(source != NULL);
@@ -225,6 +242,21 @@ int main(void) {
   assert(source_phys_end(source, 2) == 3);
   assert(source_phys_start(source, 3) == 3); /* appended newline */
   assert(source_phys_end(source, 3) == 3);
+  assert(source->span_count == 1);
+  source_destroy(source);
+
+  /* two '?' at EOF: no third char, so no trigraph, appended newline */
+  source = source_create_memory("loneqq.c", "??", 2);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "??\n") == 0);
+  assert(source->logical_size == 3);
+  assert(source_phys_start(source, 0) == 0);
+  assert(source_phys_end(source, 0) == 1);
+  assert(source_phys_start(source, 1) == 1);
+  assert(source_phys_end(source, 1) == 2);
+  assert(source_phys_start(source, 2) == 2); /* appended newline */
+  assert(source_phys_end(source, 2) == 2);
   assert(source->span_count == 1);
   source_destroy(source);
 
