@@ -271,3 +271,216 @@ void ir_txn_set_changed(IrTxn *txn, int v) {
 IrFunction *ir_txn_function(const IrTxn *txn) {
   return txn ? txn->function : NULL;
 }
+
+/* ------------------------------------------------------------------ */
+/* Module transactions                                                 */
+/* ------------------------------------------------------------------ */
+
+struct IrModuleTxn {
+  IrModule *module;
+  uint32_t *func_handles; /* recorded function ordering */
+  size_t func_count;
+  uint32_t *data_handles; /* recorded data ordering */
+  size_t data_count;
+  IrTxn **func_txns; /* parallel to func_handles; NULL until snapshotted */
+  int changed;
+};
+
+static int handle_recorded(const uint32_t *handles, size_t count,
+                           uint32_t handle) {
+  for (size_t i = 0; i < count; i++)
+    if (handles[i] == handle)
+      return 1;
+  return 0;
+}
+
+/* A snapshot is only usable while its function still occupies its slot. */
+static int function_txn_alive(const IrModuleTxn *txn, size_t i) {
+  IrFunction *f = ir_pool_get(txn->module->func_pool, txn->func_handles[i]);
+  return f && txn->func_txns[i] && ir_txn_function(txn->func_txns[i]) == f;
+}
+
+static void destroy_function(IrModule *m, IrFunction *f) {
+  free_function_contents(f);
+  ir_pool_remove(m->func_pool, f->handle);
+}
+
+static void destroy_data(IrModule *m, IrData *d) {
+  IrDataPatch *p = d->patches;
+  while (p) {
+    IrDataPatch *next = p->next;
+    free(p->symbol);
+    free(p);
+    p = next;
+  }
+  free(d->name);
+  free(d->bytes);
+  ir_pool_remove(m->data_pool, d->handle);
+}
+
+IrModuleTxn *ir_txn_begin_module(IrModule *m) {
+  if (!m)
+    return NULL;
+  IrModuleTxn *txn = calloc(1, sizeof *txn);
+  if (!txn)
+    return NULL;
+  txn->module = m;
+  size_t funcs = 0, data = 0;
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f))
+    funcs++;
+  for (IrData *d = m->data_first; d; d = ir_data_successor(d))
+    data++;
+  txn->func_handles = calloc(funcs ? funcs : 1, sizeof *txn->func_handles);
+  txn->data_handles = calloc(data ? data : 1, sizeof *txn->data_handles);
+  txn->func_txns = calloc(funcs ? funcs : 1, sizeof *txn->func_txns);
+  if (!txn->func_handles || !txn->data_handles || !txn->func_txns)
+    goto fail;
+  size_t i = 0;
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f))
+    txn->func_handles[i++] = f->handle;
+  txn->func_count = funcs;
+  i = 0;
+  for (IrData *d = m->data_first; d; d = ir_data_successor(d))
+    txn->data_handles[i++] = d->handle;
+  txn->data_count = data;
+  txn->changed = 0;
+  return txn;
+fail:
+  free(txn->func_handles);
+  free(txn->data_handles);
+  free(txn->func_txns);
+  free(txn);
+  return NULL;
+}
+
+IrTxn *ir_txn_module_function(IrModuleTxn *txn, IrFunction *f) {
+  if (!txn || !f)
+    return NULL;
+  for (size_t i = 0; i < txn->func_count; i++) {
+    if (txn->func_handles[i] != f->handle)
+      continue;
+    if (!txn->func_txns[i]) {
+      txn->func_txns[i] = ir_txn_begin(f);
+      if (!txn->func_txns[i])
+        return NULL;
+      txn->changed = 1;
+    }
+    return txn->func_txns[i];
+  }
+  return NULL;
+}
+
+int ir_txn_commit_module(IrModuleTxn *txn) {
+  if (!txn || !txn->module)
+    return -1;
+  for (size_t i = 0; i < txn->func_count; i++) {
+    IrTxn *ft = txn->func_txns[i];
+    if (!ft)
+      continue;
+    if (function_txn_alive(txn, i) && ir_txn_commit(ft) < 0)
+      return -1;
+    ir_txn_free(ft);
+    txn->func_txns[i] = NULL;
+  }
+  free(txn->func_handles);
+  free(txn->data_handles);
+  free(txn->func_txns);
+  txn->func_handles = NULL;
+  txn->data_handles = NULL;
+  txn->func_txns = NULL;
+  txn->func_count = 0;
+  txn->data_count = 0;
+  return 0;
+}
+
+int ir_txn_rollback_module(IrModuleTxn *txn) {
+  if (!txn || !txn->module)
+    return -1;
+  IrModule *m = txn->module;
+
+  /* Restore snapshotted function contents while their slots still exist. */
+  for (size_t i = 0; i < txn->func_count; i++) {
+    IrTxn *ft = txn->func_txns[i];
+    if (!ft)
+      continue;
+    if (function_txn_alive(txn, i) && ir_txn_rollback(ft) < 0)
+      return -1;
+    ir_txn_free(ft);
+    txn->func_txns[i] = NULL;
+  }
+
+  /* Drop definitions created inside the transaction. */
+  for (IrFunction *f = m->first; f;) {
+    IrFunction *next = ir_func_successor(f);
+    if (!handle_recorded(txn->func_handles, txn->func_count, f->handle))
+      destroy_function(m, f);
+    f = next;
+  }
+  for (IrData *d = m->data_first; d;) {
+    IrData *next = ir_data_successor(d);
+    if (!handle_recorded(txn->data_handles, txn->data_count, d->handle))
+      destroy_data(m, d);
+    d = next;
+  }
+
+  /* Rebuild the recorded ordering over the surviving nodes. */
+  IrFunction *first = NULL, *last = NULL;
+  for (size_t i = 0; i < txn->func_count; i++) {
+    IrFunction *f = ir_pool_get(m->func_pool, txn->func_handles[i]);
+    if (!f)
+      continue;
+    f->order_next = 0;
+    if (last)
+      last->order_next = f->handle;
+    else
+      first = f;
+    last = f;
+  }
+  m->first = first;
+  m->last = last;
+
+  IrData *data_first = NULL, *data_last = NULL;
+  size_t data_count = 0;
+  for (size_t i = 0; i < txn->data_count; i++) {
+    IrData *d = ir_pool_get(m->data_pool, txn->data_handles[i]);
+    if (!d)
+      continue;
+    d->order_next = 0;
+    if (data_last)
+      data_last->order_next = d->handle;
+    else
+      data_first = d;
+    data_last = d;
+    data_count++;
+  }
+  m->data_first = data_first;
+  m->data_last = data_last;
+  m->data_count = data_count;
+  m->version++;
+  txn->changed = 0;
+  return 0;
+}
+
+void ir_txn_free_module(IrModuleTxn *txn) {
+  if (!txn)
+    return;
+  for (size_t i = 0; i < txn->func_count; i++)
+    ir_txn_free(txn->func_txns[i]);
+  free(txn->func_handles);
+  free(txn->data_handles);
+  free(txn->func_txns);
+  free(txn);
+}
+
+IrModule *ir_txn_module(const IrModuleTxn *txn) {
+  return txn ? txn->module : NULL;
+}
+
+int ir_txn_module_changed(const IrModuleTxn *txn) {
+  return txn ? txn->changed : 0;
+}
+
+void ir_txn_module_set_changed(IrModuleTxn *txn, int v) {
+  if (txn)
+    txn->changed = v;
+}

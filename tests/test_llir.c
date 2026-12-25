@@ -256,7 +256,125 @@ static void test_pool_erase_iteration(void) {
   ir_module_destroy(m);
 }
 
+static void test_module_txn_rollback(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *a = ir_function(m, "a", IR_W);
+  IrFunction *b = ir_function(m, "b", IR_W);
+  IrBlock *ab = ir_block(a, "entry");
+  IrValue at = ir_temp(a, IR_W);
+  assert(ir_append(ab, IR_ADD, at, ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(ir_ret(ab, at) == 0);
+  IrBlock *bb = ir_block(b, "entry");
+  IrValue bt = ir_temp(b, IR_W);
+  assert(ir_append(bb, IR_ADD, bt, ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(ir_ret(bb, bt) == 0);
+  assert(ir_data_string(m, "s", 1));
+  IrFuncH ha = ir_func_handle(m, a), hb = ir_func_handle(m, b);
+  IrBlockH abh = ir_block_handle(a, ab);
+  IrDataH hd = ir_data_first(m);
+  size_t insts = ir_inst_count(ab);
+  assert(ha);
+  assert(hb);
+  assert(abh);
+  assert(hd);
+  assert(insts);
+
+  IrModuleTxn *txn = ir_txn_begin_module(m);
+  assert(txn && ir_txn_module(txn) == m && !ir_txn_module_changed(txn));
+  IrTxn *ta = ir_txn_module_function(txn, a);
+  assert(ta && ir_txn_function(ta) == a);
+  assert(ir_txn_module_function(txn, a) == ta); /* cached, not re-snapshotted */
+  assert(ir_txn_module_changed(txn));
+  size_t blocks = ir_block_count(a);
+  IrBlock *extra = ir_block(a, "extra");
+  assert(extra && ir_append(extra, IR_ADD, ir_temp(a, IR_W), ir_imm(IR_W, 1),
+                            ir_imm(IR_W, 2)) == 0);
+  assert(ir_block_count(a) == blocks + 1);
+  IrFunction *added = ir_function(m, "added", IR_VOID);
+  assert(added && ir_block(added, "entry"));
+  assert(ir_data_string(m, "t", 1));
+  assert(ir_txn_module_function(txn, added) == NULL); /* created after begin */
+  assert(ir_txn_rollback_module(txn) == 0);
+  ir_txn_free_module(txn);
+
+  IrBlock *restored = ir_block_from_handle(a, abh);
+  assert(restored && ir_inst_count(restored) == insts);
+  assert(ir_block_count(a) == blocks);
+  assert(ir_func_count(m) == 2 && ir_data_count(m) == 1);
+  assert(ir_func_from_handle(m, ha) == a && ir_func_from_handle(m, hb) == b);
+  assert(ir_func_first(m) == ha && ir_func_next(m, ha) == hb);
+  assert(!ir_func_next(m, hb));
+  assert(ir_data_from_handle(m, hd) && !ir_data_next(m, hd));
+  ir_module_destroy(m);
+}
+
+static void test_module_txn_commit(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *a = ir_function(m, "a", IR_W);
+  IrBlock *ab = ir_block(a, "entry");
+  IrValue at = ir_temp(a, IR_W);
+  assert(ir_append(ab, IR_ADD, at, ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(ir_ret(ab, at) == 0);
+  IrFuncH ha = ir_func_handle(m, a);
+  IrBlockH abh = ir_block_handle(a, ab);
+  size_t insts = ir_inst_count(ab);
+
+  IrModuleTxn *txn = ir_txn_begin_module(m);
+  assert(txn && ir_txn_module_function(txn, a));
+  size_t blocks = ir_block_count(a);
+  IrBlock *extra = ir_block(a, "extra");
+  assert(extra && ir_append(extra, IR_ADD, ir_temp(a, IR_W), ir_imm(IR_W, 1),
+                            ir_imm(IR_W, 2)) == 0);
+  assert(ir_function(m, "added", IR_VOID));
+  assert(ir_txn_commit_module(txn) == 0);
+  ir_txn_free_module(txn);
+
+  IrBlock *kept = ir_block_from_handle(a, abh);
+  assert(kept && ir_inst_count(kept) == insts);
+  assert(ir_block_count(a) == blocks + 1);
+  assert(ir_func_count(m) == 2 && ir_func_from_handle(m, ha) == a);
+  assert(ir_func_first(m) == ha);
+  ir_module_destroy(m);
+}
+
+static void test_module_txn_partial(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *a = ir_function(m, "a", IR_W);
+  IrFunction *b = ir_function(m, "b", IR_W);
+  IrBlock *ab = ir_block(a, "entry");
+  IrBlock *bb = ir_block(b, "entry");
+  IrValue at = ir_temp(a, IR_W), bt = ir_temp(b, IR_W);
+  assert(ir_append(ab, IR_ADD, at, ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(ir_append(bb, IR_ADD, bt, ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(ir_ret(ab, at) == 0);
+  assert(ir_ret(bb, bt) == 0);
+  IrBlockH abh = ir_block_handle(a, ab), bbh = ir_block_handle(b, bb);
+  size_t insts_a = ir_inst_count(ab), insts_b = ir_inst_count(bb);
+
+  IrModuleTxn *txn = ir_txn_begin_module(m);
+  assert(txn && ir_txn_module_function(txn, a)); /* only a is snapshotted */
+  size_t blocks_a = ir_block_count(a), blocks_b = ir_block_count(b);
+  IrBlock *extra_a = ir_block(a, "extra");
+  IrBlock *extra_b = ir_block(b, "extra");
+  assert(extra_a && ir_append(extra_a, IR_ADD, ir_temp(a, IR_W),
+                              ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(extra_b && ir_append(extra_b, IR_ADD, ir_temp(b, IR_W),
+                              ir_imm(IR_W, 1), ir_imm(IR_W, 2)) == 0);
+  assert(ir_txn_rollback_module(txn) == 0);
+  ir_txn_free_module(txn);
+
+  assert(ir_inst_count(ir_block_from_handle(a, abh)) == insts_a);
+  assert(ir_inst_count(ir_block_from_handle(b, bbh)) == insts_b);
+  assert(ir_block_count(a) == blocks_a);
+  assert(ir_block_count(b) == blocks_b + 1);
+  assert(ir_func_count(m) == 2);
+  ir_module_destroy(m);
+}
+
 int main(void) {
+  test_module_txn_rollback();
+  test_module_txn_commit();
+  test_module_txn_partial();
   test_pool_erase_iteration();
   test_inst_pool_moves();
   test_block_pool_order();

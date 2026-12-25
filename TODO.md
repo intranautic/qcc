@@ -260,10 +260,10 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 - [x] Update passes to use ctx_ssa instead of direct SSA mutation: mem2reg obtains the view via ctx_ssa and promotes through ssa_promote over the borrowed view; ssa_construct_function is removed. Module wrappers no longer pre-free the analysis cache that pass_context_free owns.
 - [x] make check. `test_ssa_view_analysis` covers view immutability, def/use/phi/dominance queries, multiply-defined temps, and ctx_ssa caching/invalidation on mutation.
 
-### Phase 7 — Global transaction (if decided)
-- [ ] Lift redo-log to module scope.
-- [ ] Add ir_txn_begin_module / ir_txn_commit_module.
-- [ ] Update global passes (global DCE, inlining) to use module transactions.
+### Phase 7 — Global transaction (decided: both scopes)
+- [x] Lift the transaction to module scope: `IrModuleTxn` records function and data ordering by handle and snapshots function contents lazily, so untouched functions cost nothing. Rollback restores snapshotted function contents, drops definitions created inside the transaction and rebuilds the recorded ordering; commit keeps every change.
+- [x] Add ir_txn_begin_module / ir_txn_commit_module / ir_txn_rollback_module / ir_txn_free_module, plus ir_txn_module, ir_txn_module_changed, ir_txn_module_set_changed and ir_txn_module_function (lazy per-function snapshot). `tests/test_llir.c` covers rollback (contents, ordering, created definitions), commit and partial rollback.
+- [ ] Update global passes (global DCE, inlining) to use module transactions. Deferred: `ir_module_prune` frees definitions and their handles are never reissued, so a prune cannot be undone and wrapping global DCE in a transaction would advertise an atomicity it cannot deliver. Module transactions are the substrate for the next genuinely multi-function pass (inlining), which can snapshot every function it edits.
 - [x] make check.
 
 
