@@ -446,10 +446,10 @@ static void test_global_dce(void) {
   assert(ir_data_scalar(m, "dead_tail", 4, 0) == 0);
 
   assert(opt_registry_run_pass(&registry, m, "global-dce") == 0);
-  assert(m->first == helper && helper->next == api && api->next == callback);
-  assert(m->last == callback && !callback->next);
+  assert(m->first == helper && ir_func_successor(helper) == api && ir_func_successor(api) == callback);
+  assert(m->last == callback && !ir_func_successor(callback));
   assert(m->data_count == 2 && m->data_first->name == str);
-  assert(m->data_first->next == m->data_last && !m->data_last->next);
+  assert(ir_data_successor(m->data_first) == m->data_last && !ir_data_successor(m->data_last));
   assert(!strcmp(m->data_last->name, "result"));
   assert(ssa_verify(m) == 0);
   assert(opt_pass_global_dce(m) == 0);
@@ -513,7 +513,7 @@ static void test_global_initializers(void) {
 
 static int phi_has_pred(IrBlock *block, IrBlock *pred) {
   IrInst *i;
-  for (i = block->first; i && i->op == IR_PHI; i = i->next)
+  for (i = block->first; i && i->op == IR_PHI; i = ir_inst_successor(i))
     for (size_t k = 0; k < i->nphi; k++)
       if (i->phi[k].block == pred)
         return 1;
@@ -674,7 +674,7 @@ static void test_cfg_mutations(void) {
   assert(ir_jmp(a, b) == 0);
   assert(ir_ret(b, mv) == 0);
   assert(ir_merge_blocks(entry, a) == 0);
-  assert(f->first == entry && entry->next == b && f->last == b);
+  assert(f->first == entry && ir_block_successor(entry) == b && f->last == b);
   assert(entry->term == IR_JMP && entry->target == b);
   assert(entry->first && entry->first->op == IR_COPY);
   assert(ir_merge_blocks(b, entry) < 0);

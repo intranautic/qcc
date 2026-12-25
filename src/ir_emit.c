@@ -90,8 +90,8 @@ static int collect_escaped_allocs(IrFunction *f, unsigned char **out,
     if (!escaped)
       return -1;
   }
-  for (IrBlock *b = f->first; b; b = b->next) {
-    for (IrInst *i = b->first; i; i = i->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i)) {
       switch (i->op) {
       case IR_ALLOC:
         break;
@@ -513,10 +513,10 @@ static int emit_function(QbeModule *qm, IrFunction *f,
       return finish_function(e, -1);
   if (f->variadic && qbe_func_variadic(qm, qf) != 0)
     return finish_function(e, -1);
-  for (b = f->first; b; b = b->next) {
+  for (b = f->first; b; b = ir_block_successor(b)) {
     if (!qbe_block(qm, qf, b->name))
       return finish_function(e, -1);
-    for (IrInst *i = b->first; i; i = i->next)
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i))
       if (emit_inst(qm, qf, e, i) != 0)
         return finish_function(e, -1);
     if (emit_terminator(qm, qf, e, b) != 0)
@@ -593,7 +593,7 @@ int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
   qm = qbe_module_new();
   if (!qm)
     return -1;
-  for (IrData *d = m->data_first; d; d = d->next) {
+  for (IrData *d = m->data_first; d; d = ir_data_successor(d)) {
     if (emit_data(qm, d) != 0) {
       if (qbe_error(qm))
         fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));
@@ -602,7 +602,7 @@ int ir_emit_qbe(const IrModule *m, const RegAllocPlacement *placement,
       return -1;
     }
   }
-  for (IrFunction *f = m->first; f; f = f->next) {
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f)) {
     if (emit_function(qm, f, placement, &e) != 0) {
       if (qbe_error(qm))
         fprintf(stderr, "qbe emit: %s\n", qbe_error(qm));

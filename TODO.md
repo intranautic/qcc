@@ -252,7 +252,7 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 - [x] **Blocks:** `test_block_pool_order` verifies stable handles across insertion, removal and rollback. Construction, removal, lookup and snapshots use the block pool.
 - [x] **Instructions:** `test_inst_pool_moves` verifies stable pointers and handles across block split/merge, block-validated lookup, stale handles after erase, and rollback. Builders, PHI insertion, destruction and snapshots use the function-owned instruction pool.
 - [x] **Functions and data:** `test_module_pool_prune` grows both pools, prunes a function and checks surviving handles, data order and counts. Module builders, pruning and teardown use the function/data pools; transaction snapshots remain independent of module ownership.
-- [ ] **Traversal:** Replace residual list traversal with ordered handle accessors in builders, passes, analyses, emitters and tests. Remove migrated node links from `include/qcc/llir.h`. Check mutation during traversal with `test_pool_erase_iteration` and run the full suite again.
+- [x] **Traversal:** `test_pool_erase_iteration` erases the first, consecutive middle and final instructions during traversal and verifies every original node is visited once with stable survivor order. Builders, passes, analyses, emitters and tests use `ir_*_successor` accessors and `ir_reorder_blocks`; migrated node links in `include/qcc/llir.h` are now owner-local order handles.
 
 ### Phase 6 — SSA as immutable analysis
 - [ ] Refactor ssa_construct_function into ssa_analyze returning immutable SsaView.

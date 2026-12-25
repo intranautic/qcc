@@ -90,7 +90,7 @@ static int verify_function(IrFunction *f) {
     defs[id].order = -1;
   }
 
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     int order = 0;
     if (!b->term || b->function != f)
       goto done;
@@ -107,7 +107,7 @@ static int verify_function(IrFunction *f) {
       if (check_owner(f, b->value) != 0)
         goto done;
     }
-    for (IrInst *in = b->first; in; in = in->next) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       if (check_owner(f, in->a) != 0 || check_owner(f, in->b) != 0 ||
           check_owner(f, in->dest) != 0 ||
           (in->indirect && check_owner(f, in->callee_val) != 0))
@@ -134,12 +134,12 @@ static int verify_function(IrFunction *f) {
   if (cfg_create(f, &cfg) != 0 || cfg_dominators(cfg, &idom) != 0)
     goto done;
 
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     int order = 0;
     size_t bi = cfg_node_index(cfg, b);
     if (bi == (size_t)-1)
       goto done;
-    for (IrInst *in = b->first; in; in = in->next) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       if (in->op == IR_PHI) {
         /* Each incoming block must be a unique predecessor of b. */
         for (size_t k = 0; k < in->nphi; k++) {
@@ -205,7 +205,7 @@ done:
 int ssa_verify(IrModule *m) {
   if (!m)
     return -1;
-  for (IrFunction *f = m->first; f; f = f->next)
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f))
     if (verify_function(f) != 0)
       return -1;
   return 0;
@@ -329,7 +329,7 @@ static int ssa_insert_phis(SsaCtx *ctx, SsaSlotState *slot) {
     IrBlock *b = ctx->cfg->nodes[bi].block;
     if (!ctx->cfg->nodes[bi].reachable)
       continue;
-    for (IrInst *in = b->first; in; in = in->next) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       if (in->op == IR_STORE && in->b.temp == slot->addr.temp) {
         has_def[bi] = 1;
         break;
@@ -382,7 +382,7 @@ static int ssa_rename_block(SsaCtx *ctx, size_t bi, size_t **children,
   }
   IrInst *in = b->first;
   while (in) {
-    IrInst *next = in->next;
+    IrInst *next = ir_inst_successor(in);
     if (in->op == IR_LOAD) {
       SsaSlotState *s = ssa_find_slot(ctx, in->a.temp);
       if (s) {

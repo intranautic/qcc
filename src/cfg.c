@@ -50,11 +50,11 @@ int cfg_build(IrModule *m) {
 
   if (!m)
     return -1;
-  for (f = m->first; f; f = f->next) {
+  for (f = m->first; f; f = ir_func_successor(f)) {
     IrBlock *b;
     if (!f->first)
       return -1;
-    for (b = f->first; b; b = b->next) {
+    for (b = f->first; b; b = ir_block_successor(b)) {
       if (!b->term)
         return -1;
       if (b->term == IR_JMP) {
@@ -183,7 +183,7 @@ int cfg_create(IrFunction *f, Cfg **out) {
   if (!f || !out)
     return -1;
   *out = NULL;
-  for (IrBlock *b = f->first; b; b = b->next)
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
     n++;
   if (!n)
     return -1;
@@ -198,7 +198,7 @@ int cfg_create(IrFunction *f, Cfg **out) {
     return -1;
   }
   n = 0;
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     cfg->nodes[n].block = b;
     cfg->nodes[n].rpo_index = -1;
     n++;
@@ -426,13 +426,7 @@ int cfg_sort_blocks(IrFunction *f) {
   for (size_t i = 0; i < cfg->count; i++)
     if (!cfg->nodes[i].reachable)
       order[k++] = cfg->nodes[i].block;
-  f->first = k ? order[0] : NULL;
-  f->last = k ? order[k - 1] : NULL;
-  for (size_t i = 0; i < k; i++) {
-    order[i]->prev = i ? order[i - 1] : NULL;
-    order[i]->next = (i + 1 < k) ? order[i + 1] : NULL;
-    order[i]->function = f;
-  }
+  ir_reorder_blocks(f, order, k);
   free(order);
   cfg_destroy(cfg);
   return 0;

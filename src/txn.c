@@ -30,10 +30,10 @@ static void free_function_contents(IrFunction *f) {
     return;
   IrBlock *b = f->first;
   while (b) {
-    IrBlock *nb = b->next;
+    IrBlock *nb = ir_block_successor(b);
     IrInst *in = b->first;
     while (in) {
-      IrInst *ni = in->next;
+      IrInst *ni = ir_inst_successor(in);
       free(in->callee);
       free(in->args);
       free(in->phi);
@@ -94,7 +94,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
     *copy = *t;
     copy->owner = dst;
   }
-  for (const IrBlock *b = src->first; b; b = b->next)
+  for (const IrBlock *b = src->first; b; b = ir_block_successor(b))
     if (!ir_pool_restore(&blocks, sizeof(*b), b->handle))
       goto fail;
   free_function_contents(dst);
@@ -106,7 +106,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
   dst->variadic = src->variadic;
   dst->exported = src->exported;
   dst->version = src->version;
-  /* The module owns dst->next. A rollback must preserve its siblings. */
+  /* The module owns dst->order_next. A rollback must preserve its siblings. */
   dst->temp_pool = temps;
   dst->newest_temp = src->newest_temp;
   dst->scratch_count = src->scratch_count;
@@ -128,7 +128,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
   dst->last_param = last_param;
 
   /* blocks */
-  for (const IrBlock *b = src->first; b; b = b->next) {
+  for (const IrBlock *b = src->first; b; b = ir_block_successor(b)) {
     IrBlock *copy = ir_pool_get(blocks, b->handle);
     copy->handle = b->handle;
     copy->name = b->name ? strdup(b->name) : NULL;
@@ -137,18 +137,19 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
     copy->value = map_value(b->value, dst);
     copy->target = find_block(b->target, dst);
     copy->otherwise = find_block(b->otherwise, dst);
-    copy->prev = dst->last;
+    copy->order_prev = b->order_prev;
+    copy->order_next = 0;
     if (dst->last)
-      dst->last->next = copy;
+      dst->last->order_next = copy->handle;
     else
       dst->first = copy;
     dst->last = copy;
     IrInst *last_inst = NULL;
-    for (const IrInst *in = b->first; in; in = in->next) {
+    for (const IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       IrInst *ni = ir_pool_get(insts, in->handle);
       ni->block = copy;
       ni->handle = in->handle;
-      ni->prev = last_inst;
+      ni->order_prev = in->order_prev;
       copy->inst_count++;
       ni->op = in->op;
       ni->dest = map_value(in->dest, dst);
@@ -175,7 +176,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
       } else {
         ni->phi = NULL;
       }
-      ni->next = NULL;
+      ni->order_next = 0;
       ni->callee_val = map_value(in->callee_val, dst);
       ni->named_nargs = in->named_nargs;
       ni->indirect = in->indirect;
@@ -186,7 +187,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
       if (!copy->first)
         copy->first = ni;
       if (last_inst)
-        last_inst->next = ni;
+        last_inst->order_next = ni->handle;
       last_inst = ni;
     }
     copy->last = last_inst;

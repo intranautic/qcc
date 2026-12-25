@@ -756,17 +756,17 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
       free(stack);
       return -1;
     }
-    for (IrBlock *b = f->first; b; b = b->next) {
-      for (IrInst *in = b->first; in; in = in->next) {
+    for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+      for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
         size_t id;
         if (in->dest.temp && temp_id_of(in->dest, n, &id) == 0)
           defs[id] = in;
       }
     }
-    for (IrBlock *b = f->first; b; b = b->next) {
+    for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
       if ((b->term == IR_RET || b->term == IR_JNZ) && b->value.temp)
         dce_mark_value(b->value, live, n, stack, &top);
-      for (IrInst *in = b->first; in; in = in->next)
+      for (IrInst *in = b->first; in; in = ir_inst_successor(in))
         if (dce_is_root(in->op))
           dce_mark_uses(in, live, n, stack, &top);
     }
@@ -776,10 +776,10 @@ int opt_pass_dce_func(PassContext *ctx, IrFunction *f) {
       if (def)
         dce_mark_uses(def, live, n, stack, &top);
     }
-    for (IrBlock *b = f->first; b; b = b->next) {
+    for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
       IrInst *in = b->first;
       while (in) {
-        IrInst *next = in->next;
+        IrInst *next = ir_inst_successor(in);
         size_t id;
         int used =
             in->dest.temp && temp_id_of(in->dest, n, &id) == 0 && live[id];
@@ -832,8 +832,8 @@ int opt_pass_dce(IrModule *m) {
 /* ------------------------------------------------------------------ */
 
 static void remove_phi_pred(IrFunction *f, IrBlock *pred) {
-  for (IrBlock *b = f->first; b; b = b->next) {
-    for (IrInst *in = b->first; in; in = in->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       if (in->op != IR_PHI)
         continue;
       for (size_t k = 0; k < in->nphi;) {
@@ -848,7 +848,7 @@ static void remove_phi_pred(IrFunction *f, IrBlock *pred) {
 }
 
 static int fanin_name_used(IrFunction *f, const char *name) {
-  for (IrBlock *b = f->first; b; b = b->next)
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
     if (!strcmp(b->name, name))
       return 1;
   return 0;
@@ -866,7 +866,7 @@ static int split_block_fanin(IrFunction *f, IrBlock *s, IrBlock **group,
   m = ir_block(f, name);
   if (!m)
     return -1;
-  for (phi = s->first; phi && phi->op == IR_PHI; phi = phi->next) {
+  for (phi = s->first; phi && phi->op == IR_PHI; phi = ir_inst_successor(phi)) {
     IrValue dest = ir_temp(f, phi->dest.type);
     IrInst *merged;
     IrPhiArg *kept;
@@ -979,7 +979,7 @@ static int simplify_function(IrFunction *f) {
     int changed = 0;
     if (cfg_create(f, &cfg) != 0)
       return -1;
-    for (IrBlock *b = f->first; b; b = b->next) {
+    for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
       if (b->term == IR_JNZ) {
         if (b->target == b->otherwise) {
           if (ir_fold_jnz(b, 1) != 0) {
@@ -1102,8 +1102,8 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
   s->used = 0;
   s->promotable = 1;
   s->type = IR_INVALID;
-  for (IrBlock *b = f->first; b; b = b->next) {
-    for (IrInst *in = b->first; in; in = in->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       if (in->op == IR_ALLOC) {
         if (in->dest.temp != addr && (in->a.temp == addr || in->b.temp == addr))
           s->promotable = 0;
@@ -1167,7 +1167,7 @@ static int mem2reg_function(IrFunction *f) {
   SsaSlot *list = NULL;
   int rc = -1;
 
-  for (IrInst *in = f->first->first; in; in = in->next)
+  for (IrInst *in = f->first->first; in; in = ir_inst_successor(in))
     if (in->op == IR_ALLOC && in->dest.temp && in->dest.type == IR_PTR)
       nslots++;
   if (!nslots)
@@ -1175,7 +1175,7 @@ static int mem2reg_function(IrFunction *f) {
   slots = qcc_calloc_array(nslots, sizeof(*slots));
   if (!slots)
     return -1;
-  for (IrInst *in = f->first->first; in; in = in->next) {
+  for (IrInst *in = f->first->first; in; in = ir_inst_successor(in)) {
     if (in->op == IR_ALLOC && in->dest.temp && in->dest.type == IR_PTR) {
       slots[i].addr = in->dest;
       slots[i].alloc = in;
@@ -1289,9 +1289,9 @@ static void mark_reference(GlobalDce *ctx, const char *name) {
 }
 
 static void mark_function_refs(GlobalDce *ctx, const IrFunction *f) {
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     mark_reference(ctx, b->value.global);
-    for (IrInst *in = b->first; in; in = in->next) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       mark_reference(ctx, in->a.global);
       mark_reference(ctx, in->b.global);
       mark_reference(ctx, in->callee);
@@ -1308,7 +1308,7 @@ int opt_pass_global_dce(IrModule *m) {
   if (!m)
     return -1;
   GlobalDce ctx = {0};
-  for (IrFunction *f = m->first; f; f = f->next)
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f))
     ctx.count++;
   ctx.count += m->data_count;
   if (!ctx.count)
@@ -1324,11 +1324,11 @@ int opt_pass_global_dce(IrModule *m) {
 
   /* Sort the lookup table, retaining original indices for the sweep. */
   size_t n = 0;
-  for (IrFunction *f = m->first; f; f = f->next) {
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f)) {
     ctx.defs[n] = (GlobalDef){.name = f->name, .function = f, .index = n};
     n++;
   }
-  for (IrData *d = m->data_first; d; d = d->next) {
+  for (IrData *d = m->data_first; d; d = ir_data_successor(d)) {
     ctx.defs[n] = (GlobalDef){.name = d->name, .data = d, .index = n};
     n++;
   }

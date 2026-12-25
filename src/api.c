@@ -21,9 +21,14 @@ IrFuncH ir_func_first(IrModule *m) {
   return m && m->first ? m->first->handle : 0;
 }
 
+IrFunction *ir_func_successor(const IrFunction *f) {
+  return f && f->module ? ir_pool_get(f->module->func_pool, f->order_next) : NULL;
+}
+
 IrFuncH ir_func_next(IrModule *m, IrFuncH h) {
   IrFunction *cur = ir_func_from_handle(m, h);
-  return cur && cur->next ? cur->next->handle : 0;
+  IrFunction *next = ir_func_successor(cur);
+  return next ? next->handle : 0;
 }
 
 /* Blocks within a function. */
@@ -43,14 +48,17 @@ IrBlockH ir_block_first(IrFunction *f) {
   return f && f->first ? f->first->handle : 0;
 }
 
+IrBlock *ir_block_successor(const IrBlock *b) {
+  return b && b->function ? ir_pool_get(b->function->block_pool, b->order_next) : NULL;
+}
+
 IrBlockH ir_block_next(IrFunction *f, IrBlockH h) {
-  IrBlock *cur;
+  IrBlock *cur, *next;
   if (!f || h == 0)
     return 0;
   cur = ir_block_from_handle(f, h);
-  if (!cur || !cur->next)
-    return 0;
-  return ir_block_handle(f, cur->next);
+  next = ir_block_successor(cur);
+  return next ? ir_block_handle(f, next) : 0;
 }
 
 /* Instructions within a block. */
@@ -71,14 +79,21 @@ IrInstH ir_inst_first(IrBlock *b) {
   return b && b->first ? b->first->handle : 0;
 }
 
+IrInst *ir_inst_successor(const IrInst *i) {
+  IrInst *next;
+  if (!i || !i->block || !i->block->function)
+    return NULL;
+  next = ir_pool_get(i->block->function->inst_pool, i->order_next);
+  return next && next->block == i->block ? next : NULL;
+}
+
 IrInstH ir_inst_next(IrBlock *b, IrInstH h) {
-  IrInst *cur;
+  IrInst *cur, *next;
   if (!b || h == 0)
     return 0;
   cur = ir_inst_from_handle(b, h);
-  if (!cur || !cur->next)
-    return 0;
-  return ir_inst_handle(b, cur->next);
+  next = ir_inst_successor(cur);
+  return next ? ir_inst_handle(b, next) : 0;
 }
 
 /* Temporaries within a function. */
@@ -121,7 +136,12 @@ IrDataH ir_data_first(IrModule *m) {
   return m && m->data_first ? m->data_first->handle : 0;
 }
 
+IrData *ir_data_successor(const IrData *d) {
+  return d && d->module ? ir_pool_get(d->module->data_pool, d->order_next) : NULL;
+}
+
 IrDataH ir_data_next(IrModule *m, IrDataH h) {
   IrData *cur = ir_data_from_handle(m, h);
-  return cur && cur->next ? cur->next->handle : 0;
+  IrData *next = ir_data_successor(cur);
+  return next ? next->handle : 0;
 }

@@ -131,7 +131,7 @@ static void test_scratch_transaction(void) {
   assert(ir_temp(f, IR_D).temp);
   assert(ir_txn_rollback(txn) == 0);
   ir_txn_free(txn);
-  assert(f->next == next && ir_temp_count(f) == 2);
+  assert(ir_func_successor(f) == next && ir_temp_count(f) == 2);
   assert(ir_temp_cleanup(f) == 1);
   assert(f->first->value.temp == ir_temp_from_handle(f, ir_temp_first(f)));
   assert(f->first->value.temp->type == IR_L);
@@ -192,7 +192,72 @@ static void test_inst_pool_moves(void) {
   ir_module_destroy(m);
 }
 
+static void test_pool_erase_iteration(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "eraseiter", IR_W);
+  IrBlock *b = ir_block(f, "entry");
+  IrInstH orig[5];
+  IrInst *ptr[5];
+  int visited;
+  IrInstH h;
+  for (int k = 0; k < 5; k++) {
+    IrInstH prev_h = k ? orig[k - 1] : 0;
+    assert(!ir_neg(b, ir_temp(f, IR_W), ir_imm(IR_W, k)));
+    h = prev_h ? ir_inst_next(b, prev_h) : ir_inst_first(b);
+    assert(h && h != 0);
+    orig[k] = h;
+    ptr[k] = ir_inst_from_handle(b, h);
+    assert(ptr[k]);
+  }
+  assert(ir_inst_count(b) == 5);
+  /* Full handle traversal visits every original exactly once, in order. */
+  visited = 0;
+  for (h = ir_inst_first(b); h; h = ir_inst_next(b, h)) {
+    assert(visited < 5 && h == orig[visited]);
+    assert(ir_inst_from_handle(b, h) == ptr[visited]);
+    visited++;
+  }
+  assert(visited == 5);
+  /* Erase the first instruction. */
+  assert(!ir_erase_inst(b, ptr[0]));
+  assert(ir_inst_count(b) == 4 && ir_inst_first(b) == orig[1]);
+  assert(!ir_inst_from_handle(b, orig[0]));
+  /* Erase consecutive middle instructions. */
+  assert(!ir_erase_inst(b, ptr[2]));
+  assert(!ir_erase_inst(b, ptr[3]));
+  assert(ir_inst_count(b) == 2);
+  assert(!ir_inst_from_handle(b, orig[2]) && !ir_inst_from_handle(b, orig[3]));
+  assert(ir_inst_from_handle(b, orig[1]) == ptr[1]);
+  assert(ir_inst_next(b, orig[1]) == orig[4]);
+  assert(ir_inst_from_handle(b, orig[4]) == ptr[4]);
+  /* Erase the last remaining non-terminator-adjacent instruction. */
+  assert(!ir_erase_inst(b, ptr[4]));
+  assert(ir_inst_count(b) == 1 && ir_inst_first(b) == orig[1]);
+  assert(ir_inst_next(b, orig[1]) == 0);
+  assert(!ir_inst_from_handle(b, orig[4]));
+  /* Append two more, then erase-current traversal visits each once. */
+  assert(!ir_neg(b, ir_temp(f, IR_W), ir_imm(IR_W, 7)));
+  assert(!ir_neg(b, ir_temp(f, IR_W), ir_imm(IR_W, 8)));
+  assert(ir_inst_count(b) == 3);
+  {
+    IrInstH seen[3];
+    int nseen = 0;
+    IrInst *cur, *nxt;
+    IR_FOREACH_INST_SAFE(b, cur, nxt) {
+      assert(nseen < 3);
+      seen[nseen++] = ir_inst_handle(b, cur);
+      assert(!ir_erase_inst(b, cur));
+    }
+    assert(nseen == 3 && seen[0] == orig[1]);
+    for (int k = 0; k < 3; k++)
+      assert(!ir_inst_from_handle(b, seen[k]));
+  }
+  assert(ir_inst_count(b) == 0 && ir_inst_first(b) == 0);
+  ir_module_destroy(m);
+}
+
 int main(void) {
+  test_pool_erase_iteration();
   test_inst_pool_moves();
   test_block_pool_order();
   test_temp_pool_growth();

@@ -197,7 +197,7 @@ int unit_lower(Unit *unit) {
     ir_module_destroy(module);
     return 1;
   }
-  for (IrFunction *f = module->first; f; f = f->next)
+  for (IrFunction *f = module->first; f; f = ir_func_successor(f))
     if (cfg_sort_blocks(f) != 0)
       break;
   if (cfg_build(module) != 0 || ssa_verify(module) != 0) {

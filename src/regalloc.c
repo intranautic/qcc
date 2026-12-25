@@ -110,8 +110,8 @@ static void fill_pinned(const IrFunction *f, RegAllocResult *ra,
   for (IrParam *p = f->params; p; p = p->next)
     if (p->value.temp && ir_temp_id(p->value.temp) < ra->ntemps)
       pinned[ir_temp_id(p->value.temp)] = 1;
-  for (IrBlock *b = f->first; b; b = b->next) {
-    for (IrInst *in = b->first; in; in = in->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       if (in->op == IR_ALLOC && in->dest.temp &&
           ir_temp_id(in->dest.temp) < ra->ntemps)
         pinned[ir_temp_id(in->dest.temp)] = 1;
@@ -186,10 +186,10 @@ static int build_use_def(const Cfg *cfg, size_t ntemps, uint64_t **use_out,
     IrInst *in = b->first;
     /* Parallel phi nodes at the block head: all operands are used before
      * any phi destination is defined. */
-    for (; in && in->op == IR_PHI; in = in->next)
+    for (; in && in->op == IR_PHI; in = ir_inst_successor(in))
       for (size_t k = 0; k < in->nphi; k++)
         add_use(u, d, ntemps, in->phi[k].value.temp);
-    for (; in; in = in->next) {
+    for (; in; in = ir_inst_successor(in)) {
       if (in->op == IR_PHI)
         continue;
       add_inst_uses(u, d, ntemps, in);
@@ -201,7 +201,7 @@ static int build_use_def(const Cfg *cfg, size_t ntemps, uint64_t **use_out,
         !bits_test(d, ir_temp_id(b->value.temp)))
       bits_set(u, ir_temp_id(b->value.temp));
     /* Now all leading phi destinations become definitions. */
-    for (in = b->first; in && in->op == IR_PHI; in = in->next)
+    for (in = b->first; in && in->op == IR_PHI; in = ir_inst_successor(in))
       if (in->dest.temp && ir_temp_id(in->dest.temp) < ntemps)
         bits_set(d, ir_temp_id(in->dest.temp));
   }
@@ -302,7 +302,7 @@ static int build_interference(const Cfg *cfg, const RegAllocResult *ra,
   for (size_t bi = 0; bi < cfg->count && !failed; bi++) {
     IrBlock *b = cfg->nodes[bi].block;
     size_t ninst = 0;
-    for (IrInst *in = b->first; in; in = in->next)
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in))
       ninst++;
     if (ninst > inst_cap) {
       IrInst **grown = qcc_realloc_array(insts, ninst, sizeof(*grown));
@@ -316,7 +316,7 @@ static int build_interference(const Cfg *cfg, const RegAllocResult *ra,
       inst_cap = ninst;
     }
     ninst = 0;
-    for (IrInst *in = b->first; in; in = in->next)
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in))
       insts[ninst++] = in;
     memcpy(live, live_out + bi * words, words * sizeof(*live));
     /* Terminator operands are used at the very end of the block. */
@@ -435,8 +435,8 @@ static int try_coalesce(IrFunction *f, RegAllocResult *ra,
                         const unsigned char *pinned, const IdxSet *adj,
                         size_t *parent, size_t *size, size_t *head,
                         size_t *tail, size_t *next_member) {
-  for (IrBlock *b = f->first; b; b = b->next) {
-    for (IrInst *in = b->first; in; in = in->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+    for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
       size_t d, s, rd, rs;
       if (in->op != IR_COPY || !in->dest.temp || !in->a.temp)
         continue;
@@ -686,7 +686,7 @@ int regalloc_finalize(IrModule *module, RegAllocPlacement **out) {
   if (!module || !out)
     return -1;
   *out = NULL;
-  for (IrFunction *f = module->first; f; f = f->next)
+  for (IrFunction *f = module->first; f; f = ir_func_successor(f))
     count++;
   placement = qcc_calloc_array(1, sizeof(*placement));
   if (!placement)
@@ -699,17 +699,17 @@ int regalloc_finalize(IrModule *module, RegAllocPlacement **out) {
     regalloc_placement_free(placement);
     return -1;
   }
-  for (IrFunction *f = module->first; f; f = f->next) {
+  for (IrFunction *f = module->first; f; f = ir_func_successor(f)) {
     RegAllocResult *ra = NULL;
     if (regalloc_compute(f, 0, &ra) != 0 || !ra) {
       regalloc_free(ra);
       regalloc_placement_free(placement);
       return -1;
     }
-    for (IrBlock *b = f->first; b; b = b->next) {
+    for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
       IrInst *in = b->first;
       while (in) {
-        IrInst *next = in->next;
+        IrInst *next = ir_inst_successor(in);
         if (in->op == IR_COPY && in->dest.temp && in->a.temp &&
             ir_temp_type(in->dest.temp) == ir_temp_type(in->a.temp)) {
           size_t d = ir_temp_id(in->dest.temp);

@@ -26,7 +26,7 @@ IrFunction *ir_function(IrModule *m, const char *name, IrType result) {
   IrFunction *f;
   if (!m || !valid_name(name) || (result != IR_VOID && !scalar(result)))
     return NULL;
-  for (f = m->first; f; f = f->next)
+  for (f = m->first; f; f = ir_func_successor(f))
     if (!strcmp(name, f->name))
       return NULL;
   uint32_t handle;
@@ -42,7 +42,7 @@ IrFunction *ir_function(IrModule *m, const char *name, IrType result) {
   f->result = result;
   f->exported = 1;
   if (m->last)
-    m->last->next = f;
+    m->last->order_next = f->handle;
   else
     m->first = f;
   m->version++;
@@ -71,7 +71,7 @@ static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
     return NULL;
   if (after && after->function != f)
     return NULL;
-  for (b = f->first; b; b = b->next)
+  for (b = f->first; b; b = ir_block_successor(b))
     if (!strcmp(b->name, name))
       return NULL;
   uint32_t handle;
@@ -84,17 +84,19 @@ static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
   }
   b->function = f;
   b->handle = handle;
-  b->prev = after ? after : f->last;
+  b->order_prev = after ? after->handle : (f->last ? f->last->handle : 0);
   if (after) {
-    b->next = after->next;
-    if (b->next)
-      b->next->prev = b;
-    after->next = b;
+    IrBlock *next = ir_block_successor(after);
+    b->order_next = next ? next->handle : 0;
+    if (next)
+      next->order_prev = b->handle;
+    after->order_next = b->handle;
     if (f->last == after)
       f->last = b;
   } else {
+    b->order_next = 0;
     if (f->last)
-      f->last->next = b;
+      f->last->order_next = b->handle;
     else
       f->first = b;
     f->last = b;
@@ -102,6 +104,18 @@ static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
   if (f)
     f->version++;
   return b;
+}
+
+void ir_reorder_blocks(IrFunction *f, IrBlock **order, size_t k) {
+  if (!f)
+    return;
+  f->first = k ? order[0] : NULL;
+  f->last = k ? order[k - 1] : NULL;
+  for (size_t i = 0; i < k; i++) {
+    order[i]->order_prev = i ? order[i - 1]->handle : 0;
+    order[i]->order_next = (i + 1 < k) ? order[i + 1]->handle : 0;
+    order[i]->function = f;
+  }
 }
 
 IrBlock *ir_block(IrFunction *f, const char *name) {
@@ -175,9 +189,9 @@ size_t ir_temp_cleanup(IrFunction *f) {
     return 0;
   for (IrParam *p = f->params; p; p = p->next)
     mark_scratch(f, p->value);
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     mark_scratch(f, b->value);
-    for (IrInst *i = b->first; i; i = i->next) {
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i)) {
       mark_scratch(f, i->dest);
       mark_scratch(f, i->a);
       mark_scratch(f, i->b);
@@ -238,7 +252,7 @@ int ir_temp_types(const IrFunction *f, IrType *out, size_t count) {
 const char *ir_data_lookup(IrModule *m, const char *name) {
   if (!m || !name)
     return NULL;
-  for (IrData *d = m->data_first; d; d = d->next)
+  for (IrData *d = m->data_first; d; d = ir_data_successor(d))
     if (!strcmp(d->name, name))
       return d->name;
   return NULL;
@@ -258,7 +272,7 @@ int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init) {
   IrData *d;
   if (!m || !valid_name(name) || (width != 4 && width != 8))
     return -1;
-  for (d = m->data_first; d; d = d->next)
+  for (d = m->data_first; d; d = ir_data_successor(d))
     if (!strcmp(d->name, name))
       return -1;
   d = add_data(m);
@@ -273,7 +287,7 @@ int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init) {
   d->width = width;
   d->init = init;
   if (m->data_last)
-    m->data_last->next = d;
+    m->data_last->order_next = d->handle;
   else
     m->data_first = d;
   m->data_last = d;
@@ -287,7 +301,7 @@ int ir_data_blob(IrModule *m, const char *name, int align, const char *bytes,
   IrData *d;
   if (!m || !name || !valid_name(name) || !bytes || length == 0)
     return -1;
-  for (d = m->data_first; d; d = d->next)
+  for (d = m->data_first; d; d = ir_data_successor(d))
     if (!strcmp(d->name, name))
       return -1;
   d = add_data(m);
@@ -306,7 +320,7 @@ int ir_data_blob(IrModule *m, const char *name, int align, const char *bytes,
   d->is_blob = 1;
   d->align = align;
   if (m->data_last)
-    m->data_last->next = d;
+    m->data_last->order_next = d->handle;
   else
     m->data_first = d;
   m->data_last = d;
@@ -319,7 +333,7 @@ int ir_data_export(IrModule *m, const char *name) {
   IrData *d;
   if (!m || !name)
     return -1;
-  for (d = m->data_first; d; d = d->next)
+  for (d = m->data_first; d; d = ir_data_successor(d))
     if (!strcmp(d->name, name)) {
       d->exported = 1;
       m->version++;
@@ -332,7 +346,7 @@ int ir_data_thread_local(IrModule *m, const char *name) {
   IrData *d;
   if (!m || !name)
     return -1;
-  for (d = m->data_first; d; d = d->next)
+  for (d = m->data_first; d; d = ir_data_successor(d))
     if (!strcmp(d->name, name)) {
       d->thread_local = 1;
       m->version++;
@@ -347,7 +361,7 @@ int ir_data_patch(IrModule *m, const char *name, size_t offset,
   IrDataPatch *p;
   if (!m || !name || !symbol || !*symbol)
     return -1;
-  for (d = m->data_first; d; d = d->next)
+  for (d = m->data_first; d; d = ir_data_successor(d))
     if (!strcmp(d->name, name))
       break;
   if (!d || !d->is_blob || offset + 8 > d->length)
@@ -392,7 +406,7 @@ const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
     memcpy(d->bytes, bytes, length);
   d->length = length;
   if (m->data_last)
-    m->data_last->next = d;
+    m->data_last->order_next = d->handle;
   else
     m->data_first = d;
   m->data_last = d;
@@ -469,9 +483,10 @@ static void free_inst(IrInst *i) {
 
 static void link_inst_tail(IrInst *i) {
   IrBlock *b = i->block;
-  i->prev = b->last;
+  i->order_prev = b->last ? b->last->handle : 0;
+  i->order_next = 0;
   if (b->last)
-    b->last->next = i;
+    b->last->order_next = i->handle;
   else
     b->first = i;
   b->last = i;
@@ -780,9 +795,10 @@ IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
   }
   i->phi = copy;
   i->nphi = nargs;
-  i->next = b->first;
+  i->order_next = b->first ? b->first->handle : 0;
+  i->order_prev = 0;
   if (b->first)
-    b->first->prev = i;
+    b->first->order_prev = i->handle;
   else
     b->last = i;
   b->first = i;
@@ -829,14 +845,17 @@ int ir_erase_inst(IrBlock *b, IrInst *i) {
   if (!b || !b->function || !i || i->block != b ||
       ir_pool_get(b->function->inst_pool, i->handle) != i)
     return -1;
-  IrInst *prev = i->prev;
-  if (i->next)
-    i->next->prev = prev;
+  IrInst *prev =
+      i->order_prev ? ir_pool_get(b->function->inst_pool, i->order_prev) : NULL;
+  IrInst *next = ir_inst_successor(i);
+  uint32_t next_h = next ? next->handle : 0;
+  if (next)
+    next->order_prev = prev ? prev->handle : 0;
   b->inst_count--;
   if (prev)
-    prev->next = i->next;
+    prev->order_next = next_h;
   else
-    b->first = i->next;
+    b->first = next;
   if (b->last == i)
     b->last = prev;
   free_inst(i);
@@ -848,18 +867,20 @@ int ir_erase_inst(IrBlock *b, IrInst *i) {
 int ir_block_remove(IrFunction *f, IrBlock *b) {
   if (!f || !b || ir_pool_get(f->block_pool, b->handle) != b)
     return -1;
-  IrBlock *prev = b->prev;
-  if (b->next)
-    b->next->prev = prev;
+  IrBlock *prev =
+      b->order_prev ? ir_pool_get(f->block_pool, b->order_prev) : NULL;
+  IrBlock *next = ir_block_successor(b);
+  if (next)
+    next->order_prev = prev ? prev->handle : 0;
   if (prev)
-    prev->next = b->next;
+    prev->order_next = next ? next->handle : 0;
   else
-    f->first = b->next;
+    f->first = next;
   if (f->last == b)
     f->last = prev;
   while (b->first) {
     IrInst *i = b->first;
-    b->first = i->next;
+    b->first = ir_inst_successor(i);
     free_inst(i);
   }
   free(b->name);
@@ -869,7 +890,7 @@ int ir_block_remove(IrFunction *f, IrBlock *b) {
 }
 
 static int block_name_exists(const IrFunction *f, const char *name) {
-  for (const IrBlock *b = f ? f->first : NULL; b; b = b->next)
+  for (const IrBlock *b = f ? f->first : NULL; b; b = ir_block_successor(b))
     if (!strcmp(b->name, name))
       return 1;
   return 0;
@@ -896,7 +917,7 @@ static void retag_phi_pred(IrBlock *succ, IrBlock *oldpred, IrBlock *newpred) {
   IrInst *i;
   if (!succ)
     return;
-  for (i = succ->first; i && i->op == IR_PHI; i = i->next) {
+  for (i = succ->first; i && i->op == IR_PHI; i = ir_inst_successor(i)) {
     for (size_t k = 0; k < i->nphi; k++) {
       if (i->phi[k].block == oldpred)
         i->phi[k].block = newpred;
@@ -906,7 +927,7 @@ static void retag_phi_pred(IrBlock *succ, IrBlock *oldpred, IrBlock *newpred) {
 static void drop_phi_pred(IrBlock *succ, IrBlock *pred) {
   if (!succ)
     return;
-  for (IrInst *i = succ->first; i && i->op == IR_PHI; i = i->next) {
+  for (IrInst *i = succ->first; i && i->op == IR_PHI; i = ir_inst_successor(i)) {
     for (size_t k = 0; k < i->nphi;) {
       if (i->phi[k].block == pred)
         (void)ir_phi_remove_arg(succ, i, pred);
@@ -925,11 +946,11 @@ int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out) {
   if (!b || !b->function || b->term == IR_OPEN)
     return -1;
   if (at) {
-    for (cur = b->first; cur && cur != at; cur = cur->next)
+    for (cur = b->first; cur && cur != at; cur = ir_inst_successor(cur))
       before = cur;
     if (!cur)
       return -1;
-    for (cur = at; cur; cur = cur->next)
+    for (cur = at; cur; cur = ir_inst_successor(cur))
       if (cur->op == IR_PHI)
         return -1;
   }
@@ -943,14 +964,16 @@ int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out) {
   if (at) {
     nb->first = at;
     nb->last = b->last;
-    at->prev = NULL;
-    for (cur = at; cur; cur = cur->next) {
+    at->order_prev = 0;
+    for (cur = at; cur;) {
+      IrInst *next = ir_inst_successor(cur);
       cur->block = nb;
       nb->inst_count++;
+      cur = next;
     }
     b->inst_count -= nb->inst_count;
     if (before)
-      before->next = NULL;
+      before->order_next = 0;
     else
       b->first = NULL;
     b->last = before;
@@ -1018,11 +1041,14 @@ int ir_split_edge(IrBlock *from, IrBlock *to, IrBlock **out) {
 void ir_splice_insts(IrBlock *dst, IrBlock *src) {
   if (!src || !dst || src == dst || src->function != dst->function || !src->first)
     return;
-  for (IrInst *i = src->first; i; i = i->next)
+  for (IrInst *i = src->first; i;) {
+    IrInst *next = ir_inst_successor(i);
     i->block = dst;
-  src->first->prev = dst->last;
+    i = next;
+  }
+  src->first->order_prev = dst->last ? dst->last->handle : 0;
   if (dst->last)
-    dst->last->next = src->first;
+    dst->last->order_next = src->first->handle;
   else
     dst->first = src->first;
   dst->last = src->last;
@@ -1050,7 +1076,7 @@ int ir_merge_blocks(IrBlock *first, IrBlock *second) {
     return -1;
   if (second->target == second || second->otherwise == second)
     return -1;
-  for (cur = f->first; cur; cur = cur->next) {
+  for (cur = f->first; cur; cur = ir_block_successor(cur)) {
     if (cur->term == IR_JMP && cur->target == second)
       preds++;
     else if (cur->term == IR_JNZ) {
@@ -1106,8 +1132,8 @@ int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with) {
   IrType wtype = with.type;
   if (wtype != ftype)
     return -1;
-  for (IrBlock *b = f->first; b; b = b->next) {
-    for (IrInst *i = b->first; i; i = i->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i)) {
       if (i->op == IR_PHI) {
         for (size_t k = 0; k < i->nphi; k++)
           if (i->phi[k].value.temp == from)
@@ -1202,9 +1228,9 @@ int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no) {
 int ir_materialize_phi_globals(IrModule *m) {
   if (!m)
     return -1;
-  for (IrFunction *f = m->first; f; f = f->next) {
-    for (IrBlock *b = f->first; b; b = b->next) {
-      for (IrInst *in = b->first; in; in = in->next) {
+  for (IrFunction *f = m->first; f; f = ir_func_successor(f)) {
+    for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
+      for (IrInst *in = b->first; in; in = ir_inst_successor(in)) {
         if (in->op != IR_PHI)
           continue;
         for (size_t k = 0; k < in->nphi; k++) {
@@ -1250,7 +1276,7 @@ static void print_block(FILE *out, const IrBlock *b) {
       "fext", "ftrunc", "f2i",  "f2ui", "i2f",     "i2fui", "alloc",
       "load", "store",  "call", "phi",  "vastart", "vaend", "vaarg"};
   fprintf(out, "@%s\n", b->name);
-  for (const IrInst *i = b->first; i; i = i->next) {
+  for (const IrInst *i = b->first; i; i = ir_inst_successor(i)) {
     fputc('\t', out);
     if (i->dest.temp) {
       print_value(out, i->dest);
@@ -1338,14 +1364,14 @@ static void print_block(FILE *out, const IrBlock *b) {
 int ir_dump(const IrModule *m, FILE *out) {
   if (!m || !out)
     return -1;
-  for (const IrFunction *f = m->first; f; f = f->next) {
+  for (const IrFunction *f = m->first; f; f = ir_func_successor(f)) {
     if (!f->first)
       return -1;
-    for (const IrBlock *b = f->first; b; b = b->next)
+    for (const IrBlock *b = f->first; b; b = ir_block_successor(b))
       if (!b->term)
         return -1;
   }
-  for (const IrFunction *f = m->first; f; f = f->next) {
+  for (const IrFunction *f = m->first; f; f = ir_func_successor(f)) {
     fputs("function ", out);
     if (f->result != IR_VOID)
       fprintf(out, "%c ", " wllsd"[f->result]);
@@ -1356,7 +1382,7 @@ int ir_dump(const IrModule *m, FILE *out) {
     if (f->variadic)
       fprintf(out, "%s...", f->params ? ", " : "");
     fputs(") {\n", out);
-    for (const IrBlock *b = f->first; b; b = b->next)
+    for (const IrBlock *b = f->first; b; b = ir_block_successor(b))
       print_block(out, b);
     fputs("}\n", out);
   }
@@ -1366,60 +1392,76 @@ int ir_dump(const IrModule *m, FILE *out) {
 void ir_module_prune(IrModule *m, const unsigned char *keep) {
   if (!m)
     return;
-  IrFunction **fn = &m->first;
-  m->last = NULL;
-  while (*fn) {
-    IrFunction *f = *fn;
+  IrFunction *last_kept = NULL;
+  for (IrFunction *f = m->first; f;) {
+    IrFunction *next = ir_func_successor(f);
     if (keep && *keep++) {
+      if (last_kept)
+        last_kept->order_next = f->handle;
+      else
+        m->first = f;
+      f->order_next = 0;
+      last_kept = f;
       m->last = f;
-      fn = &f->next;
-      continue;
-    }
-    *fn = f->next;
-    while (f->first) {
-      IrBlock *b = f->first;
-      f->first = b->next;
-      while (b->first) {
-        IrInst *i = b->first;
-        b->first = i->next;
-        free_inst(i);
+    } else {
+      while (f->first) {
+        IrBlock *b = f->first;
+        f->first = ir_block_successor(b);
+        while (b->first) {
+          IrInst *i = b->first;
+          b->first = ir_inst_successor(i);
+          free_inst(i);
+        }
+        free(b->name);
       }
-      free(b->name);
+      ir_pool_free(f->inst_pool);
+      ir_pool_free(f->block_pool);
+      while (f->params) {
+        IrParam *p = f->params;
+        f->params = p->next;
+        free(p->name);
+        free(p);
+      }
+      ir_pool_free(f->temp_pool);
+      free(f->name);
+      ir_pool_remove(m->func_pool, f->handle);
     }
-    ir_pool_free(f->inst_pool);
-    ir_pool_free(f->block_pool);
-    while (f->params) {
-      IrParam *p = f->params;
-      f->params = p->next;
-      free(p->name);
-      free(p);
-    }
-    ir_pool_free(f->temp_pool);
-    free(f->name);
-    ir_pool_remove(m->func_pool, f->handle);
+    f = next;
   }
-  IrData **data = &m->data_first;
-  m->data_last = NULL;
+  if (!last_kept) {
+    m->first = NULL;
+    m->last = NULL;
+  }
+  IrData *last_data = NULL;
   m->data_count = 0;
-  while (*data) {
-    IrData *d = *data;
+  for (IrData *d = m->data_first; d;) {
+    IrData *next = ir_data_successor(d);
     if (keep && *keep++) {
+      if (last_data)
+        last_data->order_next = d->handle;
+      else
+        m->data_first = d;
+      d->order_next = 0;
+      last_data = d;
       m->data_last = d;
       m->data_count++;
-      data = &d->next;
-      continue;
+    } else {
+      IrDataPatch *p = d->patches;
+      while (p) {
+        IrDataPatch *next_patch = p->next;
+        free(p->symbol);
+        free(p);
+        p = next_patch;
+      }
+      free(d->name);
+      free(d->bytes);
+      ir_pool_remove(m->data_pool, d->handle);
     }
-    *data = d->next;
-    IrDataPatch *p = d->patches;
-    while (p) {
-      IrDataPatch *next = p->next;
-      free(p->symbol);
-      free(p);
-      p = next;
-    }
-    free(d->name);
-    free(d->bytes);
-    ir_pool_remove(m->data_pool, d->handle);
+    d = next;
+  }
+  if (!last_data) {
+    m->data_first = NULL;
+    m->data_last = NULL;
   }
   m->version++;
 }
@@ -1457,7 +1499,7 @@ static int value_temp_ok(IrValue v, IrFunction *f) {
 int ir_verify_function(IrFunction *f) {
   if (!f)
     return -1;
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     if (b->function != f)
       return -1;
     if (!b->first) {
@@ -1476,7 +1518,7 @@ int ir_verify_function(IrFunction *f) {
       }
     }
     /* temp ownership and phi block validity */
-    for (IrInst *i = b->first; i; i = i->next) {
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i)) {
       if (!value_temp_ok(i->dest, f) || !value_temp_ok(i->a, f) ||
           !value_temp_ok(i->b, f))
         return -1;
@@ -1512,7 +1554,7 @@ int ir_rewrite_insts(IrBlock *b, ir_inst_match_fn match, ir_inst_apply_fn apply,
     return -1;
   IrInst *i = b->first;
   while (i) {
-    IrInst *nxt = i->next;
+    IrInst *nxt = ir_inst_successor(i);
     if (match(i, data)) {
       if (apply(b, i, data) == 0)
         changed++;

@@ -120,7 +120,7 @@ struct IrData {
   int exported;
   int thread_local;
   IrDataPatch *patches;
-  IrData *next;
+  uint32_t order_next;
 };
 struct IrModule {
   struct IrPool *func_pool, *data_pool;
@@ -144,7 +144,7 @@ struct IrFunction {
   IrType result;
   int variadic;
   int exported;
-  IrFunction *next;
+  uint32_t order_next;
   IrBlock *first, *last;
   struct IrPool *temp_pool;
   struct IrPool *block_pool;
@@ -156,10 +156,10 @@ struct IrFunction {
 };
 struct IrBlock {
   uint32_t handle;
-  IrBlock *prev;
+  uint32_t order_prev;
   char *name;
   IrFunction *function;
-  IrBlock *next;
+  uint32_t order_next;
   IrInst *first, *last;
   size_t inst_count;
   IrTerm term;
@@ -174,7 +174,7 @@ struct IrInst {
   size_t nargs;
   IrPhiArg *phi;
   size_t nphi;
-  IrInst *next;
+  uint32_t order_next;
   IrValue callee_val;
   size_t named_nargs;
   int indirect;
@@ -183,7 +183,7 @@ struct IrInst {
   int mem_signed;
   uint32_t handle;
   IrBlock *block;
-  IrInst *prev;
+  uint32_t order_prev;
 };
 
 /* Pointer creators return NULL on failure. Failed value constructors return
@@ -276,11 +276,18 @@ int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no);
 int ir_materialize_phi_globals(IrModule *m);
 int ir_dump(const IrModule *m, FILE *out);
 
+/* Ordered traversal over handle-backed links. */
+IrFunction *ir_func_successor(const IrFunction *f);
+IrData *ir_data_successor(const IrData *d);
+IrBlock *ir_block_successor(const IrBlock *b);
+IrInst *ir_inst_successor(const IrInst *i);
+void ir_reorder_blocks(IrFunction *f, IrBlock **order, size_t k);
+
 /* Mutation-safe traversal macros. */
-#define IR_FOREACH_FUNCTION(m, f) for (IrFunction *(f) = (m)->first; (f); (f) = (f)->next)
-#define IR_FOREACH_BLOCK(f, b) for (IrBlock *(b) = (f)->first; (b); (b) = (b)->next)
-#define IR_FOREACH_INST(b, i) for (IrInst *(i) = (b)->first; (i); (i) = (i)->next)
-#define IR_FOREACH_INST_SAFE(b, i, nxt) for (IrInst *(i) = (b)->first, *(nxt) = (i) ? (i)->next : NULL; (i); (i) = (nxt), (nxt) = (i) ? (i)->next : NULL)
+#define IR_FOREACH_FUNCTION(m, f) for (IrFunction *(f) = (m)->first; (f); (f) = ir_func_successor(f))
+#define IR_FOREACH_BLOCK(f, b) for (IrBlock *(b) = (f)->first; (b); (b) = ir_block_successor(b))
+#define IR_FOREACH_INST(b, i) for (IrInst *(i) = (b)->first; (i); (i) = ir_inst_successor(i))
+#define IR_FOREACH_INST_SAFE(b, i, nxt) for (IrInst *(i) = (b)->first, *(nxt) = (i) ? ir_inst_successor(i) : NULL; (i); (i) = (nxt), (nxt) = (i) ? ir_inst_successor(i) : NULL)
 
 typedef int (*ir_inst_match_fn)(IrInst *inst, void *data);
 typedef int (*ir_inst_apply_fn)(IrBlock *b, IrInst *inst, void *data);

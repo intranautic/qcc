@@ -49,21 +49,21 @@ static int match_loop(Cfg *cfg, IrBlock *h, Loop *loop) {
   while (cmp && cmp->op == IR_PHI) {
     if (cmp->nphi != 2 || !incoming(cmp, latch))
       return 0;
-    cmp = cmp->next;
+    cmp = ir_inst_successor(cmp);
   }
   if (!cmp || cmp->op != IR_LT || cmp->a.type != IR_W || !constant(cmp->b))
     return 0;
-  IrInst *test = cmp->next;
-  if (test && (test->next || test->op != IR_NE || !same(test->a, cmp->dest) ||
+  IrInst *test = ir_inst_successor(cmp);
+  if (test && (ir_inst_successor(test) || test->op != IR_NE || !same(test->a, cmp->dest) ||
                !constant(test->b) || test->b.imm != 0))
     return 0;
   if (!same(h->value, h->last->dest))
     return 0;
-  for (IrInst *p = h->first; p != cmp; p = p->next)
+  for (IrInst *p = h->first; p != cmp; p = ir_inst_successor(p))
     if (same(p->dest, cmp->a))
       iv = p;
   IrInst *step = latch->first;
-  if (!iv || !step || step->next || step->op != IR_ADD ||
+  if (!iv || !step || ir_inst_successor(step) || step->op != IR_ADD ||
       !same(step->a, iv->dest) || !constant(step->b) || step->b.imm != 1 ||
       !same(*incoming(iv, latch), step->dest))
     return 0;
@@ -80,10 +80,10 @@ static int match_loop(Cfg *cfg, IrBlock *h, Loop *loop) {
  * stores through the pointer. Reject all other uses of the slot address. */
 static int stable_slot(IrFunction *f, IrValue slot) {
   int allocated = 0, initialized = 0;
-  for (IrBlock *b = f->first; b; b = b->next) {
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b)) {
     if (same(b->value, slot))
       return 0;
-    for (IrInst *i = b->first; i; i = i->next) {
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i)) {
       if (same(i->dest, slot))
         allocated = b == f->first && i->op == IR_ALLOC;
       if (same(i->a, slot) && i->op != IR_LOAD)
@@ -112,14 +112,14 @@ static int stable_slot(IrFunction *f, IrValue slot) {
 static IrInst *word_address(IrInst *base, IrValue index) {
   if (!base || base->op != IR_LOAD || base->mem_width != 8)
     return NULL;
-  IrInst *ext = base->next;
+  IrInst *ext = ir_inst_successor(base);
   if (!ext || ext->op != IR_EXT || !same(ext->a, index))
     return NULL;
-  IrInst *mul = ext->next;
+  IrInst *mul = ir_inst_successor(ext);
   if (!mul || mul->op != IR_MUL || !same(mul->a, ext->dest) ||
       !constant(mul->b) || mul->b.imm != 4)
     return NULL;
-  IrInst *addr = mul->next;
+  IrInst *addr = ir_inst_successor(mul);
   if (!addr || addr->op != IR_ADD || !same(addr->a, base->dest) ||
       !same(addr->b, mul->dest))
     return NULL;
@@ -131,7 +131,7 @@ static IrInst *word_address(IrInst *base, IrValue index) {
 static int vectorize(Loop *loop) {
   IrBlock *b = loop->body;
   IrFunction *f = b->function;
-  if (loop->header->first != loop->iv || loop->iv->next->op == IR_PHI)
+  if (loop->header->first != loop->iv || ir_inst_successor(loop->iv)->op == IR_PHI)
     return 0;
   IrInst *addr = word_address(b->first, loop->iv->dest);
   if (!addr || !stable_slot(f, b->first->a))
@@ -141,20 +141,20 @@ static int vectorize(Loop *loop) {
       !same(store->b, addr->dest))
     return 0;
 
-  IrInst *load = addr->next, *op = NULL;
+  IrInst *load = ir_inst_successor(addr), *op = NULL;
   IrValue word = store->a;
   if (load != store) {
     if (same(load->a, b->first->a)) {
       addr = word_address(load, loop->iv->dest);
-      if (!addr || !addr->next || addr->next == store)
+      if (!addr || !ir_inst_successor(addr) || ir_inst_successor(addr) == store)
         return 0;
-      load = addr->next;
+      load = ir_inst_successor(addr);
     }
     if (load->op != IR_LOAD || load->mem_width != 4 ||
         !same(load->a, addr->dest))
       return 0;
-    op = load->next;
-    if (op->next != store || !same(op->dest, store->a) ||
+    op = ir_inst_successor(load);
+    if (ir_inst_successor(op) != store || !same(op->dest, store->a) ||
         !same(op->a, load->dest) ||
         (op->op != IR_AND && op->op != IR_OR && op->op != IR_XOR))
       return 0;
@@ -218,7 +218,7 @@ static int unroll(Loop *loop) {
   int cost = 0;
   if (!body->first)
     return 0;
-  for (IrInst *i = body->first; i; i = i->next) {
+  for (IrInst *i = body->first; i; i = ir_inst_successor(i)) {
     if (++cost > 12 ||
         (i->op > IR_TRUNC && i->op != IR_LOAD && i->op != IR_STORE))
       return 0;
@@ -228,13 +228,13 @@ static int unroll(Loop *loop) {
     return -1;
   IrBlock extra = {.function = f};
   int status = 0;
-  for (IrInst *p = loop->header->first; p->op == IR_PHI; p = p->next) {
+  for (IrInst *p = loop->header->first; p->op == IR_PHI; p = ir_inst_successor(p)) {
     if (p == loop->iv)
       continue;
     IrValue next = *incoming(p, loop->latch);
     IrInst *def = body->first;
     while (def && !same(def->dest, next))
-      def = def->next;
+      def = ir_inst_successor(def);
     if (!def)
       goto done;
     map[ir_temp_id(p->dest.temp)] = next;
@@ -245,14 +245,14 @@ static int unroll(Loop *loop) {
   if (ir_append(&extra, IR_ADD, second, loop->iv->dest, ir_imm(IR_W, 1)))
     goto done;
   map[ir_temp_id(loop->iv->dest.temp)] = second;
-  for (IrInst *i = body->first; i; i = i->next)
+  for (IrInst *i = body->first; i; i = ir_inst_successor(i))
     if (duplicate_inst(&extra, i, map))
       goto done;
 
   /* Commit after all allocations succeed. The original edge and block
    * identities stay valid, including for PHIs in the exit block. */
   ir_splice_insts(body, &extra);
-  for (IrInst *p = loop->header->first; p->op == IR_PHI; p = p->next) {
+  for (IrInst *p = loop->header->first; p->op == IR_PHI; p = ir_inst_successor(p)) {
     IrValue *back = incoming(p, loop->latch);
     *back = remap(*back, map);
   }
@@ -274,7 +274,7 @@ static int transform_function(IrFunction *f, int (*transform)(Loop *)) {
   if (cfg_create(f, &cfg))
     return -1;
   int changed = 0;
-  for (IrBlock *h = f->first; h; h = h->next) {
+  for (IrBlock *h = f->first; h; h = ir_block_successor(h)) {
     Loop loop;
     if (match_loop(cfg, h, &loop)) {
       int r = transform(&loop);
