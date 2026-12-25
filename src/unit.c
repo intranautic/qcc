@@ -197,6 +197,18 @@ int unit_lower(Unit *unit) {
     ir_module_destroy(module);
     return 1;
   }
+  if (unit->config.cff) {
+    if (opt_pass_cff(module) < 0) {
+      source_error(unit->source, 1, 1, "control-flow flattening failed");
+      ir_module_destroy(module);
+      return 1;
+    }
+    if (cfg_build(module) != 0 || ssa_verify(module) != 0) {
+      source_error(unit->source, 1, 1, "IR verification failed after CFF");
+      ir_module_destroy(module);
+      return 1;
+    }
+  }
   for (IrFunction *f = module->first; f; f = ir_func_successor(f))
     if (cfg_sort_blocks(f) != 0)
       break;

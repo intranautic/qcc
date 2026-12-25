@@ -1350,3 +1350,226 @@ int opt_pass_global_dce_func(PassContext *ctx, IrFunction *f) {
   /* Module-level pass; per-function work is a no-op. */
   return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* Control-flow flattening (example transformation pass).              */
+/* ------------------------------------------------------------------ */
+
+static int cff_case_of(IrBlock **orig, size_t n, IrBlock *b) {
+  for (size_t i = 0; i < n; i++)
+    if (orig[i] == b)
+      return (int)i;
+  return -1;
+}
+
+int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
+  if (!ctx || !f || !f->first)
+    return -1;
+
+  size_t nblocks = 0;
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
+    nblocks++;
+  if (nblocks <= 1)
+    return 0;
+
+  /* Conservative: bail on any phi (phi demotion is future work). */
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
+    for (IrInst *i = b->first; i; i = ir_inst_successor(i))
+      if (i->op == IR_PHI)
+        return 0;
+
+  IrTxn *txn = ir_txn_begin(f);
+  if (!txn)
+    return -1;
+
+  IrBlock **orig = qcc_calloc_array(nblocks, sizeof(*orig));
+  IrBlock **cmps = (nblocks > 1)
+                       ? qcc_calloc_array(nblocks - 1, sizeof(*cmps))
+                       : NULL;
+  if (!orig || (nblocks > 1 && !cmps)) {
+    free(orig);
+    free(cmps);
+    ir_txn_rollback(txn);
+    ir_txn_free(txn);
+    return -1;
+  }
+  size_t ni = 0;
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
+    orig[ni++] = b;
+
+  IrBlock *entry = orig[0];
+
+  /* Create case0 holding entry's original content. */
+  IrBlock *case0 = ir_block(f, "cff.0");
+  if (!case0)
+    goto fail;
+  IrTerm entry_term = entry->term;
+  IrValue entry_value = entry->value;
+  IrBlock *entry_target = entry->target;
+  IrBlock *entry_otherwise = entry->otherwise;
+  ir_splice_insts(case0, entry);
+  ir_open_block(entry);
+  case0->term = entry_term;
+  case0->value = entry_value;
+  case0->target = entry_target;
+  case0->otherwise = entry_otherwise;
+  orig[0] = case0;
+
+  IrBlock *loopEnd = ir_block(f, "cff.loopend");
+  if (!loopEnd)
+    goto fail;
+
+  for (size_t k = 0; k < nblocks - 1; k++) {
+    char name[32];
+    snprintf(name, sizeof(name), "cff.cmp%zu", k + 1);
+    cmps[k] = ir_block(f, name);
+    if (!cmps[k])
+      goto fail;
+  }
+
+  IrBlock *dispatcher = ir_block(f, "cff.dispatch");
+  if (!dispatcher)
+    goto fail;
+
+  IrValue sv = ir_temp(f, IR_PTR);
+  if (!sv.temp)
+    goto fail;
+
+  /* Dispatcher: load sv, compare to 0, jnz -> case0 or first cmp. */
+  {
+    IrValue t = ir_temp(f, IR_W);
+    IrValue c = ir_temp(f, IR_W);
+    if (!t.temp || !c.temp)
+      goto fail;
+    if (ir_load(dispatcher, t, sv) != 0)
+      goto fail;
+    if (ir_append(dispatcher, IR_EQ, c, t, ir_imm(IR_W, 0)) != 0)
+      goto fail;
+    IrBlock *nextCmp = (nblocks > 1) ? cmps[0] : loopEnd;
+    if (ir_jnz(dispatcher, c, orig[0], nextCmp) != 0)
+      goto fail;
+  }
+
+  /* cmp blocks for original blocks 1..N-1. */
+  for (size_t k = 1; k < nblocks; k++) {
+    IrBlock *cb = cmps[k - 1];
+    IrValue t = ir_temp(f, IR_W);
+    IrValue c = ir_temp(f, IR_W);
+    if (!t.temp || !c.temp)
+      goto fail;
+    if (ir_load(cb, t, sv) != 0)
+      goto fail;
+    if (ir_append(cb, IR_EQ, c, t, ir_imm(IR_W, (int64_t)k)) != 0)
+      goto fail;
+    IrBlock *nextCmp = (k + 1 < nblocks) ? cmps[k] : loopEnd;
+    if (ir_jnz(cb, c, orig[k], nextCmp) != 0)
+      goto fail;
+  }
+
+  if (ir_jmp(loopEnd, dispatcher) != 0)
+    goto fail;
+
+  /* Prologue (entry): alloc sv, store 0, jmp dispatcher. */
+  if (ir_alloc(entry, sv, 4) != 0)
+    goto fail;
+  if (ir_store(entry, ir_imm(IR_W, 0), sv) != 0)
+    goto fail;
+  if (ir_jmp(entry, dispatcher) != 0)
+    goto fail;
+
+  /* Rewrite each original block's terminator. */
+  for (size_t i = 0; i < nblocks; i++) {
+    IrBlock *b = orig[i];
+    if (b->term == IR_RET)
+      continue;
+    if (b->term == IR_JMP) {
+      IrBlock *succ = b->target;
+      int succCase = cff_case_of(orig, nblocks, succ);
+      if (succCase < 0)
+        goto fail;
+      ir_open_block(b);
+      if (ir_store(b, ir_imm(IR_W, succCase), sv) != 0)
+        goto fail;
+      if (ir_jmp(b, loopEnd) != 0)
+        goto fail;
+    } else if (b->term == IR_JNZ) {
+      IrValue cond = b->value;
+      IrBlock *yes = b->target;
+      IrBlock *no = b->otherwise;
+      int yesCase = cff_case_of(orig, nblocks, yes);
+      int noCase = cff_case_of(orig, nblocks, no);
+      if (yesCase < 0 || noCase < 0)
+        goto fail;
+      ir_open_block(b);
+      char yn[32], nn[32];
+      snprintf(yn, sizeof(yn), "cff.yes%zu", i);
+      snprintf(nn, sizeof(nn), "cff.no%zu", i);
+      IrBlock *bYes = ir_block(f, yn);
+      IrBlock *bNo = ir_block(f, nn);
+      if (!bYes || !bNo)
+        goto fail;
+      if (ir_store(bYes, ir_imm(IR_W, yesCase), sv) != 0)
+        goto fail;
+      if (ir_jmp(bYes, loopEnd) != 0)
+        goto fail;
+      if (ir_store(bNo, ir_imm(IR_W, noCase), sv) != 0)
+        goto fail;
+      if (ir_jmp(bNo, loopEnd) != 0)
+        goto fail;
+      if (ir_jnz(b, cond, bYes, bNo) != 0)
+        goto fail;
+    } else {
+      goto fail;
+    }
+  }
+
+  f->version++;
+  ir_txn_set_changed(txn, 1);
+  if (ir_txn_commit(txn) != 0) {
+    ir_txn_free(txn);
+    free(orig);
+    free(cmps);
+    return -1;
+  }
+  ir_txn_free(txn);
+  free(orig);
+  free(cmps);
+
+  pass_context_set_changed(ctx, 1);
+  IR_TRACE(ctx, "cff: flattened %s (%zu blocks)", f->name, nblocks);
+  return 1;
+
+fail:
+  ir_txn_rollback(txn);
+  ir_txn_free(txn);
+  free(orig);
+  free(cmps);
+  return -1;
+}
+
+int opt_pass_cff(IrModule *m) {
+  if (!m)
+    return -1;
+  PassContext *ctx = pass_context_new(m);
+  if (!ctx)
+    return -1;
+  int any_changed = 0;
+  IR_FOREACH_FUNCTION(m, f) {
+    pass_context_set_function(ctx, f);
+    int r = opt_pass_cff_func(ctx, f);
+    if (r < 0) {
+      pass_context_free(ctx);
+      return -1;
+    }
+    if (r > 0)
+      any_changed = 1;
+  }
+  pass_context_free(ctx);
+  return any_changed;
+}
+
+int opt_register_cff(Optreg *r) {
+  if (!r)
+    return -1;
+  return opt_registry_add_func(r, "cff", opt_pass_cff_func);
+}

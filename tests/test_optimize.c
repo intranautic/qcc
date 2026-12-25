@@ -1194,8 +1194,52 @@ static void test_analysis_registry(void) {
 }
 
 
+static void test_cff(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "cfftest", IR_W);
+  IrBlock *entry = ir_block(f, "entry"), *t = ir_block(f, "t");
+  IrBlock *d = ir_block(f, "d");
+  IrValue x;
+  assert(ir_param(f, "x", IR_W, &x) == 0);
+  assert(ir_jnz(entry, x, t, d) == 0);
+  assert(ir_ret(t, ir_imm(IR_W, 10)) == 0);
+  assert(ir_ret(d, ir_imm(IR_W, 20)) == 0);
+  assert(ssa_verify(m) == 0);
+
+  Optreg r;
+  assert(opt_registry_init(&r) == 0);
+  assert(opt_register_cff(&r) == 0);
+  assert(opt_registry_run_pass(&r, m, "cff") == 0); /* registry normalizes to 0 */
+  /* The func returned 1 (changed); registry_run_pass returns 0 on success. */
+  /* Verify structural result. */
+  assert(ir_verify_function(f) == 0);
+
+  /* There must be a dispatcher block. */
+  int has_dispatch = 0;
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
+    if (b->name && !strcmp(b->name, "cff.dispatch"))
+      has_dispatch = 1;
+  assert(has_dispatch);
+
+  /* Block count grew. */
+  size_t n = 0;
+  for (IrBlock *b = f->first; b; b = ir_block_successor(b))
+    n++;
+  assert(n > 3);
+
+  /* CFG builds. */
+  assert(cfg_build(m) == 0);
+
+  /* Dump for manual inspection. */
+  /* (no-op) */
+
+  opt_registry_release(&r);
+  ir_module_destroy(m);
+}
+
 int main(void) {
   test_pass_scratch_cleanup();
+  test_cff();
   test_float_immediate_folds();
   test_rewrite_sweeps();
   test_fold_jnz_phi_pred();

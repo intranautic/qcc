@@ -86,5 +86,8 @@ int opt_pass_mem2reg_func(PassContext *ctx, IrFunction *f);
 int opt_pass_global_dce_func(PassContext *ctx, IrFunction *f);
 int opt_pass_loop_vectorize_func(PassContext *ctx, IrFunction *f);
 int opt_pass_loop_unroll_func(PassContext *ctx, IrFunction *f);
+int opt_pass_cff(IrModule *module);
+int opt_pass_cff_func(PassContext *ctx, IrFunction *f);
+int opt_register_cff(Optreg *r);
 
 #endif /* OPTIMIZE_H_ */
