@@ -104,6 +104,26 @@ int main(void) {
   assert(source_phys_end(source, source->logical_size) == source->size);
   source_destroy(source);
 
+  source = source_create_memory("lines.c", "a\r\nb\rc\nd", 8);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(source->line_count == 4);
+  source_position(source, 3, &line, &column);
+  assert(line == 2 && column == 1);
+  source_position(source, 5, &line, &column);
+  assert(line == 3 && column == 1);
+  source_position(source, 7, &line, &column);
+  assert(line == 4 && column == 1);
+  source_destroy(source);
+
+  source = source_create_memory("oneline.c", "abc", 3);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(source->line_count == 1);
+  source_position(source, 2, &line, &column);
+  assert(line == 1 && column == 3);
+  source_destroy(source);
+
   source = source_create_memory("empty.c", "", 0);
   assert(source != NULL);
   assert(source_translate(source) == 0);

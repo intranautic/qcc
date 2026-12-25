@@ -191,27 +191,44 @@ static char source_trigraph(char c) {
 /* index the physical line starts so offsets map back to line/column */
 static int source_index_lines(Source *source) {
   size_t n = source->size;
-  size_t *starts = malloc((n + 2) * sizeof(size_t));
-  if (!starts)
-    return -1;
 
-  size_t count = 0;
-  starts[count++] = 0;
+  /* pass 1: count terminators, CRLF and lone CR each count once */
+  size_t count = 1;
   for (size_t i = 0; i < n;) {
     char c = source->contents[i];
     if (c == '\r') {
       i += (i + 1 < n && source->contents[i + 1] == '\n') ? 2 : 1;
-      starts[count++] = i;
+      count++;
     } else if (c == '\n') {
       i += 1;
-      starts[count++] = i;
+      count++;
+    } else {
+      i += 1;
+    }
+  }
+
+  /* pass 2: fill exactly count entries */
+  size_t *starts = malloc(count * sizeof(size_t));
+  if (!starts)
+    return -1;
+
+  size_t used = 0;
+  starts[used++] = 0;
+  for (size_t i = 0; i < n;) {
+    char c = source->contents[i];
+    if (c == '\r') {
+      i += (i + 1 < n && source->contents[i + 1] == '\n') ? 2 : 1;
+      starts[used++] = i;
+    } else if (c == '\n') {
+      i += 1;
+      starts[used++] = i;
     } else {
       i += 1;
     }
   }
 
   source->line_starts = starts;
-  source->line_count = count;
+  source->line_count = used;
   return 0;
 }
 
