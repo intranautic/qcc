@@ -301,9 +301,40 @@ size_t *ctx_idom(PassContext *ctx) {
   return idom;
 }
 
-void *ctx_ssa(PassContext *ctx) {
-  (void)ctx;
-  return NULL;
+const SsaView *ctx_ssa(PassContext *ctx) {
+  AnalysisCache *c;
+  Analysis *e;
+  IrFunction *f;
+  uint64_t ver;
+  SsaView *view = NULL;
+
+  if (!ctx || !ctx->function)
+    return NULL;
+  c = ctx_cache(ctx);
+  if (!c)
+    return NULL;
+  f = ctx->function;
+  ver = f->version;
+  if (c->function != f || c->version != ver)
+    cache_reset(c);
+  c->function = f;
+  c->version = ver;
+
+  e = cache_find(c, "ssa");
+  if (e && e->version == ver && e->data)
+    return (const SsaView *)e->data;
+  if (!e)
+    e = cache_add(c, "ssa");
+  if (!e)
+    return NULL;
+  if (ssa_analyze(f, &view) != 0)
+    return NULL;
+  if (e->data && e->destroy)
+    e->destroy(e->data);
+  e->data = view;
+  e->version = ver;
+  e->destroy = (void (*)(void *))ssa_view_free;
+  return view;
 }
 
 void *ctx_liveness(PassContext *ctx) {

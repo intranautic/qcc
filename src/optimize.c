@@ -552,7 +552,6 @@ int opt_pass_constfold(IrModule *m) {
       pass_context_set_function(ctx, f);
       int r = opt_pass_constfold_func(ctx, f);
       if (r < 0) {
-        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
@@ -560,7 +559,6 @@ int opt_pass_constfold(IrModule *m) {
         changed = 1;
     }
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return 0;
 }
@@ -647,7 +645,6 @@ int opt_pass_instcombine(IrModule *m) {
       pass_context_set_function(ctx, f);
       int r = opt_pass_instcombine_func(ctx, f);
       if (r < 0) {
-        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
@@ -655,7 +652,6 @@ int opt_pass_instcombine(IrModule *m) {
         changed = 1;
     }
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return 0;
 }
@@ -694,7 +690,6 @@ int opt_pass_copyprop(IrModule *m) {
       pass_context_set_function(ctx, f);
       int r = opt_pass_copyprop_func(ctx, f);
       if (r < 0) {
-        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
@@ -702,7 +697,6 @@ int opt_pass_copyprop(IrModule *m) {
         changed = 1;
     }
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return 0;
 }
@@ -814,7 +808,6 @@ int opt_pass_dce(IrModule *m) {
       pass_context_set_function(ctx, f);
       int r = opt_pass_dce_func(ctx, f);
       if (r < 0) {
-        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
@@ -822,7 +815,6 @@ int opt_pass_dce(IrModule *m) {
         changed = 1;
     }
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return 0;
 }
@@ -1060,7 +1052,6 @@ int opt_pass_cfg_simplify(IrModule *m) {
       pass_context_set_function(ctx, f);
       int r = opt_pass_cfg_simplify_func(ctx, f);
       if (r < 0) {
-        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
@@ -1068,7 +1059,6 @@ int opt_pass_cfg_simplify(IrModule *m) {
         changed = 1;
     }
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return 0;
 }
@@ -1161,7 +1151,7 @@ static void scan_slot(MemSlot *s, IrFunction *f) {
   }
 }
 
-static int mem2reg_function(IrFunction *f) {
+static int mem2reg_function(PassContext *ctx, IrFunction *f) {
   size_t nslots = 0, nlist = 0, i = 0;
   MemSlot *slots = NULL;
   SsaSlot *list = NULL;
@@ -1201,8 +1191,11 @@ static int mem2reg_function(IrFunction *f) {
       nlist++;
     }
   }
-  if (nlist && ssa_construct_function(f, list, nlist) != 0)
-    goto done;
+  if (nlist) {
+    const SsaView *view = ctx_ssa(ctx);
+    if (!view || ssa_promote(f, view, list, nlist) != 0)
+      goto done;
+  }
   rc = (nlist > 0) ? 1 : 0;
 
 done:
@@ -1214,7 +1207,7 @@ done:
 int opt_pass_mem2reg_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f)
     return -1;
-  int r = mem2reg_function(f);
+  int r = mem2reg_function(ctx, f);
   if (r < 0)
     return -1;
   int changed = 0;
@@ -1236,7 +1229,6 @@ int opt_pass_mem2reg(IrModule *m) {
       pass_context_set_function(ctx, f);
       int r = opt_pass_mem2reg_func(ctx, f);
       if (r < 0) {
-        analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
         pass_context_free(ctx);
         return -1;
       }
@@ -1244,7 +1236,6 @@ int opt_pass_mem2reg(IrModule *m) {
         changed = 1;
     }
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return 0;
 }

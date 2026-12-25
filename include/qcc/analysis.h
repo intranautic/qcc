@@ -4,6 +4,7 @@
 #include "qcc/cfg.h"
 #include "qcc/llir.h"
 #include "qcc/optimize.h"
+#include "qcc/ssa.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -33,7 +34,9 @@ void analysis_set_destroy(Analysis *a, void (*destroy)(void *));
 
 Cfg *ctx_cfg(PassContext *ctx);
 size_t *ctx_idom(PassContext *ctx);
-void *ctx_ssa(PassContext *ctx);
+/* Immutable SSA analysis view, cached by (function, version) like ctx_cfg.
+ * Returns NULL when there is no current function or analysis fails. */
+const SsaView *ctx_ssa(PassContext *ctx);
 void *ctx_liveness(PassContext *ctx);
 
 #endif /* QCC_ANALYSIS_H_ */

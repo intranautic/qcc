@@ -335,14 +335,12 @@ int opt_pass_loop_vectorize(IrModule *m) {
     pass_context_set_function(ctx, f);
     int r = opt_pass_loop_vectorize_func(ctx, f);
     if (r < 0) {
-      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
       pass_context_free(ctx);
       return -1;
     }
     if (r > 0)
       made_change = 1;
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return made_change ? 1 : 0;
 }
@@ -356,14 +354,12 @@ int opt_pass_loop_unroll(IrModule *m) {
     pass_context_set_function(ctx, f);
     int r = opt_pass_loop_unroll_func(ctx, f);
     if (r < 0) {
-      analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
       pass_context_free(ctx);
       return -1;
     }
     if (r > 0)
       made_change = 1;
   }
-  analysis_cache_free((AnalysisCache *)pass_context_analyses(ctx));
   pass_context_free(ctx);
   return made_change ? 1 : 0;
 }

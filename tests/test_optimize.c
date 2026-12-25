@@ -5,6 +5,7 @@
 #include "qcc/regalloc.h"
 #include "qcc/ir_emit.h"
 #include "qcc/ssa.h"
+#include "qcc/analysis.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -878,7 +879,7 @@ static void test_regalloc_pass_and_emitter(void) {
   ir_module_destroy(m);
 }
 
-static void test_ssa_construct_refuses_unreachable(void) {
+static void test_ssa_promote_refuses_unreachable(void) {
   IrModule *m = ir_module_new();
   IrFunction *f = ir_function(m, "cold", IR_W);
   IrBlock *entry = ir_block(f, "entry");
@@ -898,9 +899,131 @@ static void test_ssa_construct_refuses_unreachable(void) {
   assert(alloc && alloc->op == IR_ALLOC);
   promote.alloc = alloc;
   promote.type = IR_W;
-  assert(ssa_construct_function(f, &promote, 1) == 0);
+  {
+    SsaView *view = NULL;
+    assert(ssa_analyze(f, &view) == 0 && view);
+    assert(ssa_promote(f, view, &promote, 1) == 0);
+    ssa_view_free(view);
+  }
   assert(entry->first == alloc);
   ir_module_destroy(m);
+}
+
+static void test_ssa_view_analysis(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "ssaview", IR_W);
+  IrBlock *entry = ir_block(f, "entry"), *thenb = ir_block(f, "then");
+  IrBlock *join = ir_block(f, "join");
+  IrValue cond, t1 = ir_temp(f, IR_W), t2 = ir_temp(f, IR_W);
+  IrValue pv = ir_temp(f, IR_W);
+  IrInst *phi;
+  IrPhiArg args[2];
+  SsaView *v = NULL;
+  const SsaDef *def;
+  const SsaView *cv1, *cv2;
+  PassContext *ctx;
+  uint64_t ver;
+  size_t join_idx, entry_idx;
+
+  assert(ir_param(f, "x", IR_W, &cond) == 0);
+  assert(ir_append(entry, IR_ADD, t1, cond, ir_imm(IR_W, 1)) == 0);
+  assert(ir_jnz(entry, t1, thenb, join) == 0);
+  assert(ir_neg(thenb, t2, t1) == 0);
+  assert(ir_jmp(thenb, join) == 0);
+  args[0].block = entry;
+  args[0].value = ir_imm(IR_W, 2);
+  args[1].block = thenb;
+  args[1].value = t2;
+  assert(ir_phi(join, pv, 2, args) == 0);
+  assert(ir_ret(join, pv) == 0);
+  assert(ssa_verify(m) == 0);
+
+  /* ssa_analyze is a pure, immutable analysis: it must not mutate the IR. */
+  ver = f->version;
+  assert(ssa_analyze(NULL, &v) < 0);
+  assert(ssa_analyze(f, NULL) < 0);
+  assert(ssa_analyze(f, &v) == 0 && v);
+  assert(f->version == ver);
+  assert(ssa_view_function(v) == f && ssa_view_version(v) == ver);
+  assert(ssa_view_cfg(v) && ssa_view_idom(v));
+  assert(ssa_view_temp_limit(v) == ir_temp_id_limit(f));
+
+  def = ssa_view_def(v, ir_temp_id(cond.temp));
+  assert(def && def->is_param && def->block == entry && !def->inst &&
+         def->def_count == 1);
+  def = ssa_view_def(v, ir_temp_id(t1.temp));
+  assert(def && !def->is_param && def->block == entry && def->inst &&
+         def->inst->op == IR_ADD && def->order == 0 && def->def_count == 1);
+  def = ssa_view_def(v, ir_temp_id(t2.temp));
+  assert(def && def->block == thenb && def->inst && def->inst->op == IR_NEG);
+  def = ssa_view_def(v, ir_temp_id(pv.temp));
+  assert(def && def->block == join && def->inst && def->inst->op == IR_PHI);
+  assert(!ssa_view_def(v, (size_t)-1));
+
+  /* t1 is used by the neg in thenb and by entry's jnz terminator. */
+  assert(ssa_view_use_count(v, ir_temp_id(t1.temp)) == 2);
+  assert(ssa_view_use_count(v, ir_temp_id(cond.temp)) == 1);
+  assert(ssa_view_use_count(v, ir_temp_id(t2.temp)) == 1);
+  {
+    const SsaUse *use = ssa_view_use(v, ir_temp_id(t2.temp), 0);
+    assert(use && use->is_phi && use->pred == thenb && use->block == join);
+  }
+  assert(ssa_view_use_count(v, ir_temp_id(pv.temp)) == 1);
+  assert(!ssa_view_use(v, ir_temp_id(pv.temp), 7));
+
+  /* Phi placement: exactly one phi, in join. */
+  assert(ssa_view_phi_count(v, join) == 1);
+  phi = ssa_view_phi(v, join, 0);
+  assert(phi && phi->op == IR_PHI && phi->dest.temp == pv.temp);
+  assert(ssa_view_phi_count(v, entry) == 0 && !ssa_view_phi(v, entry, 0));
+
+  /* Dominance: entry dominates join. */
+  join_idx = cfg_node_index(ssa_view_cfg(v), join);
+  entry_idx = cfg_node_index(ssa_view_cfg(v), entry);
+  assert(join_idx != (size_t)-1 && entry_idx != (size_t)-1);
+  assert(ssa_view_idom(v)[join_idx] == entry_idx);
+  assert(ssa_view_idom(v)[entry_idx] == entry_idx);
+  ssa_view_free(v);
+  v = NULL;
+
+  /* ctx_ssa caches by (function, version) and invalidates on mutation. */
+  assert(ctx_ssa(NULL) == NULL);
+  ctx = pass_context_new(m);
+  assert(ctx && ctx_ssa(ctx) == NULL);
+  pass_context_set_function(ctx, f);
+  cv1 = ctx_ssa(ctx);
+  assert(cv1 && ssa_view_function(cv1) == f);
+  assert(ctx_ssa(ctx) == cv1);
+  ver = ssa_view_version(cv1);
+  {
+    IrBlock *extra = ir_block(f, "extra");
+    assert(extra && ir_ret(extra, ir_imm(IR_W, 0)) == 0);
+  }
+  cv2 = ctx_ssa(ctx);
+  /* The stale view was freed and recomputed at the new version (its address
+   * may be reused, so compare versions, not pointers). */
+  assert(cv2 && ssa_view_version(cv2) > ver &&
+         ssa_view_version(cv2) == f->version);
+  pass_context_free(ctx);
+  ir_module_destroy(m);
+
+  /* A multiply-defined temp is recorded with def_count > 1 (first def kept). */
+  {
+    IrModule *m2 = ir_module_new();
+    IrFunction *f2 = ir_function(m2, "redef", IR_W);
+    IrBlock *e2 = ir_block(f2, "entry");
+    IrValue t = ir_temp(f2, IR_W);
+    IrInst *first;
+    assert(ir_neg(e2, t, ir_imm(IR_W, 1)) == 0);
+    first = e2->first;
+    assert(ir_neg(e2, t, t) == 0);
+    assert(ir_ret(e2, t) == 0);
+    assert(ssa_analyze(f2, &v) == 0 && v);
+    def = ssa_view_def(v, ir_temp_id(t.temp));
+    assert(def && def->def_count == 2 && def->inst == first);
+    ssa_view_free(v);
+    ir_module_destroy(m2);
+  }
 }
 
 static void test_fold_jnz_phi_pred(void) {
@@ -1025,7 +1148,8 @@ int main(void) {
   test_cfg_simplify();
   test_mem2reg();
   test_mem2reg_escape();
-  test_ssa_construct_refuses_unreachable();
+  test_ssa_promote_refuses_unreachable();
+  test_ssa_view_analysis();
   test_ssa_dominance();
   test_mutation_helpers();
   test_cfg_queries_and_critical_edges();

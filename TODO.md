@@ -255,10 +255,10 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 - [x] **Traversal:** `test_pool_erase_iteration` erases the first, consecutive middle and final instructions during traversal and verifies every original node is visited once with stable survivor order. Builders, passes, analyses, emitters and tests use `ir_*_successor` accessors and `ir_reorder_blocks`; migrated node links in `include/qcc/llir.h` are now owner-local order handles.
 
 ### Phase 6 — SSA as immutable analysis
-- [ ] Refactor ssa_construct_function into ssa_analyze returning immutable SsaView.
-- [ ] Add ctx_ssa(ctx) lazy getter with version-based caching.
-- [ ] Update passes to use ctx_ssa instead of direct SSA mutation.
-- [ ] make check.
+- [x] Refactor ssa_construct_function into ssa_analyze returning immutable SsaView. `ssa_analyze` derives defs (with def counts), uses, CFG/dominators, dominance frontier and phi placement without mutating the IR; the mutating promotion engine remains as `ssa_promote`, driven by a precomputed view.
+- [x] Add ctx_ssa(ctx) lazy getter with version-based caching, mirroring ctx_cfg: cached by (function, version), freed and recomputed lazily after base-IR mutation.
+- [x] Update passes to use ctx_ssa instead of direct SSA mutation: mem2reg obtains the view via ctx_ssa and promotes through ssa_promote over the borrowed view; ssa_construct_function is removed. Module wrappers no longer pre-free the analysis cache that pass_context_free owns.
+- [x] make check. `test_ssa_view_analysis` covers view immutability, def/use/phi/dominance queries, multiply-defined temps, and ctx_ssa caching/invalidation on mutation.
 
 ### Phase 7 — Global transaction (if decided)
 - [ ] Lift redo-log to module scope.
