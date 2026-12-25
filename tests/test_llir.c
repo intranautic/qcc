@@ -2,6 +2,29 @@
 #include "qcc/txn.h"
 #include <assert.h>
 
+static void test_block_pool_order(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "blocks", IR_VOID);
+  IrBlock *entry = ir_block(f, "entry"), *end = ir_block(f, "end");
+  IrBlockH a = ir_block_first(f), z = ir_block_handle(f, end);
+  IrBlock *mid = ir_block_insert_after(f, entry, "middle");
+  IrBlockH h = ir_block_handle(f, mid);
+  assert(h && ir_block_from_handle(f, z) == end);
+  assert(ir_block_next(f, a) == h && ir_block_next(f, h) == z);
+  IrTxn *txn = ir_txn_begin(f);
+  assert(txn && ir_block_remove(f, mid) == 0);
+  assert(!ir_block_from_handle(f, h) && ir_block_next(f, a) == z);
+  IrBlockH transient = ir_block_handle(f, ir_block(f, "extra"));
+  assert(ir_txn_rollback(txn) == 0);
+  ir_txn_free(txn);
+  assert(ir_block_count(f) == 3);
+  assert(ir_block_next(f, a) == h && ir_block_next(f, h) == z);
+  assert(ir_block(f, "extra") && !ir_block_from_handle(f, transient));
+  assert(ir_block_remove(f, ir_block_from_handle(f, h)) == 0);
+  assert(ir_block_next(f, a) == z);
+  ir_module_destroy(m);
+}
+
 static void test_scratch(void) {
   IrModule *m = ir_module_new();
   IrFunction *f = ir_function(m, "scratch", IR_W);
@@ -91,6 +114,7 @@ static void test_temp_pool_growth(void) {
 }
 
 int main(void) {
+  test_block_pool_order();
   test_temp_pool_growth();
   test_scratch();
   test_scratch_transaction();

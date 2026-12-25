@@ -21,15 +21,8 @@ static IrValue map_value(IrValue v, IrFunction *dst) {
   return v;
 }
 
-static IrBlock *find_block(IrBlock *b, IrBlock **old_blocks, IrBlock **new_blocks,
-                           size_t nblk) {
-  if (!b)
-    return NULL;
-  for (size_t i = 0; i < nblk; i++) {
-    if (old_blocks[i] == b)
-      return new_blocks[i];
-  }
-  return NULL;
+static IrBlock *find_block(IrBlock *b, IrFunction *dst) {
+  return b ? ir_pool_get(dst->block_pool, b->handle) : NULL;
 }
 
 static void free_function_contents(IrFunction *f) {
@@ -48,9 +41,10 @@ static void free_function_contents(IrFunction *f) {
       in = ni;
     }
     free(b->name);
-    free(b);
     b = nb;
   }
+  ir_pool_free(f->block_pool);
+  f->block_pool = NULL;
   f->first = NULL;
   f->last = NULL;
 
@@ -71,12 +65,17 @@ static void free_function_contents(IrFunction *f) {
   f->name = NULL;
 }
 
+static int reserve_snapshot(IrPool **pool, size_t size, const IrPool *src,
+                            const IrPool *dst) {
+  uint32_t a = ir_pool_limit(src), b = ir_pool_limit(dst);
+  return (!a && !b) || ir_pool_reserve_ids(pool, size, a > b ? a : b);
+}
+
 static int copy_function(IrFunction *dst, const IrFunction *src) {
   IrPool *temps = NULL;
-  uint32_t high = ir_pool_limit(dst->temp_pool);
-  if (ir_pool_limit(src->temp_pool) > high)
-    high = ir_pool_limit(src->temp_pool);
-  if (high && !ir_pool_reserve_ids(&temps, sizeof(IrTemp), high))
+  IrPool *blocks = NULL;
+  if (!reserve_snapshot(&temps, sizeof(IrTemp), src->temp_pool, dst->temp_pool) ||
+      !reserve_snapshot(&blocks, sizeof(IrBlock), src->block_pool, dst->block_pool))
     goto fail;
   for (size_t i = 0; i < ir_temp_count(src); ++i) {
     const IrTemp *t = ir_pool_at(src->temp_pool, i);
@@ -86,7 +85,11 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
     *copy = *t;
     copy->owner = dst;
   }
+  for (const IrBlock *b = src->first; b; b = b->next)
+    if (!ir_pool_restore(&blocks, sizeof(*b), b->handle))
+      goto fail;
   free_function_contents(dst);
+  dst->block_pool = blocks;
 
   dst->name = src->name ? strdup(src->name) : NULL;
   dst->result = src->result;
@@ -115,43 +118,21 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
   dst->last_param = last_param;
 
   /* blocks */
-  size_t nblk = 0;
-  for (const IrBlock *b = src->first; b; b = b->next)
-    nblk++;
-  IrBlock **old_blocks = nblk ? calloc(nblk, sizeof(*old_blocks)) : NULL;
-  IrBlock **new_blocks = nblk ? calloc(nblk, sizeof(*new_blocks)) : NULL;
-  size_t bi = 0;
   for (const IrBlock *b = src->first; b; b = b->next) {
-    old_blocks[bi] = (IrBlock *)b;
-    new_blocks[bi] = calloc(1, sizeof(*new_blocks[bi]));
-    new_blocks[bi]->name = b->name ? strdup(b->name) : NULL;
-    new_blocks[bi]->function = dst;
-    new_blocks[bi]->term = b->term;
-    new_blocks[bi]->value = map_value(b->value, dst);
-    new_blocks[bi]->target = NULL;
-    new_blocks[bi]->otherwise = NULL;
-    new_blocks[bi]->first = NULL;
-    new_blocks[bi]->last = NULL;
-    new_blocks[bi]->next = NULL;
-    bi++;
-  }
-  for (bi = 0; bi < nblk; bi++)
-    new_blocks[bi]->next = (bi + 1 < nblk) ? new_blocks[bi + 1] : NULL;
-  dst->first = nblk ? new_blocks[0] : NULL;
-  dst->last = nblk ? new_blocks[nblk - 1] : NULL;
-
-  /* remap block targets */
-  bi = 0;
-  for (const IrBlock *b = src->first; b; b = b->next) {
-    new_blocks[bi]->target = find_block(b->target, old_blocks, new_blocks, nblk);
-    new_blocks[bi]->otherwise =
-        find_block(b->otherwise, old_blocks, new_blocks, nblk);
-    bi++;
-  }
-
-  /* clone instructions */
-  bi = 0;
-  for (const IrBlock *b = src->first; b; b = b->next) {
+    IrBlock *copy = ir_pool_get(blocks, b->handle);
+    copy->handle = b->handle;
+    copy->name = b->name ? strdup(b->name) : NULL;
+    copy->function = dst;
+    copy->term = b->term;
+    copy->value = map_value(b->value, dst);
+    copy->target = find_block(b->target, dst);
+    copy->otherwise = find_block(b->otherwise, dst);
+    copy->prev = dst->last;
+    if (dst->last)
+      dst->last->next = copy;
+    else
+      dst->first = copy;
+    dst->last = copy;
     IrInst *last_inst = NULL;
     for (const IrInst *in = b->first; in; in = in->next) {
       IrInst *ni = calloc(1, sizeof(*ni));
@@ -173,7 +154,7 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
         ni->phi = calloc(in->nphi, sizeof(*ni->phi));
         for (size_t k = 0; k < in->nphi; k++) {
           ni->phi[k].block =
-              find_block(in->phi[k].block, old_blocks, new_blocks, nblk);
+              find_block(in->phi[k].block, dst);
           ni->phi[k].value =
               map_value(in->phi[k].value, dst);
         }
@@ -188,20 +169,18 @@ static int copy_function(IrFunction *dst, const IrFunction *src) {
       ni->mem_width = in->mem_width;
       ni->mem_signed = in->mem_signed;
 
-      if (!new_blocks[bi]->first)
-        new_blocks[bi]->first = ni;
+      if (!copy->first)
+        copy->first = ni;
       if (last_inst)
         last_inst->next = ni;
       last_inst = ni;
     }
-    new_blocks[bi]->last = last_inst;
-    bi++;
+    copy->last = last_inst;
   }
 
-  free(old_blocks);
-  free(new_blocks);
   return 0;
 fail:
+  ir_pool_free(blocks);
   ir_pool_free(temps);
   return -1;
 }

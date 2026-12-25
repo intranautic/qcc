@@ -142,12 +142,15 @@ struct IrFunction {
   IrFunction *next;
   IrBlock *first, *last;
   struct IrPool *temp_pool;
+  struct IrPool *block_pool;
   uint32_t newest_temp;
   IrParam *params, *last_param;
   uint64_t version;
   size_t scratch_count;
 };
 struct IrBlock {
+  uint32_t handle;
+  IrBlock *prev;
   char *name;
   IrFunction *function;
   IrBlock *next;

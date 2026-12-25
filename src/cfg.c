@@ -429,6 +429,7 @@ int cfg_sort_blocks(IrFunction *f) {
   f->first = k ? order[0] : NULL;
   f->last = k ? order[k - 1] : NULL;
   for (size_t i = 0; i < k; i++) {
+    order[i]->prev = i ? order[i - 1] : NULL;
     order[i]->next = (i + 1 < k) ? order[i + 1] : NULL;
     order[i]->function = f;
   }

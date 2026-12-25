@@ -71,16 +71,21 @@ static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
   for (b = f->first; b; b = b->next)
     if (!strcmp(b->name, name))
       return NULL;
-  b = calloc(1, sizeof(*b));
+  uint32_t handle;
+  b = ir_pool_add(&f->block_pool, sizeof(*b), &handle);
   if (!b)
     return NULL;
   if (!(b->name = strdup(name))) {
-    free(b);
+    ir_pool_remove(f->block_pool, handle);
     return NULL;
   }
   b->function = f;
+  b->handle = handle;
+  b->prev = after ? after : f->last;
   if (after) {
     b->next = after->next;
+    if (b->next)
+      b->next->prev = b;
     after->next = b;
     if (f->last == after)
       f->last = b;
@@ -949,14 +954,11 @@ int ir_erase_inst(IrBlock *b, IrInst *i) {
 }
 
 int ir_block_remove(IrFunction *f, IrBlock *b) {
-  IrBlock *cur, *prev = NULL;
-  if (!f || !b || b->function != f)
+  if (!f || !b || ir_pool_get(f->block_pool, b->handle) != b)
     return -1;
-  for (cur = f->first; cur; prev = cur, cur = cur->next)
-    if (cur == b)
-      break;
-  if (!cur)
-    return -1;
+  IrBlock *prev = b->prev;
+  if (b->next)
+    b->next->prev = prev;
   if (prev)
     prev->next = b->next;
   else
@@ -969,7 +971,7 @@ int ir_block_remove(IrFunction *f, IrBlock *b) {
     free_inst(i);
   }
   free(b->name);
-  free(b);
+  ir_pool_remove(f->block_pool, b->handle);
   f->version++;
   return 0;
 }
@@ -1117,7 +1119,7 @@ int ir_split_edge(IrBlock *from, IrBlock *to, IrBlock **out) {
 
 int ir_merge_blocks(IrBlock *first, IrBlock *second) {
   IrFunction *f;
-  IrBlock *cur, *prev = NULL;
+  IrBlock *cur;
   size_t preds = 0;
   IrTerm term;
   IrValue term_value;
@@ -1171,21 +1173,7 @@ int ir_merge_blocks(IrBlock *first, IrBlock *second) {
     if (otherwise != target)
       retag_phi_pred(otherwise, second, first);
   }
-  for (cur = f->first; cur; prev = cur, cur = cur->next)
-    if (cur == second)
-      break;
-  if (!cur)
-    return -1;
-  if (prev)
-    prev->next = second->next;
-  else
-    f->first = second->next;
-  if (f->last == second)
-    f->last = prev;
-  free(second->name);
-  free(second);
-  f->version++;
-  return 0;
+  return ir_block_remove(f, second);
 }
 
 int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with) {
@@ -1495,8 +1483,8 @@ void ir_module_prune(IrModule *m, const unsigned char *keep) {
         free_inst(i);
       }
       free(b->name);
-      free(b);
     }
+    ir_pool_free(f->block_pool);
     while (f->params) {
       IrParam *p = f->params;
       f->params = p->next;

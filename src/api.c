@@ -50,38 +50,19 @@ IrFuncH ir_func_next(IrModule *m, IrFuncH h) {
 
 /* Blocks within a function. */
 IrBlockH ir_block_handle(IrFunction *f, IrBlock *b) {
-  size_t i = 1;
-  if (!f || !b)
-    return 0;
-  for (IrBlock *cur = f->first; cur; cur = cur->next, i++)
-    if (cur == b)
-      return (IrBlockH)i;
-  return 0;
+  return b && ir_block_from_handle(f, b->handle) == b ? b->handle : 0;
 }
 
 IrBlock *ir_block_from_handle(IrFunction *f, IrBlockH h) {
-  size_t i = 1;
-  if (!f || h == 0)
-    return NULL;
-  for (IrBlock *cur = f->first; cur; cur = cur->next, i++)
-    if (i == h)
-      return cur;
-  return NULL;
+  return f ? ir_pool_get(f->block_pool, h) : NULL;
 }
 
 size_t ir_block_count(IrFunction *f) {
-  size_t n = 0;
-  if (!f)
-    return 0;
-  for (IrBlock *cur = f->first; cur; cur = cur->next)
-    n++;
-  return n;
+  return f ? ir_pool_count(f->block_pool) : 0;
 }
 
 IrBlockH ir_block_first(IrFunction *f) {
-  if (!f || !f->first)
-    return 0;
-  return 1;
+  return f && f->first ? f->first->handle : 0;
 }
 
 IrBlockH ir_block_next(IrFunction *f, IrBlockH h) {
