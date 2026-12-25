@@ -225,10 +225,10 @@ All classes in the transformation pass API must use the opaque pointer (PIMPL) i
 - [ ] Update opt_register_defaults / opt_run_default to use new pass entries. make check.
 
 ### Phase 3 — Transactions + fixpoint
-- [ ] Add IrTxn begin/commit/rollback with snapshot or redo-log (per-function, liftable to module).
-- [ ] Change pass return to 0 (no change) / 1 (changed) / -1 (error).
-- [ ] Convert pipeline to fixpoint loop (bounded iterations).
-- [ ] Collapse opt_run_default's 18-step list to ~6 passes iterated. make check.
+- [x] Add IrTxn begin/commit/rollback with snapshot or redo-log (per-function, liftable to module).
+- [x] Change pass return to 0 (no change) / 1 (changed) / -1 (error).
+- [x] Convert pipeline to fixpoint loop (bounded iterations).
+- [x] Collapse opt_run_default 18-step list to ~6 passes iterated. make check.
 
 ### Phase 4 — Matchers (ergonomics)
 - [ ] Rewrite instcombine as rule table over ir_rewrite_insts.
