@@ -55,4 +55,14 @@ int opt_pass_loop_unroll(IrModule *module);
 int opt_pass_dce(IrModule *module);
 int opt_pass_global_dce(IrModule *module);
 
+int opt_pass_constfold_func(PassContext *ctx, IrFunction *f);
+int opt_pass_instcombine_func(PassContext *ctx, IrFunction *f);
+int opt_pass_copyprop_func(PassContext *ctx, IrFunction *f);
+int opt_pass_dce_func(PassContext *ctx, IrFunction *f);
+int opt_pass_cfg_simplify_func(PassContext *ctx, IrFunction *f);
+int opt_pass_mem2reg_func(PassContext *ctx, IrFunction *f);
+int opt_pass_global_dce_func(PassContext *ctx, IrFunction *f);
+int opt_pass_loop_vectorize_func(PassContext *ctx, IrFunction *f);
+int opt_pass_loop_unroll_func(PassContext *ctx, IrFunction *f);
+
 #endif /* OPTIMIZE_H_ */

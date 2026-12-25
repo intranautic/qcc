@@ -1,4 +1,5 @@
 #include "qcc/alloc.h"
+#include "qcc/analysis.h"
 #include "qcc/cfg.h"
 #include "qcc/optimize.h"
 
@@ -266,31 +267,83 @@ done:
   return status;
 }
 
+static int transform_function(IrFunction *f, int (*transform)(Loop *)) {
+  if (!f)
+    return 0;
+  if (!f->first)
+    return 0;
+  Cfg *cfg = NULL;
+  if (cfg_create(f, &cfg))
+    return -1;
+  for (IrBlock *h = f->first; h; h = h->next) {
+    Loop loop;
+    if (match_loop(cfg, h, &loop) && transform(&loop)) {
+      cfg_destroy(cfg);
+      return -1;
+    }
+  }
+  cfg_destroy(cfg);
+  return 0;
+}
+
 static int transform_loops(IrModule *m, int (*transform)(Loop *)) {
   if (!m)
     return -1;
-  for (IrFunction *f = m->first; f; f = f->next) {
-    Cfg *cfg = NULL;
-    if (!f->first)
-      continue;
-    if (cfg_create(f, &cfg))
+  IR_FOREACH_FUNCTION(m, f) {
+    if (transform_function(f, transform) != 0)
       return -1;
-    for (IrBlock *h = f->first; h; h = h->next) {
-      Loop loop;
-      if (match_loop(cfg, h, &loop) && transform(&loop)) {
-        cfg_destroy(cfg);
-        return -1;
-      }
-    }
-    cfg_destroy(cfg);
   }
+  return 0;
+}
+
+int opt_pass_loop_vectorize_func(PassContext *ctx, IrFunction *f) {
+  if (!ctx || !f)
+    return -1;
+  if (transform_function(f, vectorize) != 0)
+    return -1;
+  ctx->changed = 1;
+  return 0;
+}
+
+int opt_pass_loop_unroll_func(PassContext *ctx, IrFunction *f) {
+  if (!ctx || !f)
+    return -1;
+  if (transform_function(f, unroll) != 0)
+    return -1;
+  ctx->changed = 1;
   return 0;
 }
 
 int opt_pass_loop_vectorize(IrModule *m) {
   if (m && m->has_ordered_memory)
     return 0;
-  return transform_loops(m, vectorize);
+  PassContext ctx = {0};
+  ctx.module = m;
+  IR_FOREACH_FUNCTION(m, f) {
+    ctx.function = f;
+    if (opt_pass_loop_vectorize_func(&ctx, f) != 0) {
+      if (ctx.analyses)
+        analysis_cache_free((AnalysisCache *)ctx.analyses);
+      return -1;
+    }
+  }
+  if (ctx.analyses)
+    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  return 0;
 }
 
-int opt_pass_loop_unroll(IrModule *m) { return transform_loops(m, unroll); }
+int opt_pass_loop_unroll(IrModule *m) { 
+  PassContext ctx = {0};
+  ctx.module = m;
+  IR_FOREACH_FUNCTION(m, f) {
+    ctx.function = f;
+    if (opt_pass_loop_unroll_func(&ctx, f) != 0) {
+      if (ctx.analyses)
+        analysis_cache_free((AnalysisCache *)ctx.analyses);
+      return -1;
+    }
+  }
+  if (ctx.analyses)
+    analysis_cache_free((AnalysisCache *)ctx.analyses);
+  return 0;
+}
