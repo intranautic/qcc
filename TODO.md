@@ -279,3 +279,187 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 Start with Phase 0 + Phase 1 (handle foundation + context/analysis cache) to validate the ergonomics and locality gains without breaking existing code. Phase 0 is purely additive (new files, new types behind a flag). Phase 5 (handles migration) is the riskiest and should be its own brainstorm once Phase 0-2 land. Phase 6 (SSA as analysis) depends on Phase 1's version tracking.
 
 Implement incrementally: one phase per commit, `make check` green after each.
+
+---
+
+# Architecture review — deepening tasks (2026-12-25)
+
+Source: architecture review run 2026-12-25 (three explore passes over frontend, middle/back end,
+driver + test surface; every headline claim re-verified against the tree). Work lands on `main`.
+Rule for every task: `make check` exits 0 before the task is marked done, and each task lands
+as its own commit.
+
+Vocabulary used below: **module** (interface + implementation), **interface** (everything a
+caller must know), **depth** (leverage at the interface), **seam** (where behaviour can change
+without editing in place), **adapter** (concrete thing satisfying an interface at a seam),
+**locality** (change/bugs concentrate in one module), **deletion test** (would deleting this
+concentrate complexity or just move it?).
+
+## A1. One phase-4 driver, not two — STRONG
+
+- Files: `src/preprocess.c:197-271`, `src/include.c:491-567`, `src/preprocess.c:34-41`,
+  `src/include.c:178-185`.
+- Problem: the directive/expansion loop exists twice (75 lines each, identical modulo
+  indentation), and `apply_line_delta` is copied too. Every phase-4 fix lands twice with no test
+  that catches a missed half. The seam (`directive_handle`, `expand_range`) is already correct;
+  only the driver around it is duplicated.
+- Change: one driver parameterised by `Source` and by the conditional-depth policy
+  (`conditional_finish` vs `conditional_balance`); both callers become setup plus one call.
+  Delete both `apply_line_delta` copies.
+- [ ] Extract the shared driver; both callers use it.
+- [ ] Delete the duplicated `apply_line_delta`.
+- [ ] `make check` green.
+
+## A2. One seam for "which operands does this instruction have" — STRONG
+
+- Files: `src/ssa.c:112-160`, `src/optimize.c:724-736, 1090-1150, 1282-1296`,
+  `src/ir_emit.c:87-118`, `src/regalloc.c:157-168, 346-399`, `src/loop_opt.c:88-110`,
+  `src/llir.c:1128-1156`, `src/txn.c:149-186`.
+- Problem: operand enumeration is re-derived from the `IrInst` layout in ~12 places across 6
+  files, and the copies disagree — `scan_slot` treats a load's address as a use,
+  `collect_escaped_allocs` does not; `add_inst_uses` visits `callee_val` only for `IR_CALL`,
+  `dce_mark_uses` visits it always. A new `IrInst` field must be threaded into every copy and
+  nothing catches a miss.
+- Change: one iterator in the IR module (`ir_inst_operands`) that enumerates `a`, `b`,
+  `callee_val`, `args`, phi values; callers state a policy instead of re-walking fields.
+- [ ] Add the iterator + a unit test in `tests/test_llir.c` covering every operand slot
+      (a, b, callee_val, args, phi) and the empty case.
+- [ ] Convert `ssa.c`, `optimize.c`, `ir_emit.c`, `regalloc.c`, `loop_opt.c`, `llir.c`,
+      `txn.c` to it, keeping each site's existing policy explicit.
+- [ ] `make check` green.
+
+## A3. The analysis registry has one caller — STRONG
+
+- Files: `src/analysis.c` (451 lines), `include/qcc/analysis.h` (75), production call
+  `src/optimize.c:1195` (`ctx_ssa`).
+- Problem: ~30 accessors (PassContext 13, AnalysisCache 8, Analysis 8, AnalysisRegistry 10) plus
+  four `ctx_*` getters serve one production call. The PIMPL is defeated by its own accessors
+  (`analysis_cache_entries` returns `&c->entries`). `analysis_run_liveness` always returns
+  `NULL`, and `tests/test_optimize.c:1177` asserts that. `docs/optimization.md:28-32` claims the
+  context-aware pass interface was removed; it was not.
+- Change: move version-keyed caching next to the producers in `cfg.c`/`ssa.c`; keep three
+  getters (`cfg_for`, `idom_for`, `ssa_view_for`) as the interface. Drop the registry, the
+  cache accessors and the liveness stub (or implement liveness properly — out of scope here).
+- [ ] Collapse `analysis.c` to the three getters with version-keyed caching in the producers.
+- [ ] Remove the always-NULL liveness analysis and its assertion.
+- [ ] Update `docs/optimization.md` to describe the interface that exists.
+- [ ] `make check` green.
+
+## A4. The transaction module shadows the IR data model — WORTH EXPLORING
+
+- Files: `src/txn.c:76-201` (`copy_function`), `src/txn.c:29-65`, `include/qcc/txn.h`,
+  only production user `src/optimize.c:1381-1546`.
+- Problem: rollback is a field-by-field clone of `IrFunction`/`IrBlock`/`IrInst`/`IrParam`/
+  `IrTemp` that also re-implements pool/handle/ordering, with a deliberate exception for
+  `order_next`. Allocations in the clone are unchecked, so OOM yields a half-built snapshot
+  presented as valid. `ir_txn_commit` also runs `ir_temp_cleanup` and bumps the version — an
+  undocumented side effect. 8 of 14 functions (the module-scope half) have no production caller.
+- Change: snapshot/restore move behind the IR module's interface (`ir_function_snapshot` /
+  `ir_function_restore` in `llir.c`); `txn.c` keeps only begin/commit/rollback/changed.
+- [ ] Move clone + teardown into `llir.c`; check allocations.
+- [ ] Document `ir_txn_commit`'s temp cleanup and version bump in `txn.h`.
+- [ ] Decide the module-scope half: keep with a real caller, or delete. Record the ruling.
+- [ ] `make check` green.
+
+## A5. The lexer carries a second scanner with no callers — STRONG
+
+- Files: `src/lexer.c:27-565` (of 977), `include/qcc/lexer.h:56-69`, `docs/lexer.md:34-35`,
+  `src/unicode.c` (1 line), `include/qcc/keyword.h` (67 lines, `.kind` never read).
+- Problem: `lexer_get`/`peek`/`eat`/`advance`/`lexer_strconst`/`lexer_internal` and the
+  `TOKEN_IDENTIFIER`/`TOKEN_LSTRING`/`TOKEN_KEYWORD` vocabulary have no caller outside
+  `lexer.c`; `preprocess_directive` is a documented no-op stub called only from the dead path;
+  `lexer->macros` and `lexer->expand` are created and never read. `docs/lexer.md` calls the dead
+  path "the parser-facing stream API" while the parser reads `lexer->pp_tokens` directly.
+  `lexer_register` is live, but only as ownership transfer for header `Source`s.
+- Change: delete the legacy path and its vocabulary; keep and rename the source-ownership list;
+  collapse `keyword.h` to a name table; delete `src/unicode.c` and `include/qcc/unicode.h`.
+- [ ] Delete the legacy scanner; keep `lexer->sources` ownership (rename to match).
+- [ ] Delete `unicode.c`/`unicode.h`; collapse `keyword.h` to names.
+- [ ] Update `docs/lexer.md` and `docs/architecture.md`.
+- [ ] `make check` green.
+
+## A6. Operator identity is a string four modules agree on — STRONG
+
+- Files: `include/qcc/ast.h:189` (`sem_op`), `src/semantics.c:539-636, 3179-3222`,
+  `src/literal.c:804-812`, `src/lower.c` (11 read sites); 58 references across 4 files.
+- Problem: `Node.sem_op` is a `const char *` written by `semantics.c` and matched with `strcmp`
+  in the validator, in `literal.c` and in `lower.c`; `literal.c` additionally accepts the token
+  spelling as a second dialect, so annotated and unannotated nodes take different paths.
+- Change: one module owns operator identity as an enum plus a name table; the checker annotates,
+  every reader switches. `literal.c` keeps exactly one dialect.
+- [ ] Add the operator-identity enum + table; annotate with it.
+- [ ] Convert validator, `literal.c` and `lower.c` from `strcmp` to `switch`.
+- [ ] `make check` green.
+
+## A7. The Unit module has no in-memory input and no diagnostic sink — STRONG
+
+- Files: `include/qcc/unit.h:44`, `src/unit.c:89-98`, `src/source.c:120`
+  (`source_create_memory` already exists), `src/error.c:60, 272-274`,
+  `tests/test_parser.c:9-53`, `tests/test_semantics.c:9-51`, `tests/test_ir_emit.c:11-48`,
+  `tests/test_error.c:42-145`.
+- Problem: `Unit` accepts only a file path and writes diagnostics to stderr unconditionally, so
+  each probe re-implements mkstemp/write/unlink plus fd redirection, and `test_error.c` allocates
+  a real pty because `render_color()` hardcodes `isatty(fileno(stderr))`. Undocumented
+  invariants: an all-zero `Config` is legal (zero include paths), and `unit_set_config`
+  shallow-copies a struct with owned arrays, so the `Config` must outlive the `Unit`.
+- Change: deepen `Unit` — memory input (`unit_register_text`) and a caller-owned diagnostic
+  sink; state the config lifetime in the interface; make colour an injectable seam.
+- [ ] Add `unit_register_text` and a diagnostic sink; document config lifetime.
+- [ ] Make `render_color`'s tty check injectable; drop the pty from `test_error.c`.
+- [ ] Convert `test_parser.c`, `test_semantics.c`, `test_ir_emit.c` to the new interface.
+- [ ] `make check` green.
+
+## A8. Eight harnesses, no shared seam — STRONG
+
+- Files: `tools/run_tests.py` (1417), `run_fuzz.py` (795), `run_e2e.py` (586),
+  `run_sanitize.py` (131), `run_selfhost.py`, `run_ir.py`, `run_negative.py`, `run_multi.py`.
+- Problem: none imports another. 7 copies of the REPO/BUILD/QCC preamble, 5 copies of a `run()`
+  wrapper in 3 divergent shapes, 6 copies of "build with qcc, build with gcc, run both,
+  compare", 3 variants of the located-error regex. Already drifted: `run_sanitize.py` hardcodes
+  14 probes against the Makefile's 17, so `test_ir_pool`, `test_literal` and `test_semantics`
+  never run under ASan/UBSan, and `run_ir.py` is never sanitized.
+- Change: one harness module owning paths, invocation, comparison, diagnostic regexes and the
+  probe list (read from the Makefile); each runner keeps only its cases.
+- [ ] Add `tools/harness.py`; port all eight runners to it.
+- [ ] Read the probe list from the Makefile so sanitizer coverage cannot lag.
+- [ ] `make check` and `make check-all` green.
+
+## A9. The driver is shallow in the wrong places — WORTH EXPLORING
+
+- Files: `src/main.c:146-193, 292-335, 442-490, 519-544, 686-742, 1027-1051`,
+  `include/qcc/path.h` (one 20-line function), `src/main.c:215-275`.
+- Problem: atomic output (open temp → write → fclose → rename → unlink on failure) is
+  implemented five times with slightly different error text and cleanup ordering; `path.c` is a
+  pass-through while `main.c` privately owns stem, suffix, adjacency, temp-dir and index naming;
+  `main.c` walks `module->asm_first` and carries a 40-line x86-64 asm string; mode semantics
+  live in five places.
+- Change: one atomic-output module, a deepened path module with the interface the driver
+  actually needs, asm helpers moved behind the codegen seam, mode semantics gathered.
+- [ ] Add an atomic-output module; convert all five variants.
+- [ ] Deepen `path.c` (stem, with_suffix, adjacent template, temp dir); delete main.c's copies.
+- [ ] Move asm-helper emission out of `main.c`.
+- [ ] `make check` green.
+
+## Smaller signals (recorded, not scheduled)
+
+- `src/loop_opt.c:229-262` — `unroll` builds a stack-local `IrBlock` with no handle and no pool
+  membership; it satisfies the block interface by accident. Loop passes have no behavioural
+  test, only a function-pointer identity assert.
+- `src/regalloc.c:652-737`, `src/ir_emit.c:230-235`, `src/regalloc.c:435` — copy elision decided
+  three ways (shared union-find root, equal emitted names, equal type class);
+  `regalloc_finalize` looks like a query but rewrites the caller's module, and the placement
+  ignores `IrFunction.version`.
+- `src/llir.c:1499-1548` — `ir_verify_function` has zero callers and overlaps `ssa.c`'s verifier.
+- `src/dataflow.c`, `include/qcc/dataflow.h`, `include/qcc/lopt.h` — empty files, one compiled
+  into an empty object.
+- `src/symbol.c:44-67`, `src/lexer.c:958-960` — two callers re-implement `Hashmap` lookup on the
+  false belief that it matches prefixes.
+- `tools/run_ir.py:36-78` — a third SSA checker in Python, parsing the `--dump-ir` text, making
+  the dump format a de-facto interface.
+- `docs/ssa.md:40-74`, `docs/optimization.md:28-44` — document `ssa_construct_function` (removed)
+  and a pipeline order that no longer matches `opt_run_default_with_trace`.
+
+## Progress ledger
+
+Tasks are marked complete here as they land; each line corresponds to one commit on `main`
+with `make check` exit 0 recorded in the commit message.
