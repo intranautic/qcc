@@ -564,6 +564,36 @@ int main(void) {
     config_release(config);
   }
 
+  /* stack-protector options stay in the native driver */
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fstack-protector", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->stack_protector == CONFIG_SSP_BASIC);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fstack-protector-all", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->stack_protector == CONFIG_SSP_ALL);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-fno-stack-protector", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->stack_protector == CONFIG_SSP_NONE);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"a.c"};
+    Config* config = parse(argv, 2);
+    assert(config->status == CONFIG_OK && !config->host);
+    assert(config->stack_protector == CONFIG_SSP_STRONG);
+    config_release(config);
+  }
+
   /* releasing NULL is allowed */
   config_release(NULL);
 

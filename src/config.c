@@ -12,6 +12,10 @@ enum option_id {
   OPT_HELP_SHORT,
   OPT_HELP,
   OPT_JOBS,
+  OPT_SSP,
+  OPT_SSP_STRONG,
+  OPT_SSP_ALL,
+  OPT_NO_SSP,
   OPT_VERSION,
   OPT_DUMP_IR,
   OPT_KEEP_TEMPS,
@@ -43,6 +47,14 @@ static const struct opt {
     {OPT_HELP, "--help", NULL, NULL, "Show all options and exit"},
     {OPT_JOBS, "--jobs", "-j", "N",
      "Compile up to N translation units in parallel"},
+    {OPT_SSP, "-fstack-protector", NULL, NULL,
+     "Protect eligible functions with a stack canary"},
+    {OPT_SSP_STRONG, "-fstack-protector-strong", NULL, NULL,
+     "Protect functions with stack objects with a canary"},
+    {OPT_SSP_ALL, "-fstack-protector-all", NULL, NULL,
+     "Protect every function with a stack canary"},
+    {OPT_NO_SSP, "-fno-stack-protector", NULL, NULL,
+     "Disable stack canary checks"},
     {OPT_VERSION, "--version", NULL, NULL,
      "Print the compiler version and exit"},
     {OPT_TIME, "-time", NULL, NULL, "Time each subprocess"},
@@ -487,6 +499,7 @@ Config *config_parse(int argc, char **argv) {
     return NULL;
   config->mode = CONFIG_MODE_LINK;
   config->jobs = 1;
+  config->stack_protector = CONFIG_SSP_STRONG;
   config->diagnostics_show_caret = 1;
   config->diagnostics_color = CONFIG_DIAG_COLOR_AUTO;
   config->as_args = calloc(argc + 1, sizeof(char *));
@@ -668,6 +681,18 @@ Config *config_parse(int argc, char **argv) {
       config->jobs = (int)value;
       break;
     }
+    case OPT_SSP:
+      config->stack_protector = CONFIG_SSP_BASIC;
+      break;
+    case OPT_SSP_STRONG:
+      config->stack_protector = CONFIG_SSP_STRONG;
+      break;
+    case OPT_SSP_ALL:
+      config->stack_protector = CONFIG_SSP_ALL;
+      break;
+    case OPT_NO_SSP:
+      config->stack_protector = CONFIG_SSP_NONE;
+      break;
     case OPT_VERSION:
       config->status = CONFIG_VERSION;
       return config;

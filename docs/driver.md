@@ -58,6 +58,12 @@ in input order. `-Wa,...`/`-Xassembler` pass assembler arguments through
 `-fdiagnostics-show-caret`/`-fno-diagnostics-show-caret` and
 `-fdiagnostics-color[=auto|always|never]` configure native diagnostic
 rendering (see [diagnostics.md](diagnostics.md)).
+`-fstack-protector`, `-fstack-protector-strong`, and
+`-fstack-protector-all` emit per-function stack checks against the Linux
+runtime loader's `%fs:0x28` canary (strong is the default in native mode);
+`-fno-stack-protector` disables them. The compiler driver appends a small
+local helper routine to the generated assembly that reads the runtime canary
+from TLS without changing QBE.
 
 GCC-specific frontend or pipeline options (C++/assembly inputs, other
 standards, `-Wp`, `-Xpreprocessor`, `-pipe`, `-specs=`, `--sysroot=`,

@@ -437,6 +437,38 @@ static int host_driver(const Config *config, char **argv) {
   return 1;
 }
 
+static int append_stack_chk_helper(const char *asmpath,
+                                   const Config *config) {
+  static const char helper[] =
+      "\n\t.text\n"
+      "\t.local __qcc_stack_chk_guard\n"
+      "\t.type __qcc_stack_chk_guard, @function\n"
+      "__qcc_stack_chk_guard:\n"
+      "\tmovq %fs:0x28, %rax\n"
+      "\tret\n"
+      "\t.local __qcc_stack_chk_guard_init\n"
+      "\t.type __qcc_stack_chk_guard_init, @function\n"
+      "__qcc_stack_chk_guard_init:\n"
+      "\tmovq %fs:0x28, %rax\n"
+      "\tmovq %rax, (%rdi)\n"
+      "\tret\n";
+  FILE *f;
+  if (!config || config->stack_protector == CONFIG_SSP_NONE)
+    return 0;
+  f = fopen(asmpath, "a");
+  if (!f) {
+    fprintf(stderr, "qcc: error: cannot append stack canary helper: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  if (fputs(helper, f) == EOF || fclose(f) != 0) {
+    fprintf(stderr, "qcc: error: cannot append stack canary helper: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  return 0;
+}
+
 static int emit_and_toolchain(const Config *config, Unit *unit,
                               const char *file) {
   char *tmpdir = NULL;
@@ -516,6 +548,11 @@ commands:
   free(qbe_argv[0]);
   if (status != 0 || (config->dry_run && config->mode == CONFIG_MODE_ASSEMBLY))
     goto done;
+
+  if (!config->dry_run && append_stack_chk_helper(asmpath, config) != 0) {
+    status = 1;
+    goto done;
+  }
 
   if (config->mode == CONFIG_MODE_ASSEMBLY) {
     status = copy_file(asmpath, target);

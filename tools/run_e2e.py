@@ -107,6 +107,31 @@ class E2E(unittest.TestCase):
             self.assertEqual(bad.returncode, 2)
             self.assertIn("usage: qcc", bad.stderr)
 
+    def test_stack_protector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "probe.c").write_text(
+                "int f(int x) { char buf[16]; buf[0] = (char)x; return buf[0]; }\n"
+                "int main(void) { return f(42) == 42 ? 0 : 1; }\n"
+            )
+            def assembly(*flags):
+                out = Path(tmp, "out.s")
+                res = run([QCC, *flags, "-S", "probe.c", "-o", str(out)],
+                          cwd=tmp)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                return out.read_text()
+            default = assembly()
+            self.assertIn("__qcc_stack_chk_guard_init", default)
+            self.assertIn("__qcc_stack_chk_guard", default)
+            self.assertIn("__stack_chk_fail", default)
+            self.assertIn("%fs:0x28", default)
+            self.assertIn("__qcc_stack_chk_guard", assembly("-fstack-protector-all"))
+            no_guard = assembly("-fno-stack-protector")
+            self.assertNotIn("__qcc_stack_chk_guard", no_guard)
+            self.assertNotIn("__stack_chk_fail", no_guard)
+            build = run([QCC, "probe.c", "-o", "probe"], cwd=tmp)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            self.assertEqual(run(["./probe"], cwd=tmp).returncode, 0)
+
     def test_frontend_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, "unit.c")

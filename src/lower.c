@@ -38,6 +38,8 @@ typedef struct Lower {
   Type *return_type;
   int has_sret;
   IrValue sret_addr;
+  int stack_guard_active;
+  IrValue stack_guard_slot;
   int failed;
   int next_block;
   int next_label;
@@ -1308,6 +1310,68 @@ static int lower_memzero(Lower *l, IrValue dst, size_t bytes, Node *at) {
   args[1] = ir_imm(IR_W, 0);
   args[2] = ir_imm(IR_L, (int64_t)bytes);
   return lower_call_external(l, "memset", 3, args, IR_PTR, at);
+}
+
+static int lower_stack_guard_entry(Lower *l, IrBlock *entry, Node *at) {
+  IrValue slot, args[1];
+  if (!l->stack_guard_active)
+    return 0;
+  slot = ir_temp(l->fn, IR_PTR);
+  if (ir_alloc(entry, slot, 16) != 0) {
+    fail_at(l, at, "cannot allocate stack canary slot");
+    return -1;
+  }
+  /* Pass the slot address to the helper so the slot escapes and QBE keeps
+   * the canary in stack memory instead of forwarding it into a register. */
+  args[0] = slot;
+  if (ir_call(entry, ir_none(), "__qcc_stack_chk_guard_init", 1, args) != 0) {
+    fail_at(l, at, "cannot initialize stack canary");
+    return -1;
+  }
+  l->stack_guard_slot = slot;
+  return 0;
+}
+
+static int lower_stack_guard_check(Lower *l, Node *at) {
+  IrBlock *fail, *ok;
+  IrValue saved, live, cmp;
+  IrType rir;
+  if (!l->stack_guard_active)
+    return 0;
+  fail = new_block(l);
+  ok = new_block(l);
+  if (!fail || !ok) {
+    fail_at(l, at, "out of memory while lowering stack canary check");
+    return -1;
+  }
+  saved = ir_temp(l->fn, IR_L);
+  if (ir_load_ext(l->cur, saved, l->stack_guard_slot, 8, 0) != 0) {
+    fail_at(l, at, "cannot load saved stack canary");
+    return -1;
+  }
+  live = ir_temp(l->fn, IR_L);
+  if (ir_call(l->cur, live, "__qcc_stack_chk_guard", 0, NULL) != 0) {
+    fail_at(l, at, "cannot load stack canary");
+    return -1;
+  }
+  cmp = ir_temp(l->fn, IR_W);
+  if (ir_append(l->cur, IR_NE, cmp, saved, live) != 0 ||
+      ir_jnz(l->cur, cmp, fail, ok) != 0) {
+    fail_at(l, at, "cannot emit stack canary check");
+    return -1;
+  }
+  l->cur = fail;
+  if (ir_call(l->cur, ir_none(), "__stack_chk_fail", 0, NULL) != 0) {
+    fail_at(l, at, "cannot call stack canary failure handler");
+    return -1;
+  }
+  rir = is_aggregate_type(l->return_type) ? IR_VOID : ir_type_of(l->return_type);
+  if (ir_ret(l->cur, rir == IR_VOID ? ir_none() : ir_imm(rir, 0)) != 0) {
+    fail_at(l, at, "cannot terminate stack canary failure block");
+    return -1;
+  }
+  l->cur = ok;
+  return 0;
 }
 
 static int lower_init_into(Lower *l, IrValue base, Type *type, Node *init,
@@ -3516,16 +3580,22 @@ static void lower_stmt(Lower *l, Node *node) {
         if (lower_memcpy(l, l->sret_addr, src,
                          static_type_size(l->return_type, NULL), node) != 0)
           return;
+        if (lower_stack_guard_check(l, node) != 0)
+          return;
         if (ir_ret(l->cur, ir_none()) != 0)
           fail_at(l, node, "cannot lower return statement");
       } else {
         IrValue v = lower_value(l, node->c.cond);
         if (l->failed)
           return;
+        if (lower_stack_guard_check(l, node) != 0)
+          return;
         if (ir_ret(l->cur, v) != 0)
           fail_at(l, node, "cannot lower return statement");
       }
     } else {
+      if (lower_stack_guard_check(l, node) != 0)
+        return;
       if (ir_ret(l->cur, ir_none()) != 0)
         fail_at(l, node, "cannot lower return statement");
     }
@@ -3774,6 +3844,8 @@ static int lower_function(Lower *l, Node *node) {
   l->return_type = rtype;
   l->has_sret = returns_aggregate;
   l->sret_addr = ir_none();
+  l->stack_guard_active = 0;
+  l->stack_guard_slot = ir_none();
   if (ftype->ty_func.is_variadic)
     ir_set_variadic(fn, 1);
   if (node->symbol && node->symbol->linkage == SYMBOL_LINKAGE_INTERNAL)
@@ -3825,6 +3897,10 @@ static int lower_function(Lower *l, Node *node) {
   }
   l->entry = entry;
   l->cur = entry;
+  {
+    ConfigSsp ssp = l->unit ? l->unit->config.stack_protector : CONFIG_SSP_NONE;
+    l->stack_guard_active = ssp != CONFIG_SSP_NONE;
+  }
 
   collect_locals(l, node->decl.body);
   if (l->failed)
@@ -3870,6 +3946,9 @@ static int lower_function(Lower *l, Node *node) {
     }
   }
 
+  if (lower_stack_guard_entry(l, entry, node) != 0)
+    return -1;
+
   if (node->decl.body) {
     if (node->decl.body->kind == NODE_BLOCK)
       lower_stmt_list(l, node->decl.body->c.ifnode);
@@ -3880,6 +3959,8 @@ static int lower_function(Lower *l, Node *node) {
     return -1;
 
   if (l->cur->term == IR_OPEN) {
+    if (lower_stack_guard_check(l, node) != 0)
+      return -1;
     if (rir == IR_VOID) {
       if (ir_ret(l->cur, ir_none()) != 0) {
         fail_at(l, node, "cannot terminate function in IR lowering");

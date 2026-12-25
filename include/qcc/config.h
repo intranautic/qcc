@@ -34,6 +34,13 @@ typedef enum config_diag_color {
   CONFIG_DIAG_COLOR_NEVER
 } ConfigDiagColor;
 
+typedef enum config_stack_protector {
+  CONFIG_SSP_NONE = 0,
+  CONFIG_SSP_BASIC,
+  CONFIG_SSP_STRONG,
+  CONFIG_SSP_ALL
+} ConfigSsp;
+
 typedef struct config Config;
 struct config {
   ConfigStatus status;
@@ -80,6 +87,7 @@ struct config {
   int keep_temps;
   int verbose, dry_run, timing, pass_exit_codes;
   int jobs; /* -j N: parallel translation-unit jobs (default 1) */
+  ConfigSsp stack_protector;
   int host, host_query;
   const char *program_query;
   const char *prefix;

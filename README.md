@@ -71,6 +71,7 @@ detection. The native driver supports these controls:
 | `-pie`, `-shared` | Select the executable or shared library link mode |
 | `-B DIR`, `-no-canonical-prefixes` | Search DIR for QBE and pass toolchain prefix controls to cc |
 | `-j N`, `--jobs N` | Compile up to N translation units in parallel worker processes |
+| `-fstack-protector`, `-fstack-protector-strong`, `-fstack-protector-all`, `-fno-stack-protector` | Control Linux `%fs:0x28` stack-canary checks (default strong) |
 | `-dumpversion`, `--version` | Report the QCC version |
 | `-P`, `-w` | Suppress `-E` line markers / suppress warnings |
 | `-fdiagnostics-show-caret`, `-fno-diagnostics-show-caret` | Enable or disable source-line and caret context after each diagnostic |
