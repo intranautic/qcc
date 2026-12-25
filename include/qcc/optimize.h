@@ -6,6 +6,7 @@
 #include <stddef.h>
 
 typedef struct PassContext PassContext;
+typedef struct AnalysisRegistry AnalysisRegistry;
 
 typedef int (*optpass_t)(IrModule *module);
 typedef int (*optpass_func_t)(PassContext *ctx, IrFunction *f);
@@ -19,6 +20,8 @@ int pass_context_changed(const PassContext *ctx);
 void pass_context_set_changed(PassContext *ctx, int v);
 void *pass_context_analyses(const PassContext *ctx);
 void pass_context_set_analyses(PassContext *ctx, void *a);
+AnalysisRegistry *pass_context_analysis_registry(const PassContext *ctx);
+void pass_context_set_analysis_registry(PassContext *ctx, AnalysisRegistry *r);
 int pass_context_trace_enabled(const PassContext *ctx);
 void pass_context_set_trace(PassContext *ctx, int enabled);
 void ir_trace_printf(const char *format, ...);

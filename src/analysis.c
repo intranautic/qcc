@@ -24,6 +24,7 @@ struct PassContext {
   IrModule *module;
   IrFunction *function;
   void *analyses; /* AnalysisCache* or opaque */
+  AnalysisRegistry *analysis_registry;
   void *stats;
   int changed;
   int trace_passes;
@@ -92,6 +93,15 @@ void *pass_context_analyses(const PassContext *ctx) {
 void pass_context_set_analyses(PassContext *ctx, void *a) {
   if (ctx)
     ctx->analyses = a;
+}
+
+AnalysisRegistry *pass_context_analysis_registry(const PassContext *ctx) {
+  return ctx ? ctx->analysis_registry : NULL;
+}
+
+void pass_context_set_analysis_registry(PassContext *ctx, AnalysisRegistry *r) {
+  if (ctx)
+    ctx->analysis_registry = r;
 }
 
 /* AnalysisCache accessors */
@@ -225,91 +235,171 @@ static AnalysisCache *ctx_cache(PassContext *ctx) {
   return (AnalysisCache *)ctx->analyses;
 }
 
-Cfg *ctx_cfg(PassContext *ctx) {
-  AnalysisCache *c;
-  Analysis *e;
-  IrFunction *f;
-  uint64_t ver;
+/* ------------------------------------------------------------------ */
+/* AnalysisRegistry                                                    */
+/* ------------------------------------------------------------------ */
+
+AnalysisRegistry *analysis_registry_new(void) {
+  AnalysisRegistry *r = calloc(1, sizeof(*r));
+  return r;
+}
+
+int analysis_registry_init(AnalysisRegistry *r) {
+  if (!r)
+    return -1;
+  r->entries = NULL;
+  r->count = r->cap = 0;
+  return 0;
+}
+
+void analysis_registry_release(AnalysisRegistry *r) {
+  if (!r)
+    return;
+  for (size_t i = 0; i < r->count; i++)
+    free(r->entries[i].name);
+  free(r->entries);
+  r->entries = NULL;
+  r->count = r->cap = 0;
+}
+
+void analysis_registry_free(AnalysisRegistry *r) {
+  if (!r)
+    return;
+  analysis_registry_release(r);
+  free(r);
+}
+
+int analysis_registry_add(AnalysisRegistry *r, const char *name, analysis_run_t run) {
+  if (!r || !name || !*name || !run)
+    return -1;
+  if (analysis_registry_find(r, name))
+    return -1;
+  if (r->count == r->cap) {
+    size_t cap = r->cap ? r->cap * 2 : 8;
+    AnalysisEntry *grown;
+    if (cap <= r->cap)
+      return -1;
+    grown = realloc(r->entries, cap * sizeof(*grown));
+    if (!grown)
+      return -1;
+    memset(grown + r->cap, 0, (cap - r->cap) * sizeof(*grown));
+    r->entries = grown;
+    r->cap = cap;
+  }
+  r->entries[r->count].name = strdup(name);
+  if (!r->entries[r->count].name)
+    return -1;
+  r->entries[r->count].run = run;
+  r->count++;
+  return 0;
+}
+
+const AnalysisEntry *analysis_registry_find(const AnalysisRegistry *r, const char *name) {
+  if (!r || !name)
+    return NULL;
+  for (size_t i = 0; i < r->count; i++)
+    if (r->entries[i].name && !strcmp(r->entries[i].name, name))
+      return &r->entries[i];
+  return NULL;
+}
+
+const char *analysis_entry_name(const AnalysisEntry *e) {
+  return e ? e->name : NULL;
+}
+
+analysis_run_t analysis_entry_run(const AnalysisEntry *e) {
+  return e ? e->run : NULL;
+}
+
+/* Built-in analysis runners. */
+static void *analysis_run_cfg(PassContext *ctx, IrFunction *f, void (**destroy)(void *)) {
   Cfg *cfg = NULL;
-
-  if (!ctx || !ctx->function)
-    return NULL;
-  c = ctx_cache(ctx);
-  if (!c)
-    return NULL;
-  f = ctx->function;
-  ver = f->version;
-  if (c->function != f || c->version != ver)
-    cache_reset(c);
-  c->function = f;
-  c->version = ver;
-
-  e = cache_find(c, "cfg");
-  if (e && e->version == ver && e->data)
-    return (Cfg *)e->data;
-  if (!e)
-    e = cache_add(c, "cfg");
-  if (!e)
-    return NULL;
+  (void)ctx;
   if (cfg_create(f, &cfg) != 0)
     return NULL;
-  if (e->data && e->destroy)
-    e->destroy(e->data);
-  e->data = cfg;
-  e->version = ver;
-  e->destroy = (void (*)(void *))cfg_destroy;
+  if (destroy)
+    *destroy = (void (*)(void *))cfg_destroy;
   return cfg;
 }
 
-size_t *ctx_idom(PassContext *ctx) {
-  AnalysisCache *c;
-  Analysis *e;
+static void *analysis_run_idom(PassContext *ctx, IrFunction *f, void (**destroy)(void *)) {
   Cfg *cfg;
   size_t *idom = NULL;
-  IrFunction *f;
-  uint64_t ver;
-
-  if (!ctx || !ctx->function)
-    return NULL;
-  c = ctx_cache(ctx);
-  if (!c)
-    return NULL;
-  f = ctx->function;
-  ver = f->version;
-  if (c->function != f || c->version != ver)
-    cache_reset(c);
-  c->function = f;
-  c->version = ver;
-
-  e = cache_find(c, "idom");
-  if (e && e->version == ver && e->data)
-    return (size_t *)e->data;
-  if (!e)
-    e = cache_add(c, "idom");
-  if (!e)
-    return NULL;
+  (void)f;
   cfg = ctx_cfg(ctx);
   if (!cfg)
     return NULL;
   if (cfg_dominators(cfg, &idom) != 0)
     return NULL;
-  if (e->data)
-    free(e->data);
-  e->data = idom;
-  e->version = ver;
-  e->destroy = free;
+  if (destroy)
+    *destroy = free;
   return idom;
 }
 
-const SsaView *ctx_ssa(PassContext *ctx) {
+static void *analysis_run_ssa(PassContext *ctx, IrFunction *f, void (**destroy)(void *)) {
+  SsaView *view = NULL;
+  (void)ctx;
+  if (ssa_analyze(f, &view) != 0)
+    return NULL;
+  if (destroy)
+    *destroy = (void (*)(void *))ssa_view_free;
+  return view;
+}
+
+static void *analysis_run_liveness(PassContext *ctx, IrFunction *f, void (**destroy)(void *)) {
+  (void)ctx;
+  (void)f;
+  if (destroy)
+    *destroy = NULL;
+  return NULL;
+}
+
+int analysis_register_defaults(AnalysisRegistry *r) {
+  if (!r)
+    return -1;
+  analysis_registry_add(r, "cfg", analysis_run_cfg);
+  analysis_registry_add(r, "idom", analysis_run_idom);
+  analysis_registry_add(r, "ssa", analysis_run_ssa);
+  analysis_registry_add(r, "liveness", analysis_run_liveness);
+  return 0;
+}
+
+int analysis_registry_register_defaults(AnalysisRegistry *r) {
+  return analysis_register_defaults(r);
+}
+
+int analysis_registry_add_defaults(AnalysisRegistry *r) {
+  return analysis_register_defaults(r);
+}
+
+static AnalysisRegistry *default_registry = NULL;
+
+AnalysisRegistry *analysis_registry_default(void) {
+  if (!default_registry) {
+    default_registry = analysis_registry_new();
+    if (default_registry)
+      analysis_register_defaults(default_registry);
+  }
+  return default_registry;
+}
+
+void *analysis_registry_get(AnalysisRegistry *r, PassContext *ctx, const char *name) {
   AnalysisCache *c;
   Analysis *e;
   IrFunction *f;
   uint64_t ver;
-  SsaView *view = NULL;
+  AnalysisRegistry *reg = r;
+  const AnalysisEntry *entry;
 
-  if (!ctx || !ctx->function)
+  if (!ctx || !ctx->function || !name)
     return NULL;
+  if (!reg)
+    reg = pass_context_analysis_registry(ctx);
+  if (!reg)
+    reg = analysis_registry_default();
+  if (!reg)
+    return NULL;
+
   c = ctx_cache(ctx);
   if (!c)
     return NULL;
@@ -320,24 +410,42 @@ const SsaView *ctx_ssa(PassContext *ctx) {
   c->function = f;
   c->version = ver;
 
-  e = cache_find(c, "ssa");
-  if (e && e->version == ver && e->data)
-    return (const SsaView *)e->data;
+  e = cache_find(c, name);
+  if (e && e->version == ver)
+    return e->data;
   if (!e)
-    e = cache_add(c, "ssa");
+    e = cache_add(c, name);
   if (!e)
     return NULL;
-  if (ssa_analyze(f, &view) != 0)
+
+  entry = analysis_registry_find(reg, name);
+  if (!entry || !entry->run)
     return NULL;
-  if (e->data && e->destroy)
-    e->destroy(e->data);
-  e->data = view;
-  e->version = ver;
-  e->destroy = (void (*)(void *))ssa_view_free;
-  return view;
+
+  {
+    void (*destroy)(void *) = NULL;
+    void *data = entry->run(ctx, f, &destroy);
+    if (e->data && e->destroy)
+      e->destroy(e->data);
+    e->data = data;
+    e->version = ver;
+    e->destroy = destroy;
+    return data;
+  }
+}
+
+Cfg *ctx_cfg(PassContext *ctx) {
+  return (Cfg *)analysis_registry_get(NULL, ctx, "cfg");
+}
+
+size_t *ctx_idom(PassContext *ctx) {
+  return (size_t *)analysis_registry_get(NULL, ctx, "idom");
+}
+
+const SsaView *ctx_ssa(PassContext *ctx) {
+  return (const SsaView *)analysis_registry_get(NULL, ctx, "ssa");
 }
 
 void *ctx_liveness(PassContext *ctx) {
-  (void)ctx;
-  return NULL;
+  return analysis_registry_get(NULL, ctx, "liveness");
 }

@@ -1132,6 +1132,68 @@ static void test_cfg_fanin_split(void) {
   ir_module_destroy(m);
 }
 
+static void *test_analysis_run(PassContext *ctx, IrFunction *f, void (**destroy)(void *)) {
+  (void)ctx; (void)f;
+  int *p = malloc(sizeof(int));
+  assert(p);
+  *p = 42;
+  if (destroy)
+    *destroy = free;
+  return p;
+}
+
+static void test_analysis_registry(void) {
+  AnalysisRegistry *reg = analysis_registry_new();
+  assert(reg);
+  assert(analysis_registry_add(reg, "foo", test_analysis_run) == 0);
+  assert(analysis_registry_add(reg, "foo", test_analysis_run) < 0);
+  assert(analysis_registry_add(reg, "", test_analysis_run) < 0);
+  assert(analysis_registry_add(reg, "bar", NULL) < 0);
+  assert(analysis_registry_find(reg, "foo") != NULL);
+  assert(analysis_registry_find(reg, "missing") == NULL);
+  assert(strcmp(analysis_entry_name(analysis_registry_find(reg, "foo")), "foo") == 0);
+
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "f", IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  assert(entry);
+  assert(ir_ret(entry, ir_imm(IR_W, 0)) == 0);
+  PassContext *ctx = pass_context_new(m);
+  pass_context_set_function(ctx, f);
+
+  int *a1 = (int *)analysis_registry_get(reg, ctx, "foo");
+  assert(a1 && *a1 == 42);
+  int *a2 = (int *)analysis_registry_get(reg, ctx, "foo");
+  assert(a1 == a2);
+
+  AnalysisRegistry *def = analysis_registry_default();
+  assert(def);
+  assert(analysis_registry_find(def, "cfg") != NULL);
+  assert(analysis_registry_find(def, "idom") != NULL);
+  assert(analysis_registry_find(def, "ssa") != NULL);
+  assert(analysis_registry_find(def, "liveness") != NULL);
+  assert(ctx_cfg(ctx) != NULL);
+  assert(ctx_ssa(ctx) != NULL);
+  assert(ctx_liveness(ctx) == NULL);
+
+  {
+    IrBlock *extra = ir_block(f, "extra");
+    assert(extra && ir_ret(extra, ir_imm(IR_W, 0)) == 0);
+  }
+  int *a3 = (int *)analysis_registry_get(reg, ctx, "foo");
+  assert(a3 && a3 != a1);
+
+  AnalysisRegistry *r2 = analysis_registry_new();
+  assert(r2);
+  assert(analysis_register_defaults(r2) == 0);
+  analysis_registry_free(r2);
+
+  pass_context_free(ctx);
+  analysis_registry_free(reg);
+  ir_module_destroy(m);
+}
+
+
 int main(void) {
   test_pass_scratch_cleanup();
   test_float_immediate_folds();
@@ -1151,6 +1213,7 @@ int main(void) {
   test_ssa_promote_refuses_unreachable();
   test_ssa_view_analysis();
   test_ssa_dominance();
+  test_analysis_registry();
   test_mutation_helpers();
   test_cfg_queries_and_critical_edges();
   test_cfg_mutations();
