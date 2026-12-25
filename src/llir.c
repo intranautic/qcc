@@ -3,13 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-struct IrTemp {
-  IrTemp *next;
-  IrFunction *owner;
-  IrType type;
-  size_t id;
-};
-
 static int scalar(IrType t) { return t >= IR_W && t <= IR_D; }
 static int integer_type(IrType t) {
   return t == IR_W || t == IR_L || t == IR_PTR;

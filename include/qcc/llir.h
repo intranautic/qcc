@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#ifndef QCC_USE_HANDLES
+#define QCC_USE_HANDLES 0
+#endif
+
 typedef struct IrModule IrModule;
 typedef struct IrFunction IrFunction;
 typedef struct IrBlock IrBlock;
@@ -25,6 +29,12 @@ typedef enum {
   IR_S,
   IR_D
 } IrType;
+struct IrTemp {
+  IrTemp *next;
+  struct IrFunction *owner;
+  IrType type;
+  size_t id;
+};
 typedef enum {
   IR_COPY,
   IR_ADD,
