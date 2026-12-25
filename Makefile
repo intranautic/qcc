@@ -22,7 +22,7 @@ RELEASE := build/release
 OBJECTS := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 RELEASE_OBJECTS := $(patsubst src/%.c,$(RELEASE)/obj/%.o,$(SOURCES))
 UNIT_PROBES := build/test_config build/test_codegen build/test_error \
-	build/test_hashmap build/test_ir_emit build/test_llir \
+	build/test_hashmap build/test_ir_emit build/test_ir_pool build/test_llir \
 	build/test_optimize build/test_ast build/test_lexer build/test_literal build/test_logger build/test_parser \
 	build/test_semantics build/test_source build/test_symbol build/test_token
 PROBES := build/pp_dump $(UNIT_PROBES)

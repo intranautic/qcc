@@ -58,7 +58,8 @@ static void test_scratch_transaction(void) {
   ir_txn_free(txn);
   assert(f->next == next && ir_temp_count(f) == 2);
   assert(ir_temp_cleanup(f) == 1);
-  assert(f->first->value.temp == f->temps && f->temps->type == IR_L);
+  assert(f->first->value.temp == ir_temp_from_handle(f, ir_temp_first(f)));
+  assert(f->first->value.temp->type == IR_L);
   txn = ir_txn_begin(f);
   assert(txn && ir_temp_scratch(f).temp);
   assert(ir_txn_commit(txn) == 0);
@@ -67,7 +68,30 @@ static void test_scratch_transaction(void) {
   ir_module_destroy(m);
 }
 
+static void test_temp_pool_growth(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "growth", IR_W);
+  IrValue v = ir_temp(f, IR_W);
+  IrTempH first = ir_temp_first(f);
+  assert(ir_temp_scratch(f).temp);
+  IrTempH hole = ir_temp_first(f);
+  for (int i = 0; i < 1024; ++i)
+    assert(ir_temp(f, IR_L).temp);
+  assert(ir_temp_cleanup(f) == 1);
+  assert(ir_temp(f, IR_W).temp && !ir_temp_from_handle(f, hole));
+  assert(ir_temp_from_handle(f, first) == v.temp);
+  IrTxn *txn = ir_txn_begin(f);
+  assert(txn && ir_temp(f, IR_D).temp);
+  IrTempH transient = ir_temp_first(f);
+  assert(ir_txn_rollback(txn) == 0);
+  ir_txn_free(txn);
+  assert(ir_temp(f, IR_W).temp && !ir_temp_from_handle(f, transient));
+  assert(ir_temp_count(f) == 1027);
+  ir_module_destroy(m);
+}
+
 int main(void) {
+  test_temp_pool_growth();
   test_scratch();
   test_scratch_transaction();
   char name[] = "choose";

@@ -236,12 +236,23 @@ All classes in the transformation pass API must use the opaque pointer (PIMPL) i
 - [x] Gate `IR_TRACE` with `--trace-passes`; send pass names and rewrite counts to stderr.
 - [x] Clean up unreferenced `ir_temp_scratch` values after registered passes and on transaction commit. Use `ir_temp_id_limit` for ID-indexed storage because surviving handles can have gaps.
 
-### Phase 5 — Handles migration (locality)
-- [ ] Migrate IrFunction temps from linked list to dense array (handle-indexed). make check.
-- [ ] Migrate IrFunction blocks from linked list to dense array. make check.
-- [ ] Migrate IrBlock insts from linked list to dense array. make check.
-- [ ] Migrate IrModule functions/data from linked list to dense array. make check.
-- [ ] Remove linked-list fields once all callers updated. make check.
+### Phase 5 — Stable slab implementation plan
+
+**Goal:** Make handle lookup constant time and store related objects together without invalidating live pointers when storage grows.
+
+**Architecture:** Use fixed-size contiguous pages behind an opaque `IrPool` (`src/ir_pool.h`, `src/ir_pool.c`). A growable index maps owner-local handles to slots. Keep a packed array of live slots for storage iteration, separate from logical IR order. Recycle vacant slots without reissuing deleted handles. Compact the index of live slots only; moving live objects would invalidate `IrValue` and other borrowed pointers.
+
+**Tech stack and spec:** C99, `include/qcc/api.h` and `src/api.c`, section 7 above. Stable slabs supersede the single reallocating array proposal. Keep zero invalid, hide storage from passes, and preserve iteration order. Raw pointers expire on deletion or transaction rollback.
+
+**Review focus:** Growth with retained pointers, holes and reuse, rollback after deletion, instruction moves between blocks, and module pruning with live siblings.
+
+For each step, add the named regression in `tests/test_llir.c` first, reproduce the failure with `make build/test_llir && ./build/test_llir`, then implement and require `make check` to exit 0 before committing by path on `main`.
+
+- [x] **Temps:** `test_temp_pool_growth` covers page growth, scratch slot reuse and discarded transaction handles. `ir_temp` preserves `id + 1`; rollback retains the highest issued ID. Snapshot value remapping uses direct handle lookup.
+- [ ] **Blocks:** `test_block_pool_order` inserts after entry, removes a middle block and rolls back. Verify original handles resolve to restored blocks in original order. Migrate block construction, removal, lookup and snapshots in the same files.
+- [ ] **Instructions:** `test_inst_pool_moves` splits and merges a block, checking pointer identity, block membership, ordering and stale handles after erase. Use function-owned pages so moves preserve addresses; validate the block on lookup. Cover builders, PHI insertion, destruction and snapshots.
+- [ ] **Functions and data:** `test_module_pool_prune` grows both pools, prunes a function and checks surviving handles, data order and counts. Migrate module builders, pruning and teardown; keep transaction snapshots independent of module ownership.
+- [ ] **Traversal:** Replace residual list traversal with ordered handle accessors in builders, passes, analyses, emitters and tests. Remove migrated node links from `include/qcc/llir.h`. Check mutation during traversal with `test_pool_erase_iteration` and run the full suite again.
 
 ### Phase 6 — SSA as immutable analysis
 - [ ] Refactor ssa_construct_function into ssa_analyze returning immutable SsaView.

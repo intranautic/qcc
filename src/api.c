@@ -1,4 +1,5 @@
 #include "qcc/api.h"
+#include "ir_pool.h"
 #include "qcc/llir.h"
 
 /* Functions within a module. */
@@ -143,35 +144,21 @@ IrInstH ir_inst_next(IrBlock *b, IrInstH h) {
 IrTempH ir_temp_handle(IrFunction *f, IrTemp *t) {
   if (!f || !t)
     return 0;
-  for (IrTemp *cur = f->temps; cur; cur = cur->next)
-    if (cur == t)
-      return (IrTempH)(cur->id + 1);
-  return 0;
+  IrTempH h = t->id + 1;
+  return ir_temp_from_handle(f, h) == t ? h : 0;
 }
 
 IrTemp *ir_temp_from_handle(IrFunction *f, IrTempH h) {
-  if (!f || h == 0)
-    return NULL;
-  for (IrTemp *cur = f->temps; cur; cur = cur->next)
-    if (cur->id == h - 1)
-      return cur;
-  return NULL;
+  return f ? ir_pool_get(f->temp_pool, h) : NULL;
 }
 
 IrTempH ir_temp_first(IrFunction *f) {
-  if (!f || !f->temps)
-    return 0;
-  return ir_temp_handle(f, f->temps);
+  return f ? f->newest_temp : 0;
 }
 
 IrTempH ir_temp_next(IrFunction *f, IrTempH h) {
-  IrTemp *cur;
-  if (!f || h == 0)
-    return 0;
-  cur = ir_temp_from_handle(f, h);
-  if (!cur || !cur->next)
-    return 0;
-  return ir_temp_handle(f, cur->next);
+  IrTemp *cur = ir_temp_from_handle(f, h);
+  return cur ? cur->older : 0;
 }
 
 /* Data objects within a module. */

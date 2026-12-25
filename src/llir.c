@@ -1,4 +1,5 @@
 #include "qcc/llir.h"
+#include "ir_pool.h"
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,14 +132,14 @@ IrValue ir_global_tls(const char *name, IrType type) {
 }
 
 IrValue ir_temp(IrFunction *f, IrType type) {
-  if (!f || !scalar(type) || f->next_temp_id >= UINT32_MAX)
+  if (!f || !scalar(type))
     return invalid_value();
-  IrTemp *t = malloc(sizeof(*t));
+  uint32_t h;
+  IrTemp *t = ir_pool_add(&f->temp_pool, sizeof(*t), &h);
   if (!t)
     return invalid_value();
-  *t = (IrTemp){.next = f->temps, .owner = f, .type = type,
-                .id = f->next_temp_id++};
-  f->temps = t;
+  *t = (IrTemp){.older = f->newest_temp, .owner = f, .type = type, .id = h - 1};
+  f->newest_temp = h;
   f->version++;
   return (IrValue){type, t, 0, NULL};
 }
@@ -146,7 +147,7 @@ IrValue ir_temp(IrFunction *f, IrType type) {
 IrValue ir_temp_scratch_typed(IrFunction *f, IrType type) {
   IrValue v = ir_temp(f, type);
   if (v.temp) {
-    f->temps->scratch = 1;
+    ((IrTemp *)v.temp)->scratch = 1;
     f->scratch_count++;
   }
   return v;
@@ -180,16 +181,16 @@ size_t ir_temp_cleanup(IrFunction *f) {
     }
   }
   size_t removed = 0;
-  IrTemp **link = &f->temps;
+  uint32_t *link = &f->newest_temp;
   while (*link) {
-    IrTemp *t = *link;
+    IrTemp *t = ir_pool_get(f->temp_pool, *link);
     if (t->scratch && !t->referenced) {
-      *link = t->next;
-      free(t);
+      *link = t->older;
+      ir_pool_remove(f->temp_pool, t->id + 1);
       removed++;
     } else {
       t->referenced = 0;
-      link = &t->next;
+      link = &t->older;
     }
   }
   f->scratch_count -= removed;
@@ -202,18 +203,11 @@ size_t ir_temp_id(const IrTemp *t) { return t ? t->id : 0; }
 IrFunction *ir_temp_owner(const IrTemp *t) { return t ? t->owner : NULL; }
 IrType ir_temp_type(const IrTemp *t) { return t ? t->type : IR_INVALID; }
 size_t ir_temp_count(const IrFunction *f) {
-  size_t n = 0;
-  for (const IrTemp *t = f ? f->temps : NULL; t; t = t->next)
-    n++;
-  return n;
+  return f ? ir_pool_count(f->temp_pool) : 0;
 }
 
 size_t ir_temp_id_limit(const IrFunction *f) {
-  size_t limit = 0;
-  for (const IrTemp *t = f ? f->temps : NULL; t; t = t->next)
-    if (t->id + 1 > limit)
-      limit = t->id + 1;
-  return limit;
+  return f ? f->newest_temp : 0;
 }
 
 int ir_temp_types(const IrFunction *f, IrType *out, size_t count) {
@@ -224,7 +218,8 @@ int ir_temp_types(const IrFunction *f, IrType *out, size_t count) {
     return -1;
   for (size_t id = 0; id < limit; id++)
     out[id] = IR_INVALID;
-  for (const IrTemp *t = f->temps; t; t = t->next) {
+  for (size_t i = 0; i < ir_temp_count(f); ++i) {
+    const IrTemp *t = ir_pool_at(f->temp_pool, i);
     if (t->id >= count)
       return -1;
     out[t->id] = t->type;
@@ -1207,12 +1202,9 @@ int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with) {
   } else if (with.type != IR_W && with.type != IR_L && with.type != IR_PTR) {
     return -1;
   }
-  IrType ftype = IR_INVALID;
-  for (IrTemp *t = f->temps; t; t = t->next)
-    if (t == from) {
-      ftype = t->type;
-      break;
-    }
+  if (ir_pool_get(f->temp_pool, from->id + 1) != from)
+    return -1;
+  IrType ftype = from->type;
   if (ftype == IR_INVALID)
     return -1;
   IrType wtype = with.type;
@@ -1511,11 +1503,7 @@ void ir_module_prune(IrModule *m, const unsigned char *keep) {
       free(p->name);
       free(p);
     }
-    while (f->temps) {
-      IrTemp *t = f->temps;
-      f->temps = t->next;
-      free(t);
-    }
+    ir_pool_free(f->temp_pool);
     free(f->name);
     free(f);
   }

@@ -31,7 +31,7 @@ typedef enum {
   IR_D
 } IrType;
 struct IrTemp {
-  IrTemp *next;
+  uint32_t older;
   struct IrFunction *owner;
   IrType type;
   size_t id;
@@ -141,10 +141,11 @@ struct IrFunction {
   int exported;
   IrFunction *next;
   IrBlock *first, *last;
-  IrTemp *temps;
+  struct IrPool *temp_pool;
+  uint32_t newest_temp;
   IrParam *params, *last_param;
   uint64_t version;
-  size_t next_temp_id, scratch_count;
+  size_t scratch_count;
 };
 struct IrBlock {
   char *name;

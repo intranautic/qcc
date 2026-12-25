@@ -1,4 +1,5 @@
 #include "qcc/txn.h"
+#include "ir_pool.h"
 #include "qcc/llir.h"
 
 #include <stdlib.h>
@@ -14,16 +15,9 @@ struct IrTxn {
 /* Deep copy helpers                                                  */
 /* ------------------------------------------------------------------ */
 
-static IrValue map_value(IrValue v, IrTemp **old_temps, IrTemp **new_temps,
-                         size_t ntemp) {
-  if (v.temp) {
-    for (size_t i = 0; i < ntemp; i++) {
-      if (old_temps[i] == (IrTemp *)v.temp) {
-        v.temp = new_temps[i];
-        return v;
-      }
-    }
-  }
+static IrValue map_value(IrValue v, IrFunction *dst) {
+  if (v.temp)
+    v.temp = ir_pool_get(dst->temp_pool, v.temp->id + 1);
   return v;
 }
 
@@ -60,13 +54,8 @@ static void free_function_contents(IrFunction *f) {
   f->first = NULL;
   f->last = NULL;
 
-  IrTemp *t = f->temps;
-  while (t) {
-    IrTemp *nt = t->next;
-    free(t);
-    t = nt;
-  }
-  f->temps = NULL;
+  ir_pool_free(f->temp_pool);
+  f->temp_pool = NULL;
 
   IrParam *p = f->params;
   while (p) {
@@ -82,12 +71,22 @@ static void free_function_contents(IrFunction *f) {
   f->name = NULL;
 }
 
-static void copy_function(IrFunction *dst, const IrFunction *src) {
-  if (!dst)
-    return;
+static int copy_function(IrFunction *dst, const IrFunction *src) {
+  IrPool *temps = NULL;
+  uint32_t high = ir_pool_limit(dst->temp_pool);
+  if (ir_pool_limit(src->temp_pool) > high)
+    high = ir_pool_limit(src->temp_pool);
+  if (high && !ir_pool_reserve_ids(&temps, sizeof(IrTemp), high))
+    goto fail;
+  for (size_t i = 0; i < ir_temp_count(src); ++i) {
+    const IrTemp *t = ir_pool_at(src->temp_pool, i);
+    IrTemp *copy = ir_pool_restore(&temps, sizeof(*t), t->id + 1);
+    if (!copy)
+      goto fail;
+    *copy = *t;
+    copy->owner = dst;
+  }
   free_function_contents(dst);
-  if (!src)
-    return;
 
   dst->name = src->name ? strdup(src->name) : NULL;
   dst->result = src->result;
@@ -95,29 +94,9 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
   dst->exported = src->exported;
   dst->version = src->version;
   /* The module owns dst->next. A rollback must preserve its siblings. */
-  dst->next_temp_id = src->next_temp_id;
+  dst->temp_pool = temps;
+  dst->newest_temp = src->newest_temp;
   dst->scratch_count = src->scratch_count;
-
-  /* temps */
-  size_t ntemp = 0;
-  for (const IrTemp *t = src->temps; t; t = t->next)
-    ntemp++;
-  IrTemp **old_temps = ntemp ? calloc(ntemp, sizeof(*old_temps)) : NULL;
-  IrTemp **new_temps = ntemp ? calloc(ntemp, sizeof(*new_temps)) : NULL;
-  size_t ti = 0;
-  for (const IrTemp *t = src->temps; t; t = t->next) {
-    old_temps[ti] = (IrTemp *)t;
-    new_temps[ti] = calloc(1, sizeof(*new_temps[ti]));
-    new_temps[ti]->owner = dst;
-    new_temps[ti]->type = t->type;
-    new_temps[ti]->id = t->id;
-    new_temps[ti]->scratch = t->scratch;
-    new_temps[ti]->next = NULL;
-    ti++;
-  }
-  for (ti = 0; ti < ntemp; ti++)
-    new_temps[ti]->next = (ti + 1 < ntemp) ? new_temps[ti + 1] : NULL;
-  dst->temps = ntemp ? new_temps[0] : NULL;
 
   /* params */
   IrParam *last_param = NULL;
@@ -125,7 +104,7 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
     IrParam *np = calloc(1, sizeof(*np));
     np->name = p->name ? strdup(p->name) : NULL;
     np->type = p->type;
-    np->value = map_value(p->value, old_temps, new_temps, ntemp);
+    np->value = map_value(p->value, dst);
     np->next = NULL;
     if (!dst->params)
       dst->params = np;
@@ -148,7 +127,7 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
     new_blocks[bi]->name = b->name ? strdup(b->name) : NULL;
     new_blocks[bi]->function = dst;
     new_blocks[bi]->term = b->term;
-    new_blocks[bi]->value = map_value(b->value, old_temps, new_temps, ntemp);
+    new_blocks[bi]->value = map_value(b->value, dst);
     new_blocks[bi]->target = NULL;
     new_blocks[bi]->otherwise = NULL;
     new_blocks[bi]->first = NULL;
@@ -177,15 +156,15 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
     for (const IrInst *in = b->first; in; in = in->next) {
       IrInst *ni = calloc(1, sizeof(*ni));
       ni->op = in->op;
-      ni->dest = map_value(in->dest, old_temps, new_temps, ntemp);
-      ni->a = map_value(in->a, old_temps, new_temps, ntemp);
-      ni->b = map_value(in->b, old_temps, new_temps, ntemp);
+      ni->dest = map_value(in->dest, dst);
+      ni->a = map_value(in->a, dst);
+      ni->b = map_value(in->b, dst);
       ni->callee = in->callee ? strdup(in->callee) : NULL;
       ni->nargs = in->nargs;
       if (in->nargs) {
         ni->args = calloc(in->nargs, sizeof(*ni->args));
         for (size_t k = 0; k < in->nargs; k++)
-          ni->args[k] = map_value(in->args[k], old_temps, new_temps, ntemp);
+          ni->args[k] = map_value(in->args[k], dst);
       } else {
         ni->args = NULL;
       }
@@ -196,13 +175,13 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
           ni->phi[k].block =
               find_block(in->phi[k].block, old_blocks, new_blocks, nblk);
           ni->phi[k].value =
-              map_value(in->phi[k].value, old_temps, new_temps, ntemp);
+              map_value(in->phi[k].value, dst);
         }
       } else {
         ni->phi = NULL;
       }
       ni->next = NULL;
-      ni->callee_val = map_value(in->callee_val, old_temps, new_temps, ntemp);
+      ni->callee_val = map_value(in->callee_val, dst);
       ni->named_nargs = in->named_nargs;
       ni->indirect = in->indirect;
       ni->variadic = in->variadic;
@@ -219,10 +198,12 @@ static void copy_function(IrFunction *dst, const IrFunction *src) {
     bi++;
   }
 
-  free(old_temps);
-  free(new_temps);
   free(old_blocks);
   free(new_blocks);
+  return 0;
+fail:
+  ir_pool_free(temps);
+  return -1;
 }
 
 static IrFunction *clone_function(const IrFunction *src) {
@@ -231,7 +212,10 @@ static IrFunction *clone_function(const IrFunction *src) {
   IrFunction *dst = calloc(1, sizeof(*dst));
   if (!dst)
     return NULL;
-  copy_function(dst, src);
+  if (copy_function(dst, src) < 0) {
+    free(dst);
+    return NULL;
+  }
   return dst;
 }
 
@@ -245,6 +229,10 @@ IrTxn *ir_txn_begin(IrFunction *f) {
     return NULL;
   txn->function = f;
   txn->snapshot = clone_function(f);
+  if (!txn->snapshot) {
+    free(txn);
+    return NULL;
+  }
   txn->changed = 0;
   return txn;
 }
@@ -262,8 +250,8 @@ int ir_txn_commit(IrTxn *txn) {
 int ir_txn_rollback(IrTxn *txn) {
   if (!txn || !txn->function)
     return -1;
-  if (txn->snapshot)
-    copy_function(txn->function, txn->snapshot);
+  if (!txn->snapshot || copy_function(txn->function, txn->snapshot) < 0)
+    return -1;
   txn->changed = 0;
   return 0;
 }
