@@ -1,6 +1,58 @@
 #include "qcc/api.h"
 #include "qcc/txn.h"
 #include <assert.h>
+#include <stdio.h>
+
+static void test_module_pool_prune(void) {
+  enum { N = 192 };
+  IrModule *m = ir_module_new();
+  IrFunction *funcs[N];
+  IrData *data[N];
+  IrFuncH fh[N];
+  IrDataH dh[N];
+  unsigned char keep[2 * N];
+  for (int i = 0; i < N; ++i) {
+    char name[32];
+    snprintf(name, sizeof name, "fn%d", i);
+    funcs[i] = ir_function(m, name, IR_W);
+    assert(funcs[i]);
+    fh[i] = ir_func_handle(m, funcs[i]);
+    snprintf(name, sizeof name, "data%d", i);
+    if (i % 3 == 0)
+      assert(ir_data_scalar(m, name, 4, i) == 0);
+    else if (i % 3 == 1)
+      assert(ir_data_blob(m, name, 1, "x", 1) == 0);
+    else
+      assert(ir_data_string(m, "x", 1));
+    data[i] = m->data_last;
+    dh[i] = ir_data_handle(m, data[i]);
+    assert(fh[i] && dh[i]);
+    keep[i] = i != 0;
+    keep[N + i] = i % 2;
+  }
+  assert(ir_func_count(m) == N && ir_data_count(m) == N);
+  ir_module_prune(m, keep);
+  assert(ir_func_count(m) == N - 1 && ir_data_count(m) == N / 2);
+  assert(!ir_func_from_handle(m, fh[0]));
+  IrFuncH f = ir_func_first(m);
+  IrDataH d = ir_data_first(m);
+  for (int i = 0; i < N; ++i) {
+    if (keep[i]) {
+      assert(f == fh[i] && ir_func_from_handle(m, f) == funcs[i]);
+      f = ir_func_next(m, f);
+    }
+    if (keep[N + i]) {
+      assert(d == dh[i] && ir_data_from_handle(m, d) == data[i]);
+      d = ir_data_next(m, d);
+    } else {
+      assert(!ir_data_from_handle(m, dh[i]));
+    }
+  }
+  assert(!f && !d);
+  assert(ir_function(m, "new_fn", IR_W) && !ir_func_from_handle(m, fh[0]));
+  assert(ir_data_string(m, "y", 1) && !ir_data_from_handle(m, dh[N - 2]));
+  ir_module_destroy(m);
+}
 
 static void test_block_pool_order(void) {
   IrModule *m = ir_module_new();
@@ -144,6 +196,7 @@ int main(void) {
   test_inst_pool_moves();
   test_block_pool_order();
   test_temp_pool_growth();
+  test_module_pool_prune();
   test_scratch();
   test_scratch_transaction();
   char name[] = "choose";

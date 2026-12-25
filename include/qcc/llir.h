@@ -107,6 +107,8 @@ typedef struct IrDataPatch {
  * removal or ir_module_destroy. Traverse functions, blocks and instructions
  * in insertion order and use the builders to mutate the model. */
 struct IrData {
+  IrModule *module;
+  uint32_t handle;
   char *name;
   char *bytes;
   size_t length;
@@ -121,6 +123,7 @@ struct IrData {
   IrData *next;
 };
 struct IrModule {
+  struct IrPool *func_pool, *data_pool;
   IrFunction *first, *last;
   IrData *data_first, *data_last;
   size_t data_count, next_string;
@@ -135,6 +138,8 @@ struct IrParam {
   IrParam *next;
 };
 struct IrFunction {
+  IrModule *module;
+  uint32_t handle;
   char *name;
   IrType result;
   int variadic;

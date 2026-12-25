@@ -29,11 +29,14 @@ IrFunction *ir_function(IrModule *m, const char *name, IrType result) {
   for (f = m->first; f; f = f->next)
     if (!strcmp(name, f->name))
       return NULL;
-  f = calloc(1, sizeof(*f));
+  uint32_t handle;
+  f = ir_pool_add(&m->func_pool, sizeof(*f), &handle);
   if (!f)
     return NULL;
+  f->module = m;
+  f->handle = handle;
   if (!(f->name = strdup(name))) {
-    free(f);
+    ir_pool_remove(m->func_pool, handle);
     return NULL;
   }
   f->result = result;
@@ -241,6 +244,16 @@ const char *ir_data_lookup(IrModule *m, const char *name) {
   return NULL;
 }
 
+static IrData *add_data(IrModule *m) {
+  uint32_t handle;
+  IrData *d = ir_pool_add(&m->data_pool, sizeof(*d), &handle);
+  if (d) {
+    d->module = m;
+    d->handle = handle;
+  }
+  return d;
+}
+
 int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init) {
   IrData *d;
   if (!m || !valid_name(name) || (width != 4 && width != 8))
@@ -248,12 +261,12 @@ int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init) {
   for (d = m->data_first; d; d = d->next)
     if (!strcmp(d->name, name))
       return -1;
-  d = calloc(1, sizeof(*d));
+  d = add_data(m);
   if (!d)
     return -1;
   d->name = strdup(name);
   if (!d->name) {
-    free(d);
+    ir_pool_remove(m->data_pool, d->handle);
     return -1;
   }
   d->scalar = 1;
@@ -277,7 +290,7 @@ int ir_data_blob(IrModule *m, const char *name, int align, const char *bytes,
   for (d = m->data_first; d; d = d->next)
     if (!strcmp(d->name, name))
       return -1;
-  d = calloc(1, sizeof(*d));
+  d = add_data(m);
   if (!d)
     return -1;
   d->name = strdup(name);
@@ -285,7 +298,7 @@ int ir_data_blob(IrModule *m, const char *name, int align, const char *bytes,
   if (!d->name || !d->bytes) {
     free(d->name);
     free(d->bytes);
-    free(d);
+    ir_pool_remove(m->data_pool, d->handle);
     return -1;
   }
   memcpy(d->bytes, bytes, length);
@@ -360,7 +373,7 @@ const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
   char name[32];
   if (!m || !bytes)
     return NULL;
-  d = calloc(1, sizeof(*d));
+  d = add_data(m);
   if (!d)
     return NULL;
   /* Pruning may leave gaps in the sequence of string labels. */
@@ -372,7 +385,7 @@ const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
   if (!d->name || !d->bytes) {
     free(d->name);
     free(d->bytes);
-    free(d);
+    ir_pool_remove(m->data_pool, d->handle);
     return NULL;
   }
   if (length)
@@ -1383,7 +1396,7 @@ void ir_module_prune(IrModule *m, const unsigned char *keep) {
     }
     ir_pool_free(f->temp_pool);
     free(f->name);
-    free(f);
+    ir_pool_remove(m->func_pool, f->handle);
   }
   IrData **data = &m->data_first;
   m->data_last = NULL;
@@ -1406,7 +1419,7 @@ void ir_module_prune(IrModule *m, const unsigned char *keep) {
     }
     free(d->name);
     free(d->bytes);
-    free(d);
+    ir_pool_remove(m->data_pool, d->handle);
   }
   m->version++;
 }
@@ -1517,6 +1530,8 @@ void ir_module_destroy(IrModule *m) {
   if (!m)
     return;
   ir_module_prune(m, NULL);
+  ir_pool_free(m->func_pool);
+  ir_pool_free(m->data_pool);
   while (m->asm_first) {
     IrAsmHelper *h = m->asm_first;
     m->asm_first = h->next;

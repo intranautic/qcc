@@ -4,48 +4,26 @@
 
 /* Functions within a module. */
 IrFuncH ir_func_handle(IrModule *m, IrFunction *f) {
-  size_t i = 1;
-  if (!m || !f)
+  if (!m || !f || f->module != m)
     return 0;
-  for (IrFunction *cur = m->first; cur; cur = cur->next, i++)
-    if (cur == f)
-      return (IrFuncH)i;
-  return 0;
+  return ir_func_from_handle(m, f->handle) == f ? f->handle : 0;
 }
 
 IrFunction *ir_func_from_handle(IrModule *m, IrFuncH h) {
-  size_t i = 1;
-  if (!m || h == 0)
-    return NULL;
-  for (IrFunction *cur = m->first; cur; cur = cur->next, i++)
-    if (i == h)
-      return cur;
-  return NULL;
+  return m ? ir_pool_get(m->func_pool, h) : NULL;
 }
 
 size_t ir_func_count(IrModule *m) {
-  size_t n = 0;
-  if (!m)
-    return 0;
-  for (IrFunction *cur = m->first; cur; cur = cur->next)
-    n++;
-  return n;
+  return m ? ir_pool_count(m->func_pool) : 0;
 }
 
 IrFuncH ir_func_first(IrModule *m) {
-  if (!m || !m->first)
-    return 0;
-  return 1;
+  return m && m->first ? m->first->handle : 0;
 }
 
 IrFuncH ir_func_next(IrModule *m, IrFuncH h) {
-  IrFunction *cur;
-  if (!m || h == 0)
-    return 0;
-  cur = ir_func_from_handle(m, h);
-  if (!cur || !cur->next)
-    return 0;
-  return ir_func_handle(m, cur->next);
+  IrFunction *cur = ir_func_from_handle(m, h);
+  return cur && cur->next ? cur->next->handle : 0;
 }
 
 /* Blocks within a function. */
@@ -126,47 +104,24 @@ IrTempH ir_temp_next(IrFunction *f, IrTempH h) {
 
 /* Data objects within a module. */
 IrDataH ir_data_handle(IrModule *m, IrData *d) {
-  size_t n = 1;
-  if (!m || !d)
+  if (!m || !d || d->module != m)
     return 0;
-  for (IrData *cur = m->data_first; cur; cur = cur->next, n++)
-    if (cur == d)
-      return (IrDataH)n;
-  return 0;
+  return ir_data_from_handle(m, d->handle) == d ? d->handle : 0;
 }
 
 IrData *ir_data_from_handle(IrModule *m, IrDataH h) {
-  size_t n = 1;
-  if (!m || h == 0)
-    return NULL;
-  for (IrData *cur = m->data_first; cur; cur = cur->next, n++)
-    if (n == h)
-      return cur;
-  return NULL;
+  return m ? ir_pool_get(m->data_pool, h) : NULL;
 }
 
 size_t ir_data_count(IrModule *m) {
-  /* Keep in sync with IrModule::data_count when maintained. */
-  size_t n = 0;
-  if (!m)
-    return 0;
-  for (IrData *cur = m->data_first; cur; cur = cur->next)
-    n++;
-  return n;
+  return m ? ir_pool_count(m->data_pool) : 0;
 }
 
 IrDataH ir_data_first(IrModule *m) {
-  if (!m || !m->data_first)
-    return 0;
-  return 1;
+  return m && m->data_first ? m->data_first->handle : 0;
 }
 
 IrDataH ir_data_next(IrModule *m, IrDataH h) {
-  IrData *cur;
-  if (!m || h == 0)
-    return 0;
-  cur = ir_data_from_handle(m, h);
-  if (!cur || !cur->next)
-    return 0;
-  return ir_data_handle(m, cur->next);
+  IrData *cur = ir_data_from_handle(m, h);
+  return cur && cur->next ? cur->next->handle : 0;
 }
