@@ -2610,6 +2610,49 @@ static void check_statement(Checker *checker, Node *node) {
   case NODE_NULL:
     return;
 
+  case NODE_ASM: {
+    AsmStmt *stmt = node->asmstmt;
+    if (!stmt) {
+      fail_node(checker, node, "invalid inline asm statement");
+      return;
+    }
+    for (size_t k = 0; k < stmt->noutputs; k++) {
+      AsmOperand *op = &stmt->outputs[k];
+      Type *t = check_expr(checker, op->expr);
+      if (checker->failed)
+        return;
+      if (!is_modifiable(checker, op->expr)) {
+        fail_node(checker, op->expr,
+                  "inline asm output operand is not an lvalue");
+        return;
+      }
+      if (!t || type_isvoid(t) || (t->kind & TYPE_FUNCTION)) {
+        fail_node(checker, op->expr, "unsupported inline asm output type '%s'",
+                  type_name(t));
+        return;
+      }
+    }
+    for (size_t k = 0; k < stmt->ninputs; k++) {
+      AsmOperand *op = &stmt->inputs[k];
+      Type *t = check_expr(checker, op->expr);
+      if (checker->failed)
+        return;
+      t = decay_array_type(checker, t);
+      if (!t) {
+        fail_node(checker, node, "out of memory");
+        return;
+      }
+      if (type_isvoid(t) || (t->kind & TYPE_FUNCTION)) {
+        fail_node(checker, op->expr, "unsupported inline asm input type '%s'",
+                  type_name(t));
+        return;
+      }
+    }
+    node->type = pred_void;
+    node->sem_op = "asm";
+    return;
+  }
+
   case NODE_EXPR: {
     Type *type = check_expr(checker, node->c.cond);
     if (!checker->failed)
@@ -3273,6 +3316,18 @@ static int validate_stmt_tree(Checker *checker, Node *node) {
     case NODE_NULL:
     case NODE_PROTOTYPE:
       break;
+    case NODE_ASM: {
+      AsmStmt *stmt = n->asmstmt;
+      if (stmt) {
+        for (size_t k = 0; k < stmt->noutputs; k++)
+          if (!validate_expr_tree(checker, stmt->outputs[k].expr))
+            return 0;
+        for (size_t k = 0; k < stmt->ninputs; k++)
+          if (!validate_expr_tree(checker, stmt->inputs[k].expr))
+            return 0;
+      }
+      break;
+    }
     case NODE_BLOCK:
       if (!validate_stmt_tree(checker, n->c.ifnode))
         return 0;

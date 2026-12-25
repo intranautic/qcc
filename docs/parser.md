@@ -30,7 +30,8 @@ The parser handles:
 * statements: compound blocks, declarations mixed with statements, `if`,
   `while`, `do`, `for`, `switch`/`case`/`default`, labels, `goto`, `break`,
   `continue`, `return`, expression statements and GNU `asm` statements
-  (parsed and discarded as no-ops for header compatibility);
+  (including extended GCC/Clang templates, operands, constraints and
+  clobbers);
 * full C expression precedence including casts, `sizeof`, compound literals,
   comma, assignment/compound assignment and ternary expressions.
 

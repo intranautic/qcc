@@ -1811,34 +1811,239 @@ static int tok_is_asm_qualifier(const Token *token) {
          !strcmp(token->spelling, "goto");
 }
 
-/* GNU inline assembly is not lowered; consume one asm statement so headers
-   such as SDL_endian.h parse. */
-static Node *parse_asm_statement(Parser *parser) {
-  const Token *start = parser_take(parser);
-  int depth = 0;
-  while (tok_is_asm_qualifier(parser_peek(parser)))
-    parser_take(parser);
-  if (!tok_is_punct(parser_peek(parser), "(")) {
-    parser_fail(parser, parser_peek(parser), "expected '(' after asm");
-    return NULL;
-  }
-  parser_take(parser);
-  depth = 1;
-  while (depth > 0) {
+static char *parser_asm_string(Parser *parser) {
+  char *out = NULL;
+  size_t len = 0, cap = 0;
+  for (;;) {
     const Token *token = parser_peek(parser);
-    if (!token) {
-      parser_fail(parser, parser_last(parser), "unterminated asm statement");
+    DecodedString decoded;
+    if (!token || token->cclass != TOKEN_CLASS_STRING)
+      break;
+    parser_take(parser);
+    if (literal_decode_string(token->spelling, &decoded) != LITERAL_OK ||
+        decoded.wide) {
+      literal_decoded_string_free(&decoded);
+      parser_fail(parser, token, "invalid inline asm string literal");
+      free(out);
       return NULL;
     }
-    if (tok_is_punct(token, "("))
-      depth++;
-    else if (tok_is_punct(token, ")"))
-      depth--;
-    parser_take(parser);
+    if (len + decoded.bytes + 1 > cap) {
+      size_t grow = cap ? cap * 2 : 64;
+      while (grow < len + decoded.bytes + 1)
+        grow *= 2;
+      char *grown = realloc(out, grow);
+      if (!grown) {
+        literal_decoded_string_free(&decoded);
+        parser_fail(parser, token, "out of memory in inline asm");
+        free(out);
+        return NULL;
+      }
+      out = grown;
+      cap = grow;
+    }
+    memcpy(out + len, decoded.data, decoded.bytes);
+    len += decoded.bytes;
+    out[len] = '\0';
+    literal_decoded_string_free(&decoded);
   }
-  if (!parser_expect_punct(parser, ";", "expected ';' after asm statement"))
+  if (!out) {
+    parser_fail(parser, parser_peek(parser),
+                "expected string literal in inline asm");
     return NULL;
-  return parser_node(parser, NODE_NULL, start);
+  }
+  return out;
+}
+
+static int parse_asm_operands(Parser *parser, AsmOperand **out,
+                              size_t *out_count) {
+  AsmOperand *operands = NULL;
+  size_t count = 0, cap = 0;
+  const Token *token = parser_peek(parser);
+  if (!token || tok_is_punct(token, ":") || tok_is_punct(token, ")")) {
+    *out = NULL;
+    *out_count = 0;
+    return 0;
+  }
+  for (;;) {
+    char *name = NULL;
+    char *constraint;
+    Node *expr;
+    if (tok_is_punct(parser_peek(parser), "[")) {
+      const Token *n;
+      parser_take(parser);
+      n = parser_peek(parser);
+      if (!tok_is_ident(n)) {
+        parser_fail(parser, n, "expected asm operand name");
+        goto fail;
+      }
+      parser_take(parser);
+      name = strdup(n->spelling ? n->spelling : "");
+      if (!name) {
+        parser_fail(parser, n, "out of memory in inline asm");
+        goto fail;
+      }
+      if (!parser_expect_punct(parser, "]", "expected ']' after asm name"))
+        goto fail;
+    }
+    constraint = parser_asm_string(parser);
+    if (!constraint || parser->failed)
+      goto fail;
+    if (!parser_expect_punct(parser, "(", "expected '(' after asm constraint")) {
+      free(constraint);
+      goto fail;
+    }
+    expr = parse_expression(parser);
+    if (!expr || parser->failed) {
+      free(constraint);
+      goto fail;
+    }
+    if (!parser_expect_punct(parser, ")", "expected ')' after asm operand")) {
+      free(constraint);
+      goto fail;
+    }
+    if (count == cap) {
+      size_t grow = cap ? cap * 2 : 4;
+      AsmOperand *grown = realloc(operands, grow * sizeof *grown);
+      if (!grown) {
+        free(constraint);
+        parser_fail(parser, token, "out of memory in inline asm");
+        goto fail;
+      }
+      operands = grown;
+      cap = grow;
+    }
+    operands[count].name = name;
+    operands[count].constraint = constraint;
+    operands[count].expr = expr;
+    count++;
+    token = parser_peek(parser);
+    if (tok_is_punct(token, ",")) {
+      parser_take(parser);
+      continue;
+    }
+    break;
+  }
+  *out = operands;
+  *out_count = count;
+  return 0;
+fail:
+  for (size_t k = 0; k < count; k++) {
+    free(operands[k].name);
+    free(operands[k].constraint);
+  }
+  free(operands);
+  return -1;
+}
+
+static Node *parse_asm_statement(Parser *parser) {
+  const Token *start = parser_take(parser);
+  AsmStmt *stmt = calloc(1, sizeof *stmt);
+  Node *node;
+  if (!stmt) {
+    parser_fail(parser, start, "out of memory in inline asm");
+    return NULL;
+  }
+  while (tok_is_asm_qualifier(parser_peek(parser))) {
+    const Token *q = parser_take(parser);
+    if (q && q->spelling &&
+        (!strcmp(q->spelling, "volatile") ||
+         !strcmp(q->spelling, "__volatile__")))
+      stmt->is_volatile = 1;
+  }
+  if (!parser_expect_punct(parser, "(", "expected '(' after asm"))
+    goto fail;
+  stmt->tmpl = parser_asm_string(parser);
+  if (!stmt->tmpl || parser->failed)
+    goto fail;
+  if (tok_is_punct(parser_peek(parser), ":")) {
+    parser_take(parser);
+    if (parse_asm_operands(parser, &stmt->outputs, &stmt->noutputs) != 0)
+      goto fail;
+    if (tok_is_punct(parser_peek(parser), ":")) {
+      parser_take(parser);
+      if (parse_asm_operands(parser, &stmt->inputs, &stmt->ninputs) != 0)
+        goto fail;
+      if (tok_is_punct(parser_peek(parser), ":")) {
+        parser_take(parser);
+        if (!tok_is_punct(parser_peek(parser), ":") &&
+            !tok_is_punct(parser_peek(parser), ")")) {
+          for (;;) {
+            char *clobber;
+            if (tok_is_punct(parser_peek(parser), "[")) {
+              const Token *n;
+              parser_take(parser);
+              n = parser_peek(parser);
+              if (!tok_is_ident(n)) {
+                parser_fail(parser, n, "expected clobber name");
+                goto fail;
+              }
+              parser_take(parser);
+              if (!parser_expect_punct(parser, "]",
+                                       "expected ']' after clobber name"))
+                goto fail;
+            }
+            clobber = parser_asm_string(parser);
+            if (!clobber || parser->failed) {
+              free(clobber);
+              goto fail;
+            }
+            char **grown = realloc(stmt->clobbers,
+                                   (stmt->nclobbers + 1) * sizeof *grown);
+            if (!grown) {
+              free(clobber);
+              parser_fail(parser, start, "out of memory in inline asm");
+              goto fail;
+            }
+            stmt->clobbers = grown;
+            stmt->clobbers[stmt->nclobbers++] = clobber;
+            if (!tok_is_punct(parser_peek(parser), ","))
+              break;
+            parser_take(parser);
+          }
+        }
+        if (tok_is_punct(parser_peek(parser), ":")) {
+          parser_take(parser);
+          int depth = 0;
+          while (parser_peek(parser)) {
+            const Token *t = parser_peek(parser);
+            if (depth == 0 && tok_is_punct(t, ")"))
+              break;
+            if (tok_is_punct(t, "("))
+              depth++;
+            else if (tok_is_punct(t, ")"))
+              depth--;
+            parser_take(parser);
+          }
+        }
+      }
+    }
+  }
+  if (!parser_expect_punct(parser, ")", "expected ')' after asm statement"))
+    goto fail;
+  if (!parser_expect_punct(parser, ";", "expected ';' after asm statement"))
+    goto fail;
+  node = parser_node(parser, NODE_ASM, start);
+  if (!node)
+    goto fail;
+  node->asmstmt = stmt;
+  return node;
+fail:
+  free(stmt->tmpl);
+  for (size_t k = 0; k < stmt->noutputs; k++) {
+    free(stmt->outputs[k].name);
+    free(stmt->outputs[k].constraint);
+  }
+  free(stmt->outputs);
+  for (size_t k = 0; k < stmt->ninputs; k++) {
+    free(stmt->inputs[k].name);
+    free(stmt->inputs[k].constraint);
+  }
+  free(stmt->inputs);
+  for (size_t k = 0; k < stmt->nclobbers; k++)
+    free(stmt->clobbers[k]);
+  free(stmt->clobbers);
+  free(stmt);
+  return NULL;
 }
 
 static Node *parse_statement(Parser *parser) {

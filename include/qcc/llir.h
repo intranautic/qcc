@@ -11,6 +11,11 @@ typedef struct IrTemp IrTemp;
 typedef struct IrInst IrInst;
 typedef struct IrParam IrParam;
 typedef struct IrData IrData;
+typedef struct IrAsmHelper {
+  char *name;
+  char *body;
+  struct IrAsmHelper *next;
+} IrAsmHelper;
 typedef enum {
   IR_INVALID = -1,
   IR_VOID,
@@ -107,6 +112,7 @@ struct IrModule {
   IrData *data_first, *data_last;
   size_t data_count, next_string;
   int has_ordered_memory; /* volatile or atomic accesses may be present */
+  IrAsmHelper *asm_first, *asm_last;
 };
 struct IrParam {
   char *name;
@@ -179,6 +185,7 @@ int ir_data_patch(IrModule *m, const char *name, size_t offset,
                   const char *symbol, int64_t addend);
 int ir_data_export(IrModule *m, const char *name);
 int ir_data_thread_local(IrModule *m, const char *name);
+int ir_add_asm_helper(IrModule *m, const char *name, const char *body);
 const char *ir_data_lookup(IrModule *m, const char *name);
 int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out);
 int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs);

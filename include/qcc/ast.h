@@ -8,6 +8,24 @@
 #include "qcc/type.h"
 
 typedef struct node Node;
+
+typedef struct asm_operand {
+  char *name;       /* optional symbolic operand name, owned */
+  char *constraint; /* decoded constraint string, owned */
+  Node *expr;       /* operand expression, owned by the parser registry */
+} AsmOperand;
+
+typedef struct asm_stmt {
+  char *tmpl;       /* decoded instruction template, owned */
+  AsmOperand *outputs;
+  size_t noutputs;
+  AsmOperand *inputs;
+  size_t ninputs;
+  char **clobbers;  /* decoded clobber strings, owned */
+  size_t nclobbers;
+  int is_volatile;
+} AsmStmt;
+
 struct node {
   enum {
     // root node
@@ -48,6 +66,7 @@ struct node {
     NODE_CONTINUE,
     NODE_BREAK,
     NODE_RETURN,
+    NODE_ASM,
     // declarations
     NODE_DECL,
     NODE_ENUM,
@@ -131,6 +150,7 @@ struct node {
     struct {
       const Token *name;
     } ident;
+    AsmStmt *asmstmt;
     const Token *label;
   };
   /* physical span of the construct, 1-based, 0 when unknown */

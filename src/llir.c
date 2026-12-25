@@ -1433,7 +1433,39 @@ void ir_module_prune(IrModule *m, const unsigned char *keep) {
   }
 }
 
+int ir_add_asm_helper(IrModule *m, const char *name, const char *body) {
+  IrAsmHelper *h;
+  if (!m || !name || !*name || !body)
+    return -1;
+  h = calloc(1, sizeof *h);
+  if (!h)
+    return -1;
+  h->name = strdup(name);
+  h->body = strdup(body);
+  if (!h->name || !h->body) {
+    free(h->name);
+    free(h->body);
+    free(h);
+    return -1;
+  }
+  if (m->asm_last)
+    m->asm_last->next = h;
+  else
+    m->asm_first = h;
+  m->asm_last = h;
+  return 0;
+}
+
 void ir_module_destroy(IrModule *m) {
+  if (!m)
+    return;
   ir_module_prune(m, NULL);
+  while (m->asm_first) {
+    IrAsmHelper *h = m->asm_first;
+    m->asm_first = h->next;
+    free(h->name);
+    free(h->body);
+    free(h);
+  }
   free(m);
 }

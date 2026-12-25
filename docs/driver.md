@@ -104,8 +104,10 @@ The native end-to-end path currently supports:
   operations/CAS loops or libatomic calls (the driver adds `-latomic` when
   linking), plus pthread usage when `-pthread` is supplied.
 
-GNU inline `asm` statements are parsed and discarded as no-ops for header
-compatibility rather than emitted. Variable-length arrays, `long double`
-constants/conversions beyond the target profile, and other construct outside
-the subset produce frontend/lowering diagnostics; resolved system headers can
-still fail in the checker when they use unsupported constructs.
+GNU extended inline `asm` statements (GCC/Clang template, output/input
+operands, register/memory/immediate/matching constraints, symbolic operand
+names and clobber lists) are lowered to local assembly helpers appended by the
+driver. Variable-length arrays, `long double` constants/conversions beyond
+the target profile, and other constructs outside the subset produce
+frontend/lowering diagnostics; resolved system headers can still fail in the
+checker when they use unsupported constructs.

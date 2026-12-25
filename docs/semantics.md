@@ -98,7 +98,8 @@ The checker supports scalar integer and floating types (with `long double`
 literal support limited), pointers, arrays, structs/unions, typedefs, enums,
 function prototypes and old-style declarations, variadics, aggregate
 assignment/pass/return, bitfields, initializer designators, C11 atomics,
-thread-local storage, and GNU-compatible attributes/asm no-ops. Unsupported
+thread-local storage, and GNU-compatible attributes and extended inline
+assembly syntax. Unsupported
 constructs (for example non-constant-only parser array bounds such as VLAs,
 unsupported floating forms, constructs outside the documented target profile)
 produce located diagnostics rather than reaching lowering.

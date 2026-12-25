@@ -57,6 +57,7 @@ typedef struct Lower {
   LabelTarget *labels;
   size_t label_count, label_cap;
   size_t anon_counter;
+  size_t asm_counter;
 } Lower;
 static IrValue lower_atomic_load_at(Lower *l, IrValue addr, Type *type,
                                     Node *at);
@@ -3574,12 +3575,630 @@ static void lower_switch(Lower *l, Node *node) {
     l->cur = end_b;
 }
 
+typedef struct AsmBuild {
+  char *data;
+  size_t len, cap;
+} AsmBuild;
+
+static int asm_build_add(AsmBuild *b, const char *text) {
+  size_t n = text ? strlen(text) : 0;
+  if (b->len + n + 1 > b->cap) {
+    size_t cap = b->cap ? b->cap * 2 : 256;
+    while (cap < b->len + n + 1)
+      cap *= 2;
+    char *data = realloc(b->data, cap);
+    if (!data)
+      return -1;
+    b->data = data;
+    b->cap = cap;
+  }
+  if (n)
+    memcpy(b->data + b->len, text, n);
+  b->len += n;
+  b->data[b->len] = '\0';
+  return 0;
+}
+
+static int asm_build_addf(AsmBuild *b, const char *fmt, ...) {
+  char small[256];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(small, sizeof small, fmt, ap);
+  va_end(ap);
+  if (n < 0)
+    return -1;
+  if ((size_t)n < sizeof small)
+    return asm_build_add(b, small);
+  char *big = malloc((size_t)n + 1);
+  if (!big)
+    return -1;
+  va_start(ap, fmt);
+  vsnprintf(big, (size_t)n + 1, fmt, ap);
+  va_end(ap);
+  int r = asm_build_add(b, big);
+  free(big);
+  return r;
+}
+
+typedef struct AsmReg {
+  const char *r64, *r32, *r16, *r8;
+} AsmReg;
+
+static const AsmReg asm_regs[] = {
+    {"rax", "eax", "ax", "al"},
+    {"rcx", "ecx", "cx", "cl"},
+    {"rdx", "edx", "dx", "dl"},
+    {"rbx", "ebx", "bx", "bl"},
+    {"rsp", "esp", "sp", "spl"},
+    {"rbp", "ebp", "bp", "bpl"},
+    {"rsi", "esi", "si", "sil"},
+    {"rdi", "edi", "di", "dil"},
+    {"r8", "r8d", "r8w", "r8b"},
+    {"r9", "r9d", "r9w", "r9b"},
+    {"r10", "r10d", "r10w", "r10b"},
+    {"r11", "r11d", "r11w", "r11b"},
+    {"r12", "r12d", "r12w", "r12b"},
+    {"r13", "r13d", "r13w", "r13b"},
+    {"r14", "r14d", "r14w", "r14b"},
+    {"r15", "r15d", "r15w", "r15b"},
+};
+#define ASM_REG_COUNT (sizeof asm_regs / sizeof asm_regs[0])
+
+static int asm_reg_name_index(const char *name) {
+  if (!name)
+    return -1;
+  char lower[16];
+  size_t n = strlen(name);
+  if (n == 0 || n >= sizeof lower)
+    return -1;
+  for (size_t i = 0; i <= n; i++)
+    lower[i] = (char)tolower((unsigned char)name[i]);
+  for (size_t i = 0; i < ASM_REG_COUNT; i++) {
+    if (!strcmp(lower, asm_regs[i].r64) || !strcmp(lower, asm_regs[i].r32) ||
+        !strcmp(lower, asm_regs[i].r16) || !strcmp(lower, asm_regs[i].r8))
+      return (int)i;
+  }
+  return -1;
+}
+
+static int asm_reg_specific(char c) {
+  switch (c) {
+  case 'a': return 0;
+  case 'b': return 3;
+  case 'c': return 1;
+  case 'd': return 2;
+  case 'S': return 6;
+  case 'D': return 7;
+  default: return -1;
+  }
+}
+
+enum { ASM_KIND_REG = 0, ASM_KIND_MEM = 1, ASM_KIND_IMM = 2 };
+
+typedef struct AsmOpInfo {
+  Node *expr;
+  const AsmOperand *ast;
+  int is_output;
+  int readwrite;
+  int kind;
+  int reg;
+  int width;
+  int slot_off;
+  int match;
+  int64_t imm;
+  char name[64];
+} AsmOpInfo;
+
+static int asm_type_width(const Type *t) {
+  if (!t)
+    return 0;
+  if (t->kind & (TYPE_POINTER | TYPE_ARRAY))
+    return 8;
+  if (TYPE_IS_INTEGER(t) || t->kind == TYPE_BOOL)
+    return (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8)
+               ? t->size
+               : (t->size <= 4 ? 4 : 8);
+  return 0;
+}
+
+static int asm_alloc_reg(unsigned char *used) {
+  static const int order[] = {0, 2, 1, 6, 7, 8, 9, 10, 3, 12, 13, 14, 15};
+  for (size_t i = 0; i < sizeof order / sizeof order[0]; i++)
+    if (!used[order[i]]) {
+      used[order[i]] = 1;
+      return order[i];
+    }
+  return -1;
+}
+
+static int asm_parse_constraint(const char *c, int output, AsmOpInfo *op,
+                                unsigned char *used) {
+  size_t p = 0;
+  int kind = -1, spec = -1, match = -1;
+  op->readwrite = 0;
+  if (!c || !*c)
+    return -1;
+  if (c[p] == '=') {
+    if (!output)
+      return -1;
+    p++;
+  } else if (c[p] == '+') {
+    if (!output)
+      return -1;
+    op->readwrite = 1;
+    p++;
+  } else if (output) {
+    return -1;
+  }
+  while (c[p] && strchr("&%?#!*", c[p]))
+    p++;
+  for (; c[p]; p++) {
+    char ch = c[p];
+    if (ch == 'a' || ch == 'b' || ch == 'c' || ch == 'd' || ch == 'S' ||
+        ch == 'D') {
+      spec = asm_reg_specific(ch);
+      kind = ASM_KIND_REG;
+    } else if (ch == 'r' || ch == 'g' || ch == 'q' || ch == 'l' || ch == 'R' ||
+               ch == 'p') {
+      kind = ASM_KIND_REG;
+    } else if (ch == 'm' || ch == 'o' || ch == 'V') {
+      if (kind < 0)
+        kind = ASM_KIND_MEM;
+    } else if (ch == 'i' || ch == 'n' || ch == 'I' || ch == 'J' ||
+               ch == 'K' || ch == 'L' || ch == 'M' || ch == 'N' ||
+               ch == 'O' || ch == 'P') {
+      if (kind < 0)
+        kind = ASM_KIND_IMM;
+    } else if (ch >= '0' && ch <= '9') {
+      int v = 0;
+      while (c[p] >= '0' && c[p] <= '9') {
+        v = v * 10 + (c[p] - '0');
+        p++;
+      }
+      p--;
+      match = v;
+      kind = ASM_KIND_REG;
+    } else if (ch == 'x' || ch == 'Y' || ch == 'v' || ch == 'X') {
+      return -1;
+    }
+  }
+  if (kind < 0)
+    return -1;
+  if (output && match >= 0)
+    return -1;
+  if (!output && match < 0 && kind == ASM_KIND_IMM) {
+    int64_t imm;
+    if (eval_const_int(op->expr, &imm) != 0)
+      return -1;
+    op->imm = imm;
+  }
+  op->kind = kind;
+  op->match = match;
+  if (kind == ASM_KIND_REG) {
+    if (match < 0) {
+      if (spec >= 0) {
+        if (used[spec])
+          return -1;
+        op->reg = spec;
+        used[spec] = 1;
+      } else {
+        op->reg = asm_alloc_reg(used);
+        if (op->reg < 0)
+          return -1;
+      }
+    }
+  } else if (kind == ASM_KIND_MEM) {
+    op->reg = asm_alloc_reg(used);
+    if (op->reg < 0)
+      return -1;
+  }
+  return 0;
+}
+
+static int asm_find_named(const AsmOpInfo *ops, size_t n, const char *name) {
+  for (size_t i = 0; i < n; i++)
+    if (ops[i].name[0] && !strcmp(ops[i].name, name))
+      return (int)i;
+  return -1;
+}
+
+static int asm_format_operand(const AsmOpInfo *ops, size_t n, int index,
+                              int width_override, char *out, size_t cap) {
+  if (index < 0 || (size_t)index >= n)
+    return -1;
+  const AsmOpInfo *op = &ops[index];
+  if (op->kind == ASM_KIND_REG) {
+    int w = width_override ? width_override : op->width;
+    const char *name = w == 8 ? asm_regs[op->reg].r64
+                    : w == 4 ? asm_regs[op->reg].r32
+                    : w == 2 ? asm_regs[op->reg].r16
+                             : asm_regs[op->reg].r8;
+    snprintf(out, cap, "%%%s", name);
+  } else if (op->kind == ASM_KIND_MEM) {
+    snprintf(out, cap, "(%%%s)", asm_regs[op->reg].r64);
+  } else {
+    snprintf(out, cap, "$%lld", (long long)op->imm);
+  }
+  return 0;
+}
+
+static int asm_build_template(const AsmOpInfo *ops, size_t n, const char *tmpl,
+                              size_t serial, AsmBuild *out) {
+  for (size_t i = 0; tmpl && tmpl[i];) {
+    if (tmpl[i] != '%') {
+      char one[2] = {tmpl[i], 0};
+      if (asm_build_add(out, one) != 0)
+        return -1;
+      i++;
+      continue;
+    }
+    if (tmpl[i + 1] == '%') {
+      if (asm_build_add(out, "%") != 0)
+        return -1;
+      i += 2;
+      continue;
+    }
+    if (tmpl[i + 1] == '=') {
+      if (asm_build_addf(out, "%zu", serial) != 0)
+        return -1;
+      i += 2;
+      continue;
+    }
+    size_t j = i + 1;
+    int width = 0;
+    if (tmpl[j] == 'b')
+      width = 1;
+    else if (tmpl[j] == 'w' || tmpl[j] == 'h')
+      width = 2;
+    else if (tmpl[j] == 'k')
+      width = 4;
+    else if (tmpl[j] == 'q')
+      width = 8;
+    if (width)
+      j++;
+    int index = -1;
+    if (tmpl[j] == '[') {
+      size_t start = ++j;
+      while (tmpl[j] && tmpl[j] != ']')
+        j++;
+      if (tmpl[j] != ']')
+        return -1;
+      char name[64];
+      size_t len = j - start;
+      if (len >= sizeof name)
+        return -1;
+      memcpy(name, tmpl + start, len);
+      name[len] = '\0';
+      index = asm_find_named(ops, n, name);
+      if (index < 0)
+        return -1;
+      j++;
+    } else if (isdigit((unsigned char)tmpl[j])) {
+      int v = 0;
+      while (isdigit((unsigned char)tmpl[j])) {
+        v = v * 10 + (tmpl[j] - '0');
+        j++;
+      }
+      index = v;
+    } else {
+      if (asm_build_add(out, "%") != 0)
+        return -1;
+      i++;
+      continue;
+    }
+    char sub[64];
+    if (asm_format_operand(ops, n, index, width, sub, sizeof sub) != 0)
+      return -1;
+    if (asm_build_add(out, sub) != 0)
+      return -1;
+    i = j;
+  }
+  return 0;
+}
+
+static int asm_emit_load(AsmBuild *b, int kind, int reg, int width, int off) {
+  if (kind == ASM_KIND_MEM)
+    return asm_build_addf(b, "\tmovq %d(%%r11), %%%s\n", off,
+                          asm_regs[reg].r64);
+  if (width == 8)
+    return asm_build_addf(b, "\tmovq %d(%%r11), %%%s\n", off,
+                          asm_regs[reg].r64);
+  if (width == 4)
+    return asm_build_addf(b, "\tmovl %d(%%r11), %%%s\n", off,
+                          asm_regs[reg].r32);
+  if (width == 2)
+    return asm_build_addf(b, "\tmovzwl %d(%%r11), %%%s\n", off,
+                          asm_regs[reg].r32);
+  return asm_build_addf(b, "\tmovzbl %d(%%r11), %%%s\n", off,
+                        asm_regs[reg].r32);
+}
+
+static int asm_emit_store(AsmBuild *b, int reg, int width, int off) {
+  if (width == 8)
+    return asm_build_addf(b, "\tmovq %%%s, %d(%%r11)\n",
+                          asm_regs[reg].r64, off);
+  if (width == 4)
+    return asm_build_addf(b, "\tmovl %%%s, %d(%%r11)\n",
+                          asm_regs[reg].r32, off);
+  if (width == 2)
+    return asm_build_addf(b, "\tmovw %%%s, %d(%%r11)\n",
+                          asm_regs[reg].r16, off);
+  return asm_build_addf(b, "\tmovb %%%s, %d(%%r11)\n",
+                        asm_regs[reg].r8, off);
+}
+
+static IrValue lower_asm_slot(Lower *l, IrValue block, int off, Node *node) {
+  IrValue addr = ir_temp(l->fn, IR_PTR);
+  if (ir_append(l->cur, IR_ADD, addr, block,
+               ir_imm(IR_PTR, (int64_t)off)) != 0) {
+    fail_at(l, node, "cannot address inline asm operand slot");
+    return ir_none();
+  }
+  return addr;
+}
+
+static void lower_asm_statement(Lower *l, Node *node) {
+  AsmStmt *stmt = node->asmstmt;
+  size_t nout, nin, nops;
+  AsmOpInfo *ops = NULL;
+  unsigned char used[ASM_REG_COUNT] = {0};
+  IrValue *out_addr = NULL;
+  Type **out_type = NULL;
+  Field **out_field = NULL;
+  IrValue block = ir_none();
+  AsmBuild body = {0};
+  char helper[64];
+  size_t serial;
+  if (!stmt) {
+    fail_at(l, node, "invalid inline asm statement");
+    return;
+  }
+  nout = stmt->noutputs;
+  nin = stmt->ninputs;
+  nops = nout + nin;
+  used[4] = used[5] = used[11] = 1; /* rsp, rbp, r11 base pointer */
+  for (size_t k = 0; k < stmt->nclobbers; k++) {
+    const char *c = stmt->clobbers[k];
+    if (!c || !strcmp(c, "memory") || !strcmp(c, "cc") ||
+        !strcmp(c, "dirflag") || !strcmp(c, "fpsr") ||
+        !strcmp(c, "flags"))
+      continue;
+    if (!strncmp(c, "xmm", 3) || !strncmp(c, "ymm", 3) || !strncmp(c, "zmm", 3))
+      continue;
+    int ri = asm_reg_name_index(c);
+    if (ri >= 0)
+      used[ri] = 1;
+  }
+  if (nops) {
+    ops = calloc(nops, sizeof *ops);
+    if (!ops) {
+      fail_at(l, node, "out of memory in inline asm");
+      return;
+    }
+  }
+  for (size_t k = 0; k < nout; k++) {
+    AsmOperand *ao = &stmt->outputs[k];
+    AsmOpInfo *op = &ops[k];
+    op->expr = ao->expr;
+    op->ast = ao;
+    op->is_output = 1;
+    op->slot_off = (int)(k * 8);
+    if (ao->name)
+      snprintf(op->name, sizeof op->name, "%s", ao->name);
+    op->width = asm_type_width(ao->expr ? ao->expr->type : NULL);
+    if (op->width <= 0) {
+      fail_at(l, node, "unsupported inline asm operand type");
+      goto done;
+    }
+    if (asm_parse_constraint(ao->constraint, 1, op, used) != 0) {
+      fail_at(l, node, "unsupported inline asm output constraint '%s'",
+              ao->constraint ? ao->constraint : "");
+      goto done;
+    }
+  }
+  for (size_t k = 0; k < nin; k++) {
+    AsmOperand *ao = &stmt->inputs[k];
+    AsmOpInfo *op = &ops[nout + k];
+    op->expr = ao->expr;
+    op->ast = ao;
+    op->is_output = 0;
+    op->slot_off = (int)((nout + k) * 8);
+    if (ao->name)
+      snprintf(op->name, sizeof op->name, "%s", ao->name);
+    op->width = asm_type_width(ao->expr ? ao->expr->type : NULL);
+    if (op->width <= 0) {
+      fail_at(l, node, "unsupported inline asm operand type");
+      goto done;
+    }
+    if (asm_parse_constraint(ao->constraint, 0, op, used) != 0) {
+      if (op->ast && op->ast->constraint && op->ast->constraint[0] >= '0' &&
+          op->ast->constraint[0] <= '9') {
+        int m = atoi(op->ast->constraint);
+        if (m >= 0 && (size_t)m < nout && ops[m].kind == ASM_KIND_REG) {
+          op->kind = ASM_KIND_REG;
+          op->match = m;
+          op->reg = ops[m].reg;
+        } else {
+          fail_at(l, node, "invalid matching constraint in inline asm");
+          goto done;
+        }
+      } else if (op->ast && op->ast->constraint && op->ast->constraint[0] >= 'i' &&
+                 op->ast->constraint[0] <= 'n') {
+        fail_at(l, node, "inline asm immediate operand is not constant");
+        goto done;
+      } else {
+        fail_at(l, node, "unsupported inline asm input constraint '%s'",
+                ao->constraint ? ao->constraint : "");
+        goto done;
+      }
+    } else if (op->match >= 0) {
+      int m = op->match;
+      if (m >= 0 && (size_t)m < nout && ops[m].kind == ASM_KIND_REG) {
+        op->reg = ops[m].reg;
+      } else if (m >= 0 && (size_t)m < nout && ops[m].kind == ASM_KIND_MEM) {
+        op->kind = ASM_KIND_MEM;
+        op->reg = ops[m].reg;
+      } else {
+        fail_at(l, node, "invalid matching constraint in inline asm");
+        goto done;
+      }
+    }
+  }
+  serial = l->asm_counter++;
+  snprintf(helper, sizeof helper, "__qcc_asm_%zu", serial);
+  if (asm_build_addf(&body,
+        "\t.text\n\t.local %s\n\t.type %s, @function\n%s:\n"
+        "\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n"
+        "\tpushq %%rbx\n\tpushq %%r12\n\tpushq %%r13\n"
+        "\tpushq %%r14\n\tpushq %%r15\n\tsubq $8, %%rsp\n"
+        "\tmovq %%rdi, -48(%%rbp)\n\tmovq %%rdi, %%r11\n",
+        helper, helper, helper) != 0) {
+    fail_at(l, node, "out of memory in inline asm");
+    goto done;
+  }
+  for (size_t k = 0; k < nops; k++) {
+    AsmOpInfo *op = &ops[k];
+    if (op->is_output && !op->readwrite && op->kind != ASM_KIND_MEM)
+      continue;
+    if (op->kind == ASM_KIND_IMM)
+      continue;
+    if (op->is_output && op->kind == ASM_KIND_MEM)
+      continue;
+    if (asm_emit_load(&body, op->kind, op->reg, op->width, op->slot_off) != 0) {
+      fail_at(l, node, "out of memory in inline asm");
+      goto done;
+    }
+  }
+  for (size_t k = 0; k < nout; k++) {
+    AsmOpInfo *op = &ops[k];
+    if (op->kind == ASM_KIND_MEM &&
+        asm_emit_load(&body, op->kind, op->reg, op->width, op->slot_off) != 0) {
+      fail_at(l, node, "out of memory in inline asm");
+      goto done;
+    }
+  }
+  if (asm_build_template(ops, nops, stmt->tmpl, serial, &body) != 0 ||
+      asm_build_addf(&body, "\n\tmovq -48(%%rbp), %%r11\n") != 0) {
+    fail_at(l, node, "invalid operand reference in inline asm");
+    goto done;
+  }
+  for (size_t k = 0; k < nout; k++) {
+    AsmOpInfo *op = &ops[k];
+    if (op->kind == ASM_KIND_REG &&
+        asm_emit_store(&body, op->reg, op->width, op->slot_off) != 0) {
+      fail_at(l, node, "out of memory in inline asm");
+      goto done;
+    }
+  }
+  if (asm_build_add(&body, "\taddq $8, %rsp\n\tpopq %r15\n\tpopq %r14\n"
+                           "\tpopq %r13\n\tpopq %r12\n\tpopq %rbx\n"
+                           "\tleave\n\tret\n") != 0 ||
+      ir_add_asm_helper(l->module, helper, body.data) != 0) {
+    fail_at(l, node, "out of memory in inline asm");
+    goto done;
+  }
+  if (nops) {
+    block = lower_alloc_temp(l, nops * 8, node);
+    if (l->failed)
+      goto done;
+    out_addr = calloc(nout ? nout : 1, sizeof *out_addr);
+    out_type = calloc(nout ? nout : 1, sizeof *out_type);
+    out_field = calloc(nout ? nout : 1, sizeof *out_field);
+    if (!out_addr || !out_type || !out_field) {
+      fail_at(l, node, "out of memory in inline asm");
+      goto done;
+    }
+  }
+  for (size_t k = 0; k < nout; k++) {
+    AsmOpInfo *op = &ops[k];
+    Type *lt = NULL;
+    Field *lf = NULL;
+    IrValue addr = lower_lvalue_addr_ex(l, op->expr, &lt, NULL, &lf);
+    if (l->failed)
+      goto done;
+    out_addr[k] = addr;
+    out_type[k] = lt ? lt : op->expr->type;
+    out_field[k] = lf;
+    if (op->kind == ASM_KIND_MEM) {
+      IrValue slot = lower_asm_slot(l, block, op->slot_off, node);
+      if (l->failed || ir_store_width(l->cur, addr, slot, 8) != 0) {
+        fail_at(l, node, "cannot store inline asm memory operand");
+        goto done;
+      }
+    } else if (op->kind == ASM_KIND_REG && op->readwrite) {
+      IrValue val = lower_load_lvalue(l, addr, out_type[k], lf, node);
+      IrValue slot = lower_asm_slot(l, block, op->slot_off, node);
+      if (l->failed || ir_store_width(l->cur, val, slot, op->width) != 0) {
+        fail_at(l, node, "cannot store inline asm input value");
+        goto done;
+      }
+    }
+  }
+  for (size_t k = 0; k < nin; k++) {
+    AsmOpInfo *op = &ops[nout + k];
+    if (op->kind == ASM_KIND_IMM)
+      continue;
+    IrValue slot = lower_asm_slot(l, block, op->slot_off, node);
+    if (l->failed)
+      goto done;
+    if (op->kind == ASM_KIND_MEM) {
+      IrValue val = lower_expr(l, op->expr);
+      IrValue tmp;
+      if (l->failed)
+        goto done;
+      tmp = lower_alloc_temp(l, 8, node);
+      if (l->failed || ir_store_width(l->cur, val, tmp, op->width) != 0 ||
+          ir_store_width(l->cur, tmp, slot, 8) != 0) {
+        fail_at(l, node, "cannot store inline asm memory operand");
+        goto done;
+      }
+    } else {
+      IrValue val = lower_expr(l, op->expr);
+      if (l->failed || ir_store_width(l->cur, val, slot, op->width) != 0) {
+        fail_at(l, node, "cannot store inline asm input value");
+        goto done;
+      }
+    }
+  }
+  {
+    IrValue args[1];
+    args[0] = block;
+    if (ir_call(l->cur, ir_none(), helper, nops ? 1 : 0,
+                nops ? args : NULL) != 0) {
+      fail_at(l, node, "cannot lower inline asm statement");
+      goto done;
+    }
+  }
+  for (size_t k = 0; k < nout; k++) {
+    AsmOpInfo *op = &ops[k];
+    if (op->kind == ASM_KIND_MEM)
+      continue;
+    IrValue slot = lower_asm_slot(l, block, op->slot_off, node);
+    IrValue val = lower_load_typed(l, slot, out_type[k], node);
+    IrValue stored;
+    if (l->failed || lower_store_lvalue(l, val, out_addr[k], out_type[k],
+                                        out_field[k], node, &stored) != 0) {
+      fail_at(l, node, "cannot store inline asm output value");
+      goto done;
+    }
+  }
+done:
+  free(out_addr);
+  free(out_type);
+  free(out_field);
+  free(ops);
+  free(body.data);
+}
+
 static void lower_stmt(Lower *l, Node *node) {
   if (!node || l->failed)
     return;
 
   switch (node->kind) {
   case NODE_NULL:
+    return;
+  case NODE_ASM:
+    lower_asm_statement(l, node);
     return;
   case NODE_BLOCK:
     lower_stmt_list(l, node->c.ifnode);

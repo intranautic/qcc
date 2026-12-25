@@ -516,6 +516,33 @@ static int append_stack_chk_helper(const char *asmpath,
   return 0;
 }
 
+static int append_module_asm_helpers(const IrModule *module,
+                                     const char *asmpath) {
+  FILE *f;
+  if (!module || !module->asm_first)
+    return 0;
+  f = fopen(asmpath, "a");
+  if (!f) {
+    fprintf(stderr, "qcc: error: cannot append inline asm helpers: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  for (const IrAsmHelper *h = module->asm_first; h; h = h->next) {
+    if (fputc('\n', f) == EOF || fputs(h->body, f) == EOF) {
+      fclose(f);
+      fprintf(stderr, "qcc: error: cannot append inline asm helpers: %s\n",
+              strerror(errno));
+      return -1;
+    }
+  }
+  if (fclose(f) != 0) {
+    fprintf(stderr, "qcc: error: cannot append inline asm helpers: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  return 0;
+}
+
 static int emit_and_toolchain(const Config *config, Unit *unit,
                               const char *file) {
   char *tmpdir = NULL;
@@ -597,6 +624,10 @@ commands:
     goto done;
 
   if (!config->dry_run && append_stack_chk_helper(asmpath, config) != 0) {
+    status = 1;
+    goto done;
+  }
+  if (!config->dry_run && unit && append_module_asm_helpers(unit->ir, asmpath) != 0) {
     status = 1;
     goto done;
   }

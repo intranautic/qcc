@@ -67,6 +67,8 @@ const char *ast_kindname(int kind) {
     return "NODE_BREAK";
   case NODE_RETURN:
     return "NODE_RETURN";
+  case NODE_ASM:
+    return "NODE_ASM";
   case NODE_DECL:
     return "NODE_DECL";
   case NODE_ENUM:
@@ -420,12 +422,34 @@ void ast_destroy(Node *root) {
   return;
 }
 
+static void free_asm_stmt(AsmStmt *stmt) {
+  if (!stmt)
+    return;
+  free(stmt->tmpl);
+  for (size_t i = 0; i < stmt->noutputs; i++) {
+    free(stmt->outputs[i].name);
+    free(stmt->outputs[i].constraint);
+  }
+  free(stmt->outputs);
+  for (size_t i = 0; i < stmt->ninputs; i++) {
+    free(stmt->inputs[i].name);
+    free(stmt->inputs[i].constraint);
+  }
+  free(stmt->inputs);
+  for (size_t i = 0; i < stmt->nclobbers; i++)
+    free(stmt->clobbers[i]);
+  free(stmt->clobbers);
+  free(stmt);
+}
+
 void ast_destroy_all(Node **nodes, size_t count) {
   size_t i;
   if (!nodes)
     return;
 
   for (i = 0; i < count; i++) {
+    if (nodes[i] && nodes[i]->kind == NODE_ASM)
+      free_asm_stmt(nodes[i]->asmstmt);
     free(nodes[i]);
     nodes[i] = NULL;
   }
