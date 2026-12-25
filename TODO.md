@@ -204,25 +204,25 @@ All classes in the transformation pass API must use the opaque pointer (PIMPL) i
 ## Tasks
 
 ### Phase 0 — Handle foundation (api.c / api.h)
-- [ ] Define handle types in `api.h`: `IrTempH`, `IrBlockH`, `IrInstH`, `IrFuncH`, `IrDataH` (uint32, 0 = invalid).
-- [ ] Create `api.c` with handle-based accessors: `ir_func_get`, `ir_block_get`, `ir_inst_get`, `ir_temp_get`, and their `_count` / `_first` / `_next` iteration helpers.
-- [ ] Add dense-array storage to `IrModule`/`IrFunction`/`IrBlock` behind `#ifdef QCC_USE_HANDLES` (disabled by default; additive, non-breaking).
-- [ ] Build + make check green. Commit.
+- [x] Define handle types in `api.h`: `IrTempH`, `IrBlockH`, `IrInstH`, `IrFuncH`, `IrDataH` (uint32, 0 = invalid).
+- [x] Create `api.c` with handle-based accessors: `ir_func_get`, `ir_block_get`, `ir_inst_get`, `ir_temp_get`, and their `_count` / `_first` / `_next` iteration helpers.
+- [x] Add dense-array storage to `IrModule`/`IrFunction`/`IrBlock` behind `#ifdef QCC_USE_HANDLES` (disabled by default; additive, non-breaking).
+- [x] Build + make check green. Commit.
 
 ### Phase 1 — Foundation (additive, non-breaking)
-- [ ] Add `uint64_t version` to IrFunction (llir.h). Bump in every ir_* mutation helper.
-- [ ] Add module-level `uint64_t version` to IrModule; bump on any function mutation.
-- [ ] Add AnalysisCache + Analysis struct + ctx_cfg/ctx_idom/ctx_ssa/ctx_liveness lazy getters (extend optimize.h or new `qcc/analysis.h`).
-- [ ] Add `ir_verify_function(f)` (checks terminators, targets, phi-arg counts, temp ownership). Debug-build callable.
-- [ ] Add PassContext struct. Keep optpass_t working (context optional).
-- [ ] Add IR_FOREACH_* macros and ir_rewrite_insts helper skeleton.
-- [ ] Build + make check green. Commit.
+- [x] Add `uint64_t version` to IrFunction (llir.h). Bump in every ir_* mutation helper.
+- [x] Add module-level `uint64_t version` to IrModule; bump on any function mutation.
+- [x] Add AnalysisCache + Analysis struct + ctx_cfg/ctx_idom/ctx_ssa/ctx_liveness lazy getters (extend optimize.h or new `qcc/analysis.h`).
+- [x] Add `ir_verify_function(f)` (checks terminators, targets, phi-arg counts, temp ownership). Debug-build callable.
+- [x] Add PassContext struct. Keep optpass_t working (context optional).
+- [x] Add IR_FOREACH_* macros and ir_rewrite_insts helper skeleton.
+- [x] Build + make check green. Commit.
 
 ### Phase 2 — Convert passes
-- [ ] Convert `opt_pass_constfold` to function-level with context (simplest). make check.
-- [ ] Convert `opt_pass_dce`. make check.
-- [ ] Convert remaining 7 passes one at a time. make check after each.
-- [ ] Update opt_register_defaults / opt_run_default to use new pass entries. make check.
+- [x] Convert `opt_pass_constfold` to function-level with context (simplest). make check.
+- [x] Convert `opt_pass_dce`. make check.
+- [x] Convert remaining 7 passes one at a time. make check after each.
+- [x] Update opt_register_defaults / opt_run_default to use new pass entries. make check.
 
 ### Phase 3 — Transactions + fixpoint
 - [x] Add IrTxn begin/commit/rollback with snapshot or redo-log (per-function, liftable to module).
@@ -264,15 +264,15 @@ For each step, add the named regression in `tests/test_llir.c` first, reproduce 
 - [ ] Lift redo-log to module scope.
 - [ ] Add ir_txn_begin_module / ir_txn_commit_module.
 - [ ] Update global passes (global DCE, inlining) to use module transactions.
-- [ ] make check.
+- [x] make check.
 
 
 ### Phase 8 — Port optimization passes to new API (analyses vs transforms)
 - [x] Separate analyses from optimization passes: create AnalysisRegistry distinct from Optreg. Analyses are read-only, cached, invalidated by version bump. Optimization passes are transformative, return 0/1/-1. (Phase 8.1, commit dcf588f)
-- [ ] Port all existing TRANSFORMATIVE passes to the new function-level API: constfold, instcombine, copyprop, dce, cfg-simplify, mem2reg, loop-vectorize, loop-unroll. (global-dce stays module-level as it prunes module data.)
-- [ ] Make Optreg invoke function-level passes directly (framework iterates functions, manages PassContext, tracks changed). Remove module-level wrappers or make them thin shims.
-- [ ] Analyses (CFG, dominators, SSA verification, liveness) registered separately and cached via AnalysisCache, invalidated on mutation.
-- [ ] make check.
+- [x] Port all existing TRANSFORMATIVE passes to the new function-level API: constfold, instcombine, copyprop, dce, cfg-simplify, mem2reg, loop-vectorize, loop-unroll. (global-dce stays module-level as it prunes module data.)
+- [x] Make Optreg invoke function-level passes directly (framework iterates functions, manages PassContext, tracks changed). Remove module-level wrappers or make them thin shims.
+- [x] Analyses (CFG, dominators, SSA verification, liveness) registered separately and cached via AnalysisCache, invalidated on mutation.
+- [x] make check.
 
 ## Recommendation
 
