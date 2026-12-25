@@ -79,6 +79,7 @@ int main(void) {
   assert(source_phys_end(source, 7) == 9);
   assert(source_phys_start(source, 13) == 14);
   assert(source_phys_end(source, 13) == 15);
+  assert(source->span_count == 1);
   assert(source_phys_start(source, source->logical_size) == source->size);
   assert(source_phys_end(source, source->logical_size) == source->size);
   source_destroy(source);
@@ -98,6 +99,7 @@ int main(void) {
   assert(source_phys_end(source, 3) == 8);
   assert(source_phys_start(source, 6) == 10); /* appended newline */
   assert(source_phys_end(source, 6) == 10);
+  assert(source->span_count == 3);
   assert(source_phys_start(source, source->logical_size) == source->size);
   assert(source_phys_end(source, source->logical_size) == source->size);
   source_destroy(source);
@@ -107,6 +109,100 @@ int main(void) {
   assert(source_translate(source) == 0);
   assert(source->logical_size == 1);
   assert(strcmp(source->logical, "\n") == 0);
+  source_destroy(source);
+
+  /* clean file: logical borrows contents, zero checkpoints */
+  source = source_create_memory("clean.c", "int main(void) { return 0; }\n",
+                                strlen("int main(void) { return 0; }\n"));
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(source->logical == source->contents);
+  assert(source->logical_borrowed);
+  assert(source->span_count == 0);
+  assert(source->logical_size == source->size);
+  assert(source_phys_start(source, 5) == 5);
+  assert(source_phys_end(source, 5) == 6);
+  assert(source_phys_start(source, source->logical_size) == source->size);
+  assert(source_translate(source) == 0); /* idempotent, still borrowed */
+  assert(source->logical == source->contents && source->logical_borrowed);
+  source_destroy(source);
+
+  /* '?' present but no trigraph: still no edits, still borrowed */
+  source = source_create_memory("ternary.c", "int x = a ? b : c;\n",
+                                strlen("int x = a ? b : c;\n"));
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(source->logical == source->contents);
+  assert(source->logical_borrowed);
+  assert(source->span_count == 0);
+  source_destroy(source);
+
+  /* "?\x3f/" is a trigraph backslash; backslash + newline splices to
+     nothing.  The trigraph itself is spelled with hex escapes so the
+     compiler does not process it inside the literal. */
+  source = source_create_memory("tgsplice.c", "\x3f\x3f/\n", 4);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "\n") == 0);
+  assert(source->logical_size == 1);
+  assert(source_phys_start(source, 0) == 4);
+  assert(source_phys_end(source, 0) == 4);
+  assert(source_phys_start(source, 1) == 4); /* sentinel */
+  assert(source->span_count == 1);
+  source_destroy(source);
+
+  /* backslash + CRLF: both vanish; appended newline checkpoint */
+  source = source_create_memory("crlfsplice.c", "a\\\r\nb", 5);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "ab\n") == 0);
+  assert(source->logical_size == 3);
+  assert(source_phys_start(source, 0) == 0);
+  assert(source_phys_end(source, 0) == 1);
+  assert(source_phys_start(source, 1) == 4);
+  assert(source_phys_end(source, 1) == 5);
+  assert(source_phys_start(source, 2) == 5);
+  assert(source_phys_end(source, 2) == 5);
+  assert(source->span_count == 2);
+  source_position(source, 4, &line, &column);
+  assert(line == 2 && column == 1);
+  source_destroy(source);
+
+  /* NUL bytes pass through; size-driven, never strlen */
+  source = source_create_memory("nul.c", "a\0b\n", 4);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(source->logical_size == 4);
+  assert(memcmp(source->logical, "a\0b\n", 4) == 0);
+  assert(source->logical == source->contents);
+  assert(source_phys_start(source, 1) == 1);
+  assert(source_phys_end(source, 1) == 2);
+  source_destroy(source);
+
+  /* incomplete trigraph at EOF: no over-read, plain '?' chars */
+  source = source_create_memory("partial.c", "a??", 3);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "a??\n") == 0);
+  assert(source->logical_size == 4);
+  assert(source_phys_start(source, 2) == 2);
+  assert(source_phys_end(source, 2) == 3);
+  assert(source_phys_start(source, 3) == 3); /* appended newline */
+  assert(source_phys_end(source, 3) == 3);
+  assert(source->span_count == 1);
+  source_destroy(source);
+
+  /* trigraph exactly at the last three bytes ("\x3f\x3f=" = "??=") */
+  source = source_create_memory("tglast.c", "\x3f\x3f=", 3);
+  assert(source != NULL);
+  assert(source_translate(source) == 0);
+  assert(strcmp(source->logical, "#\n") == 0);
+  assert(source->logical_size == 2);
+  assert(source_phys_start(source, 0) == 0);
+  assert(source_phys_end(source, 0) == 3);
+  assert(source_phys_start(source, 1) == 3);
+  assert(source_phys_end(source, 1) == 3);
+  assert(source->span_count == 2);
   source_destroy(source);
 
   path = source_resolve_quoted("dir/sub/file.c", "header.h");

@@ -6,6 +6,15 @@
 #include <stdio.h>
 
 typedef struct source Source;
+
+/* one checkpoint of the logical-to-physical map: at `logical`, the logical
+   character's physical span starts at `phys_start` and ends at `phys_end` */
+typedef struct SourceSpan {
+  size_t logical;
+  size_t phys_start;
+  size_t phys_end;
+} SourceSpan;
+
 struct source {
   bool is_ready;
   FILE *file;
@@ -23,10 +32,12 @@ struct source {
   char *line_name;
 
   /* phase 1+2 translation of `contents` (C99 5.1.1.2), see source_translate */
-  char *logical;       /* owned, NUL terminated logical character sequence */
-  size_t logical_size; /* number of logical characters, excluding the NUL */
-  size_t *phys_start;  /* phys_start[i]: offset in `contents` of logical[i] */
-  size_t *phys_end; /* phys_end[i]: offset in `contents` just past logical[i] */
+  char *logical;         /* NUL terminated logical character sequence */
+  size_t logical_size;   /* number of logical characters, excluding the NUL */
+  bool logical_borrowed; /* logical aliases contents; do not free */
+  SourceSpan *spans;     /* sorted by logical index; records where the
+                            logical-to-physical mapping deviates from identity */
+  size_t span_count;     /* number of checkpoints in `spans` */
   size_t *line_starts; /* offsets in `contents` of each physical line start */
   size_t line_count;   /* number of physical lines */
 };
@@ -41,9 +52,10 @@ void source_dump(Source *source);
 /*
  * Translate `contents` into the logical character sequence of C99 5.1.1.2
  * phases 1 and 2: normalize line endings, replace trigraphs, then delete every
- * backslash-newline splice exactly once.  The physical position map is filled
- * in so that any logical offset can be mapped back to a physical line/column.
- * Idempotent; returns 0 on success and -1 on failure.
+ * backslash-newline splice exactly once.  The logical-to-physical mapping is
+ * kept as a checkpoint list (`spans`) consulted via `source_phys_start` and
+ * `source_phys_end`; a file that needs no edit borrows `contents` as
+ * `logical`.  Idempotent; returns 0 on success and -1 on failure.
  */
 int source_translate(Source *source);
 

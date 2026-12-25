@@ -110,9 +110,9 @@ void source_destroy(Source *source) {
     if (source->file)
       fclose(source->file);
     free(source->contents);
-    free(source->logical);
-    free(source->phys_start);
-    free(source->phys_end);
+    if (!source->logical_borrowed)
+      free(source->logical);
+    free(source->spans);
     free(source->line_starts);
     free(source->line_name);
     free(source);
@@ -215,6 +215,53 @@ static int source_index_lines(Source *source) {
   return 0;
 }
 
+/* append one logical character, recording a checkpoint whenever the
+   logical-to-physical mapping deviates from its continuation rule */
+static int source_emit(SourceSpan **spans, size_t *span_count,
+                       size_t *span_cap, char *buf, size_t *out, char c,
+                       size_t phys_start, size_t phys_end) {
+  size_t predicted_start;
+  size_t predicted_end;
+
+  if (*span_count == 0) {
+    predicted_start = *out;
+    predicted_end = *out + 1;
+  } else {
+    const SourceSpan *last = &(*spans)[*span_count - 1];
+    predicted_start = last->phys_end + (*out - last->logical - 1);
+    predicted_end = predicted_start + 1;
+  }
+
+  if (phys_start != predicted_start || phys_end != predicted_end) {
+    if (*span_count == *span_cap) {
+      size_t needed = *span_count + 1;
+      size_t next = *span_cap ? *span_cap : 16;
+      while (next < needed) {
+        if (next > SIZE_MAX / 2) {
+          next = needed;
+          break;
+        }
+        next *= 2;
+      }
+      if (next > SIZE_MAX / sizeof(SourceSpan))
+        return -1;
+      SourceSpan *grown = realloc(*spans, next * sizeof(SourceSpan));
+      if (!grown)
+        return -1;
+      *spans = grown;
+      *span_cap = next;
+    }
+    (*spans)[*span_count].logical = *out;
+    (*spans)[*span_count].phys_start = phys_start;
+    (*spans)[*span_count].phys_end = phys_end;
+    (*span_count) += 1;
+  }
+
+  buf[*out] = c;
+  (*out) += 1;
+  return 0;
+}
+
 int source_translate(Source *source) {
   if (!source || !source->contents)
     return -1;
@@ -223,101 +270,122 @@ int source_translate(Source *source) {
 
   size_t n = source->size;
 
-  /* stage: line endings normalized and trigraphs replaced, splices still in */
-  char *stage = malloc(n + 2);
-  size_t *stage_start = malloc((n + 2) * sizeof(size_t));
-  size_t *stage_end = malloc((n + 2) * sizeof(size_t));
-  if (!stage || !stage_start || !stage_end) {
-    free(stage);
-    free(stage_start);
-    free(stage_end);
-    return -1;
+  /* a file that needs no edits borrows the raw contents as the logical
+     sequence: no CR, no trigraph starter, no splice starter, ends in LF */
+  if (n > 0 && source->contents[n - 1] == '\n' &&
+      !memchr(source->contents, '\r', n) &&
+      !memchr(source->contents, '?', n) &&
+      !memchr(source->contents, '\\', n)) {
+    source->logical = source->contents;
+    source->logical_borrowed = true;
+    source->logical_size = n;
+    return source_index_lines(source);
   }
 
-  size_t len = 0;
+  char *buf = malloc(n + 2);
+  if (!buf)
+    return -1;
+
+  SourceSpan *spans = NULL;
+  size_t span_count = 0;
+  size_t span_cap = 0;
+  int edited = 0;
+
+  /* one character of lookahead: a splice deletes the backslash and the
+     newline together, so each character waits for the next one */
+  int held = 0;
+  char held_char = 0;
+  size_t held_start = 0;
+  size_t held_end = 0;
+  size_t out = 0;
+
   for (size_t i = 0; i < n;) {
     char c = source->contents[i];
+    size_t start = i;
+    size_t end = i + 1;
+    size_t advance = 1;
 
     /* phase 1: trigraph replacement, greedy and left to right */
     if (c == '?' && i + 2 < n && source->contents[i + 1] == '?') {
       char replaced = source_trigraph(source->contents[i + 2]);
       if (replaced) {
-        stage[len] = replaced;
-        stage_start[len] = i;
-        stage_end[len] = i + 3;
-        len++;
-        i += 3;
-        continue;
+        c = replaced;
+        end = i + 3;
+        advance = 3;
+        edited = 1;
       }
-    }
-
-    /* phase 1: line ending normalization, CRLF and lone CR become LF */
-    if (c == '\r') {
+    } else if (c == '\r') {
+      /* phase 1: line ending normalization, CRLF and lone CR become LF */
       size_t width = (i + 1 < n && source->contents[i + 1] == '\n') ? 2 : 1;
-      stage[len] = '\n';
-      stage_start[len] = i;
-      stage_end[len] = i + width;
-      len++;
-      i += width;
-      continue;
+      c = '\n';
+      end = i + width;
+      advance = width;
+      edited = 1;
     }
 
-    stage[len] = c;
-    stage_start[len] = i;
-    stage_end[len] = i + 1;
-    len++;
-    i += 1;
-  }
+    i += advance;
 
-  char *logical = malloc(len + 2);
-  size_t *phys_start = malloc((len + 2) * sizeof(size_t));
-  size_t *phys_end = malloc((len + 2) * sizeof(size_t));
-  if (!logical || !phys_start || !phys_end) {
-    free(stage);
-    free(stage_start);
-    free(stage_end);
-    free(logical);
-    free(phys_start);
-    free(phys_end);
-    return -1;
-  }
-
-  /* phase 2: delete every backslash-newline splice, once, left to right */
-  size_t out = 0;
-  for (size_t i = 0; i < len;) {
-    if (stage[i] == '\\' && i + 1 < len && stage[i + 1] == '\n') {
-      i += 2;
+    /* phase 2: delete every backslash-newline splice, once, left to
+       right; the held backslash (literal or from the ??/ trigraph)
+       pairs with a following newline (including one from CRLF) */
+    if (held && held_char == '\\' && c == '\n') {
+      held = 0;
+      edited = 1;
       continue;
     }
-    logical[out] = stage[i];
-    phys_start[out] = stage_start[i];
-    phys_end[out] = stage_end[i];
-    out++;
-    i += 1;
+    if (held) {
+      if (source_emit(&spans, &span_count, &span_cap, buf, &out, held_char,
+                      held_start, held_end) != 0)
+        goto fail;
+    }
+    held = 1;
+    held_char = c;
+    held_start = start;
+    held_end = end;
+  }
+
+  if (held) {
+    if (source_emit(&spans, &span_count, &span_cap, buf, &out, held_char,
+                    held_start, held_end) != 0)
+      goto fail;
   }
 
   /* a non-empty source file ends in a new-line character (C99 5.1.1.2) */
-  if (out == 0 || logical[out - 1] != '\n') {
-    logical[out] = '\n';
-    phys_start[out] = n;
-    phys_end[out] = n;
-    out++;
+  if (out == 0 || buf[out - 1] != '\n') {
+    if (source_emit(&spans, &span_count, &span_cap, buf, &out, '\n', n, n) != 0)
+      goto fail;
   }
 
-  logical[out] = '\0';
-  phys_start[out] = n;
-  phys_end[out] = n;
+  buf[out] = '\0';
 
-  free(stage);
-  free(stage_start);
-  free(stage_end);
-
-  source->logical = logical;
+  /* nothing changed and nothing was appended: borrow the contents */
+  if (!edited && out == n && n > 0 && source->contents[n - 1] == '\n') {
+    free(buf);
+    source->logical = source->contents;
+    source->logical_borrowed = true;
+  } else {
+    source->logical = buf;
+    source->logical_borrowed = false;
+  }
   source->logical_size = out;
-  source->phys_start = phys_start;
-  source->phys_end = phys_end;
+
+  if (span_count == 0) {
+    free(spans);
+    spans = NULL;
+  } else if (span_count < span_cap) {
+    SourceSpan *shrunk = realloc(spans, span_count * sizeof(SourceSpan));
+    if (shrunk)
+      spans = shrunk;
+  }
+  source->spans = spans;
+  source->span_count = span_count;
 
   return source_index_lines(source);
+
+fail:
+  free(buf);
+  free(spans);
+  return -1;
 }
 
 void source_position(Source *source, size_t offset, int *line, int *column) {
@@ -345,12 +413,32 @@ void source_position(Source *source, size_t offset, int *line, int *column) {
   return;
 }
 
+/* last checkpoint anchored at or before `logical`, or NULL */
+static const SourceSpan *source_span_for(const Source *source,
+                                         size_t logical) {
+  size_t low = 0;
+  size_t high = source->span_count;
+  while (low < high) {
+    size_t mid = low + (high - low) / 2;
+    if (source->spans[mid].logical <= logical)
+      low = mid + 1;
+    else
+      high = mid;
+  }
+  return low ? &source->spans[low - 1] : NULL;
+}
+
 size_t source_phys_start(Source *source, size_t logical) {
   if (!source)
     return 0;
   if (logical >= source->logical_size)
     return source->size;
-  return source->phys_start[logical];
+  const SourceSpan *span = source_span_for(source, logical);
+  if (!span)
+    return logical;
+  if (span->logical == logical)
+    return span->phys_start;
+  return span->phys_end + (logical - span->logical - 1);
 }
 
 size_t source_phys_end(Source *source, size_t logical) {
@@ -358,5 +446,10 @@ size_t source_phys_end(Source *source, size_t logical) {
     return 0;
   if (logical >= source->logical_size)
     return source->size;
-  return source->phys_end[logical];
+  const SourceSpan *span = source_span_for(source, logical);
+  if (!span)
+    return logical + 1;
+  if (span->logical == logical)
+    return span->phys_end;
+  return span->phys_end + (logical - span->logical);
 }
