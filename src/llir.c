@@ -41,6 +41,7 @@ IrFunction *ir_function(IrModule *m, const char *name, IrType result) {
     m->last->next = f;
   else
     m->first = f;
+  m->version++;
   return m->last = f;
 }
 
@@ -48,6 +49,7 @@ int ir_set_variadic(IrFunction *f, int variadic) {
   if (!f)
     return -1;
   f->variadic = variadic ? 1 : 0;
+  f->version++;
   return 0;
 }
 
@@ -55,6 +57,7 @@ int ir_set_export(IrFunction *f, int exported) {
   if (!f)
     return -1;
   f->exported = exported ? 1 : 0;
+  f->version++;
   return 0;
 }
 
@@ -87,6 +90,8 @@ static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
       f->first = b;
     f->last = b;
   }
+  if (f)
+    f->version++;
   return b;
 }
 
@@ -133,6 +138,7 @@ IrValue ir_temp(IrFunction *f, IrType type) {
     return invalid_value();
   *t = (IrTemp){f->temps, f, type, f->temps ? f->temps->id + 1 : 0};
   f->temps = t;
+  f->version++;
   return (IrValue){type, t, 0, NULL};
 }
 
@@ -200,6 +206,7 @@ int ir_data_scalar(IrModule *m, const char *name, int width, int64_t init) {
     m->data_first = d;
   m->data_last = d;
   m->data_count++;
+  m->version++;
   return 0;
 }
 
@@ -232,6 +239,7 @@ int ir_data_blob(IrModule *m, const char *name, int align, const char *bytes,
     m->data_first = d;
   m->data_last = d;
   m->data_count++;
+  m->version++;
   return 0;
 }
 
@@ -242,6 +250,7 @@ int ir_data_export(IrModule *m, const char *name) {
   for (d = m->data_first; d; d = d->next)
     if (!strcmp(d->name, name)) {
       d->exported = 1;
+      m->version++;
       return 0;
     }
   return -1;
@@ -254,6 +263,7 @@ int ir_data_thread_local(IrModule *m, const char *name) {
   for (d = m->data_first; d; d = d->next)
     if (!strcmp(d->name, name)) {
       d->thread_local = 1;
+      m->version++;
       return 0;
     }
   return -1;
@@ -282,6 +292,7 @@ int ir_data_patch(IrModule *m, const char *name, size_t offset,
   p->addend = addend;
   p->next = d->patches;
   d->patches = p;
+  m->version++;
   return 0;
 }
 
@@ -314,6 +325,7 @@ const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
     m->data_first = d;
   m->data_last = d;
   m->data_count++;
+  m->version++;
   return d->name;
 }
 
@@ -341,6 +353,7 @@ int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out) {
     f->params = p;
   f->last_param = p;
   *out = v;
+  f->version++;
   return 0;
 }
 
@@ -393,6 +406,8 @@ int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -410,6 +425,8 @@ int ir_neg(IrBlock *b, IrValue dest, IrValue a) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -436,6 +453,8 @@ int ir_ext(IrBlock *b, IrValue dest, IrValue a, int is_unsigned) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -452,6 +471,8 @@ int ir_trunc(IrBlock *b, IrValue dest, IrValue a) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -468,6 +489,8 @@ static int append_conv(IrBlock *b, IrOp op, IrValue dest, IrValue a) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -512,6 +535,8 @@ int ir_alloc(IrBlock *b, IrValue dest, int size) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -539,6 +564,8 @@ int ir_load_ext(IrBlock *b, IrValue dest, IrValue addr, int width,
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -572,6 +599,8 @@ int ir_store_width(IrBlock *b, IrValue val, IrValue addr, int width) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -645,6 +674,8 @@ static int call_build(IrBlock *b, IrValue dest, const char *callee,
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -683,6 +714,8 @@ int ir_vastart(IrBlock *b, IrValue addr) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -701,6 +734,8 @@ int ir_vaend(IrBlock *b, IrValue addr) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -718,6 +753,8 @@ int ir_vaarg(IrBlock *b, IrValue dest, IrValue addr) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -750,6 +787,8 @@ int ir_phi(IrBlock *b, IrValue dest, size_t nargs, const IrPhiArg *args) {
   else
     b->first = i;
   b->last = i;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -795,6 +834,8 @@ IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
   b->first = i;
   if (!b->last)
     b->last = i;
+  if (b->function)
+    b->function->version++;
   return i;
 }
 
@@ -848,6 +889,8 @@ int ir_erase_inst(IrBlock *b, IrInst *i) {
   if (b->last == i)
     b->last = prev;
   free_inst(i);
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -873,6 +916,7 @@ int ir_block_remove(IrFunction *f, IrBlock *b) {
   }
   free(b->name);
   free(b);
+  f->version++;
   return 0;
 }
 
@@ -975,6 +1019,8 @@ int ir_split_block(IrBlock *b, IrInst *at, IrBlock **out) {
   b->target = nb;
   if (out)
     *out = nb;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -1010,6 +1056,8 @@ int ir_split_edge(IrBlock *from, IrBlock *to, IrBlock **out) {
   retag_phi_pred(to, from, nb);
   if (out)
     *out = nb;
+  if (from->function)
+    from->function->version++;
   return 0;
 }
 
@@ -1082,6 +1130,7 @@ int ir_merge_blocks(IrBlock *first, IrBlock *second) {
     f->last = prev;
   free(second->name);
   free(second);
+  f->version++;
   return 0;
 }
 
@@ -1134,6 +1183,7 @@ int ir_replace_uses(IrFunction *f, const IrTemp *from, IrValue with) {
     if ((b->term == IR_RET || b->term == IR_JNZ) && b->value.temp == from)
       b->value = with;
   }
+  f->version++;
   return 0;
 }
 
@@ -1162,6 +1212,8 @@ int ir_fold_jnz(IrBlock *b, int condition) {
   b->value = ir_none();
   if (target != otherwise)
     drop_phi_pred(chosen == target ? otherwise : target, b);
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -1171,6 +1223,8 @@ int ir_ret(IrBlock *b, IrValue v) {
     return -1;
   b->term = IR_RET;
   b->value = v;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -1179,6 +1233,8 @@ int ir_jmp(IrBlock *b, IrBlock *target) {
     return -1;
   b->term = IR_JMP;
   b->target = target;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -1191,6 +1247,8 @@ int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no) {
   b->value = condition;
   b->target = yes;
   b->otherwise = no;
+  if (b->function)
+    b->function->version++;
   return 0;
 }
 
@@ -1228,6 +1286,7 @@ int ir_materialize_phi_globals(IrModule *m) {
         }
       }
     }
+    f->version++;
   }
   return 0;
 }
@@ -1424,6 +1483,7 @@ void ir_module_prune(IrModule *m, const unsigned char *keep) {
     free(d->bytes);
     free(d);
   }
+  m->version++;
 }
 
 int ir_add_asm_helper(IrModule *m, const char *name, const char *body) {
@@ -1446,7 +1506,86 @@ int ir_add_asm_helper(IrModule *m, const char *name, const char *body) {
   else
     m->asm_first = h;
   m->asm_last = h;
+  m->version++;
   return 0;
+}
+
+static int value_temp_ok(IrValue v, IrFunction *f) {
+  if (!v.temp)
+    return 1;
+  return ir_temp_owner(v.temp) == f;
+}
+
+int ir_verify_function(IrFunction *f) {
+  if (!f)
+    return -1;
+  for (IrBlock *b = f->first; b; b = b->next) {
+    if (b->function != f)
+      return -1;
+    if (!b->first) {
+      if (b->term != IR_OPEN)
+        return -1;
+    } else {
+      if (b->term == IR_OPEN)
+        return -1;
+    }
+    if (b->term == IR_JMP || b->term == IR_JNZ) {
+      if (!b->target || b->target->function != f)
+        return -1;
+      if (b->term == IR_JNZ) {
+        if (!b->otherwise || b->otherwise->function != f)
+          return -1;
+      }
+    }
+    /* temp ownership and phi block validity */
+    for (IrInst *i = b->first; i; i = i->next) {
+      if (!value_temp_ok(i->dest, f) || !value_temp_ok(i->a, f) ||
+          !value_temp_ok(i->b, f))
+        return -1;
+      if (i->op == IR_PHI) {
+        for (size_t k = 0; k < i->nphi; k++) {
+          if (!i->phi[k].block || i->phi[k].block->function != f)
+            return -1;
+          if (!value_temp_ok(i->phi[k].value, f))
+            return -1;
+        }
+      } else if (i->op == IR_CALL) {
+        if (i->indirect) {
+          if (!value_temp_ok(i->callee_val, f))
+            return -1;
+        }
+        for (size_t k = 0; k < i->nargs; k++)
+          if (!value_temp_ok(i->args[k], f))
+            return -1;
+      }
+    }
+    if (b->term == IR_RET && !value_temp_ok(b->value, f))
+      return -1;
+    if (b->term == IR_JNZ && !value_temp_ok(b->value, f))
+      return -1;
+  }
+  return 0;
+}
+
+int ir_rewrite_insts(IrBlock *b, ir_inst_match_fn match, ir_inst_apply_fn apply,
+                     void *data) {
+  int changed = 0;
+  if (!b || !match || !apply)
+    return -1;
+  IrInst *i = b->first;
+  while (i) {
+    IrInst *nxt = i->next;
+    if (match(i, data)) {
+      if (apply(b, i, data) == 0)
+        changed++;
+      else
+        return -1;
+    }
+    i = nxt;
+  }
+  if (changed && b->function)
+    b->function->version++;
+  return changed;
 }
 
 void ir_module_destroy(IrModule *m) {

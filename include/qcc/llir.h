@@ -123,6 +123,7 @@ struct IrModule {
   size_t data_count, next_string;
   int has_ordered_memory; /* volatile or atomic accesses may be present */
   IrAsmHelper *asm_first, *asm_last;
+  uint64_t version;
 };
 struct IrParam {
   char *name;
@@ -139,6 +140,7 @@ struct IrFunction {
   IrBlock *first, *last;
   IrTemp *temps;
   IrParam *params, *last_param;
+  uint64_t version;
 };
 struct IrBlock {
   char *name;
@@ -246,4 +248,17 @@ int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no);
  * with the emitter's LP64 address width; the in-memory type stays distinct. */
 int ir_materialize_phi_globals(IrModule *m);
 int ir_dump(const IrModule *m, FILE *out);
+
+/* Mutation-safe traversal macros. */
+#define IR_FOREACH_FUNCTION(m, f) for (IrFunction *(f) = (m)->first; (f); (f) = (f)->next)
+#define IR_FOREACH_BLOCK(f, b) for (IrBlock *(b) = (f)->first; (b); (b) = (b)->next)
+#define IR_FOREACH_INST(b, i) for (IrInst *(i) = (b)->first; (i); (i) = (i)->next)
+#define IR_FOREACH_INST_SAFE(b, i, nxt) for (IrInst *(i) = (b)->first, *(nxt) = (i) ? (i)->next : NULL; (i); (i) = (nxt), (nxt) = (i) ? (i)->next : NULL)
+
+typedef int (*ir_inst_match_fn)(IrInst *inst, void *data);
+typedef int (*ir_inst_apply_fn)(IrBlock *b, IrInst *inst, void *data);
+int ir_rewrite_insts(IrBlock *b, ir_inst_match_fn match, ir_inst_apply_fn apply,
+                     void *data);
+
+int ir_verify_function(IrFunction *f);
 #endif

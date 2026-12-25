@@ -7,6 +7,14 @@
 
 typedef int (*optpass_t)(IrModule *module);
 
+typedef struct PassContext {
+  IrModule *module;
+  IrFunction *function;
+  void *analyses; /* AnalysisCache* or opaque */
+  void *stats;
+  int changed;
+} PassContext;
+
 typedef struct OptRunStats {
   size_t executed;
 } OptRunStats;
