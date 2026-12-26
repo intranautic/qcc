@@ -57,10 +57,6 @@ static const char *parser_token_label(const Token *token, char *buffer,
   if (!token)
     return NULL;
   spelling = token->spelling;
-  if (!spelling)
-    spelling = token->cclass == TOKEN_CLASS_IDENT && token->value.ident
-                   ? token->value.ident
-                   : NULL;
   if (!spelling || !*spelling)
     return "?";
   for (i = 0; spelling[i] && out + 1 < size; i++) {

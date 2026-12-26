@@ -71,7 +71,7 @@ const char *symbol_name(const Token *ident) {
   if (!ident)
     return NULL;
   // preprocessed tokens carry their name in `spelling`
-  return ident->spelling ? ident->spelling : ident->value.ident;
+  return ident->spelling;
 }
 
 Symbol *symbol_create(int store, Type *type, Token *ident) {

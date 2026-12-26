@@ -12,7 +12,7 @@ Each component has its own document; see [readme.md](readme.md) for the index.
 
 | Area | Modules |
 | --- | --- |
-| Sources, scan, preprocessing tokens | `source.c`, `token.c`, `lexer.c`, `unicode.c`, `keyword.c` |
+| Sources, scan, preprocessing tokens | `source.c`, `token.c`, `lexer.c`, `keyword.c` |
 | Preprocessor | `preprocess.c`, `directive.c`, `expand.c`, `include.c`, `macro.c`, `ppexpr.c` |
 | Literal conversion and constant evaluation | `literal.c`, `literal.h` |
 | Syntax and AST | `parser.c`, `ast.c`, `symbol.c`, `type.c`, `target.c`, `error.c` |

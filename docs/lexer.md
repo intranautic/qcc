@@ -30,9 +30,8 @@ token stream via `unit_dump_pp()` without classification.
 ## Token access
 
 * `lexer_create()` / `lexer_destroy()` manage lexer state.
-* `lexer_register()` associates a `Source` with the lexer.
-* `lexer_get()`, `lexer_peek()`, `lexer_eat()` and `lexer_advance()` provide
-  the parser-facing stream API.
+* `lexer_register()` transfers ownership of a header `Source` to the lexer
+  (`owned_sources`); `lexer_destroy()` destroys them.
 * `lexer_pp_take()` installs the preprocessor's expanded token array.
 * `lexer->config` is a borrowed driver configuration pointer used for include
   search paths.

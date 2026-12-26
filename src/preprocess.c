@@ -16,16 +16,6 @@ extern int include_process(Lexer *lexer, Source *includer,
                            const Token *directive, const char *filename,
                            int angled);
 
-int preprocess_directive(Lexer *lexer) {
-  /*
-   * Parser facing hook: the legacy token path calls this when it meets a
-   * `#`.  Directive handling lives in preprocess_run; the legacy path does
-   * not run it, so this hook is a no-op.
-   */
-  (void)lexer;
-  return 0;
-}
-
 /*
  * The #line adjustment (6.10.4p4) is applied after expansion has fixed
  * the use-site locations: every token copied since `first` reports its

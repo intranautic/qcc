@@ -6,13 +6,6 @@
 
 #include "qcc/lexer.h"
 
-/*
- * Parser facing hook: the legacy token path calls this when it meets a `#`.
- * Directive handling lives in preprocess_run; the legacy path does not
- * run it, so this hook is a no-op.
- */
-int preprocess_directive(Lexer *lexer);
-
 /* --- shared preprocessing internals ------------------------------------
  * Small building blocks used by the driver in preprocess.c, the expansion
  * engine in expand.c and the directive dispatch in directive.c.

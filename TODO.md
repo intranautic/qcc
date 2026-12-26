@@ -373,10 +373,10 @@ concentrate complexity or just move it?).
   `lexer_register` is live, but only as ownership transfer for header `Source`s.
 - Change: delete the legacy path and its vocabulary; keep and rename the source-ownership list;
   collapse `keyword.h` to a name table; delete `src/unicode.c` and `include/qcc/unicode.h`.
-- [ ] Delete the legacy scanner; keep `lexer->sources` ownership (rename to match).
-- [ ] Delete `unicode.c`/`unicode.h`; collapse `keyword.h` to names.
-- [ ] Update `docs/lexer.md` and `docs/architecture.md`.
-- [ ] `make check` green.
+- [x] Delete the legacy scanner; keep `lexer->sources` ownership (rename to match).
+- [x] Delete `unicode.c`/`unicode.h`; collapse `keyword.h` to names.
+- [x] Update `docs/lexer.md` and `docs/architecture.md`.
+- [x] `make check` green.
 
 ## A6. Operator identity is a string four modules agree on — STRONG
 

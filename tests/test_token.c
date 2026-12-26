@@ -6,7 +6,7 @@
 int main(void) {
   Token* token;
   Token* copy;
-  Token* legacy;
+  Token* created;
 
   assert(strcmp(token_ppname(TOKEN_PP_IDENTIFIER), "ident") == 0);
   assert(strcmp(token_ppname(TOKEN_PP_NUMBER), "number") == 0);
@@ -51,13 +51,13 @@ int main(void) {
   assert(token->length == 2);
   token_destroy(token);
 
-  legacy = token_create(TOKEN_IDENTIFIER, "name", 7, 4);
-  assert(legacy != NULL);
-  assert(legacy->line == 7);
-  assert(legacy->length == 4);
-  assert(token_compare(legacy, "name") == 0);
-  assert(token_compare(legacy, "nope") != 0);
-  token_destroy(legacy);
+  created = token_create(TOKEN_LCHAR, "name", 7, 4);
+  assert(created != NULL);
+  assert(created->line == 7);
+  assert(created->length == 4);
+  assert(token_compare(created, "name") == 0);
+  assert(token_compare(created, "nope") != 0);
+  token_destroy(created);
 
   token_destroy(NULL);
   return 0;

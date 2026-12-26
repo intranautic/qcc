@@ -14,10 +14,9 @@
 typedef struct lexer Lexer;
 struct lexer {
   Hashmap *keywords;
-  Hashmap *macros;
-  List *expand;
-  List *sources;
-  Token *cache;
+  /* Header Sources whose ownership was transferred via lexer_register;
+     destroyed by lexer_destroy. */
+  List *owned_sources;
 
   /* preprocessing token scan, independent of the parser facing api above */
   Token **pp_tokens;
@@ -53,20 +52,8 @@ struct include_pending {
 Lexer *lexer_create(void);
 void lexer_destroy(Lexer *lexer);
 
-/* register source for lexer */
+/* transfer ownership of `source` (a header Source) to the lexer */
 int lexer_register(Lexer *lexer, Source *source);
-
-/* return a token and move up pointer */
-Token *lexer_get(Lexer *lexer);
-
-/* return or update token peek cache */
-Token *lexer_peek(Lexer *lexer);
-
-/* eat cache or literal token */
-void lexer_eat(Lexer *lexer);
-
-/* eat and return kind, no need for explicit memory management */
-int lexer_advance(Lexer *lexer);
 
 /*
  * Scan `source` into C99 preprocessing tokens (5.1.1.2 phases 1-3, 6.4).

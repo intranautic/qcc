@@ -51,13 +51,6 @@ Token *token_create_pp(int kind, const char *spelling, size_t length) {
 
 void token_destroy(Token *token) {
   if (token) {
-    switch (token->kind) {
-    case TOKEN_IDENTIFIER:
-      free(token->value.ident);
-      break;
-    default:
-      break;
-    }
     free(token->spelling);
     free(token);
   }
@@ -74,9 +67,6 @@ void token_printlit(Token *token) {
     putchar(token->value.c);
     putchar(10);
     break;
-  case TOKEN_LSTRING:
-    puts(token->value.s);
-    break;
   case TOKEN_LINTEGER:
     printf("%ld\n", token->value.i);
     break;
@@ -89,10 +79,7 @@ void token_printlit(Token *token) {
 }
 
 const char *token_tostring(int kind) {
-  static const char *tok_map[] = {[TOKEN_IDENTIFIER] = "TOKEN_IDENTIFIER",
-                                  [TOKEN_KEYWORD] = "TOKEN_KEYWORD",
-                                  [TOKEN_LCHAR] = "TOKEN_LCHAR",
-                                  [TOKEN_LSTRING] = "TOKEN_LSTRING",
+  static const char *tok_map[] = {[TOKEN_LCHAR] = "TOKEN_LCHAR",
                                   [TOKEN_LINTEGER] = "TOKEN_LINTEGER",
                                   [TOKEN_LFLOAT] = "TOKEN_LFLOAT",
                                   [TOKEN_ADD] = "TOKEN_ADD",
@@ -206,15 +193,8 @@ void token_dump(Token *token) {
          "%d\n\tvalue: ",
          token_tostring(token->kind), token->length, token->loc, token->line);
   switch (token->kind) {
-  case TOKEN_IDENTIFIER:
-    printf("%s\n", token->value.ident);
-  case TOKEN_KEYWORD:
-    printf("%s\n", token->value.keyword->str);
   case TOKEN_LCHAR:
     printf("%c\n", token->value.c);
-    break;
-  case TOKEN_LSTRING:
-    printf("%s\n", token->value.s);
     break;
   case TOKEN_LINTEGER:
     printf("%ld\n", token->value.i);

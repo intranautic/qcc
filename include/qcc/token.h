@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#include "qcc/keyword.h"
 #include "qcc/source.h"
 
 /*
@@ -25,12 +24,8 @@ typedef enum {
 typedef struct token Token;
 struct token {
   enum {
-    TOKEN_IDENTIFIER = 1,
-    TOKEN_KEYWORD,
-
     // literals
-    TOKEN_LCHAR,
-    TOKEN_LSTRING,
+    TOKEN_LCHAR = 1,
     TOKEN_LINTEGER,
     TOKEN_LFLOAT,
 
@@ -129,11 +124,8 @@ struct token {
   int line;
   union {
     char c;
-    char *s;
     long i;
     double f;
-    char *ident;
-    Keyword *keyword;
   } value;
 
   /* --- preprocessing token location, only set by lexer_scan_pp --- */
