@@ -322,6 +322,11 @@ static void *analysis_run_cfg(PassContext *ctx, IrFunction *f, void (**destroy)(
   return cfg;
 }
 
+/* Taking the address of libc `free` would emit a PC32 relocation against
+ * an undefined symbol, which cannot link into a PIE executable; a local
+ * wrapper resolves inside this translation unit like cfg_destroy below. */
+static void analysis_free_idom(void *p) { free(p); }
+
 static void *analysis_run_idom(PassContext *ctx, IrFunction *f, void (**destroy)(void *)) {
   Cfg *cfg;
   size_t *idom = NULL;
@@ -332,7 +337,7 @@ static void *analysis_run_idom(PassContext *ctx, IrFunction *f, void (**destroy)
   if (cfg_dominators(cfg, &idom) != 0)
     return NULL;
   if (destroy)
-    *destroy = free;
+    *destroy = analysis_free_idom;
   return idom;
 }
 
