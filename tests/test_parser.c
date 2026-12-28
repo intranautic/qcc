@@ -109,6 +109,24 @@ int main(void) {
   free(diagnostic);
   unit_destroy(unit);
 
+  /* A missing ')' after a void parameter is a syntax error at the
+     following token, not an unsupported-parameter diagnostic. */
+  unit = compile_text("int main(void { return 0; }\n", 0, &diagnostic);
+  assert(diagnostic != NULL);
+  assert(strstr(diagnostic, "expected ')' before '{' token") != NULL);
+  assert(strstr(diagnostic, "unsupported parameter type") == NULL);
+  free(diagnostic);
+  unit_destroy(unit);
+
+  /* An unclosed block at EOF points back at the unmatched '{'. */
+  unit = compile_text("int main(void){ if (1) { return 1;\n", 0, &diagnostic);
+  assert(diagnostic != NULL);
+  assert(strstr(diagnostic, "expected '}' before end of input") != NULL);
+  assert(strstr(diagnostic, ": note:") != NULL);
+  assert(strstr(diagnostic, "to match this") != NULL);
+  free(diagnostic);
+  unit_destroy(unit);
+
   unlink(path);
   unlink(capture_path);
   return 0;

@@ -1113,7 +1113,7 @@ static Type *parse_struct_specifier(Parser *parser, int is_union) {
     parser_fail(parser, keyword, "redefinition of aggregate type");
     return NULL;
   }
-  parser_take(parser); /* '{' */
+  const Token *open = parser_take(parser); /* '{' */
   while (1) {
     const Token *token = parser_peek(parser);
     Type *base = NULL;
@@ -1121,6 +1121,9 @@ static Type *parse_struct_specifier(Parser *parser, int is_union) {
     const Token *spec;
     if (!token) {
       parser_fail(parser, NULL, "expected '}'");
+      if (open)
+        qcc_error_note_token(parser_source(parser), open,
+                             "to match this '{' here");
       return NULL;
     }
     if (tok_is_punct(token, "}")) {
@@ -1303,13 +1306,16 @@ static Type *parse_enum_specifier(Parser *parser) {
       return NULL;
     }
   }
-  parser_take(parser); /* '{' */
+  const Token *open = parser_take(parser); /* '{' */
   while (1) {
     const Token *name = parser_peek(parser);
     int64_t value = next_value;
     Symbol *sym;
     if (!name) {
       parser_fail(parser, NULL, "expected '}'");
+      if (open)
+        qcc_error_note_token(parser_source(parser), open,
+                             "to match this '{' here");
       return NULL;
     }
     if (tok_is_punct(name, "}")) {
@@ -1383,6 +1389,9 @@ static Node *parse_initializer(Parser *parser) {
 
     if (!token) {
       parser_fail(parser, NULL, "expected '}'");
+      if (open)
+        qcc_error_note_token(parser_source(parser), open,
+                             "to match this '{' here");
       return NULL;
     }
     if (tok_is_punct(token, "}")) {
@@ -1531,9 +1540,17 @@ static Node *parse_parameter_list(Parser *parser, int *out_has_proto,
     else if (ptype && (ptype->kind & TYPE_FUNCTION))
       ptype = type_ptrto(ptype);
     if (!ptype || ptype == pred_void) {
-      parser_fail(parser, spec,
-                  "unsupported parameter type 'void' in parameter list "
-                  "(unsupported is not invalid C)");
+      const Token *next = parser_peek(parser);
+      /* A syntactically complete void parameter (`void,` / `void)`) is
+         unsupported; anything else means the ')' itself is missing. */
+      if (ptype == pred_void && !tok_is_punct(next, ",") &&
+          !tok_is_punct(next, ")")) {
+        parser_fail(parser, next, "expected ')'");
+      } else {
+        parser_fail(parser, spec,
+                    "unsupported parameter type 'void' in parameter list "
+                    "(unsupported is not invalid C)");
+      }
       return NULL;
     }
     Node *node = parser_node(parser, NODE_OBJECT, spec);
@@ -1754,6 +1771,9 @@ static Node *parse_block(Parser *parser) {
 
     if (!token) {
       parser_fail(parser, NULL, "expected '}'");
+      if (open)
+        qcc_error_note_token(parser_source(parser), open,
+                             "to match this '{' here");
       return NULL;
     }
     if (tok_is_punct(token, "}")) {

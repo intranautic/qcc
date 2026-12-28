@@ -63,6 +63,10 @@ earlier declaration, case value, default label or label definition.
 
 * Parser expected-token diagnostics name the token that was found, for
   example `expected ';' before '}' token`, or `before end of input` at EOF.
+* An unclosed `{` at end of input (block, aggregate, enum or initializer)
+  adds a note at the unmatched opener (`to match this '{' here`); a missing
+  `)` after a complete-looking `void` parameter likewise reports
+  `expected ')' before '<token>' token` rather than an unsupported-type error.
 * Undeclared identifiers and missing struct/union members suggest the nearest
   visible name when one is within a small edit distance. Matching ignores
   case and treats an adjacent transposition as one edit.
