@@ -1362,6 +1362,107 @@ static int cff_case_of(IrBlock **orig, size_t n, IrBlock *b) {
   return -1;
 }
 
+/* Flattening routes every case block through the dispatcher, so after
+ * the rewrite no original block dominates another. A use therefore still
+ * verifies only when its definition is in the same block or in the entry
+ * block (the entry executes first and dominates every case); parameters
+ * count as entry definitions, matching ssa_verify. Returns 0 when the
+ * use is safe, -1 when the pass must bail out. */
+static int cff_use_safe(IrFunction *f, IrBlock *entry, IrBlock *const *defs,
+                        size_t ntemps, IrBlock *use_block, IrValue v) {
+  size_t id;
+  IrBlock *def;
+  if (!v.temp)
+    return 0;
+  if (ir_temp_owner(v.temp) != f)
+    return -1;
+  id = ir_temp_id(v.temp);
+  if (id >= ntemps)
+    return -1;
+  def = defs[id];
+  if (!def)
+    return -1;
+  return (def == use_block || def == entry) ? 0 : -1;
+}
+
+/* Conservative pre-checks beyond the phi bail: the entry block must end
+ * in a branch and must not be a jump target (it keeps its instructions
+ * and runs once, before dispatch), and every temp use must satisfy
+ * cff_use_safe. Returns 1 when flattening must be skipped. */
+static int cff_needs_bail(IrFunction *f) {
+  IrBlock *entry = f->first;
+  size_t ntemps = ir_temp_id_limit(f);
+  IrBlock **defs = NULL;
+  int bail = 0;
+
+  if (!entry || (entry->term != IR_JMP && entry->term != IR_JNZ))
+    return 1;
+  if (ntemps) {
+    defs = calloc(ntemps, sizeof(*defs));
+    if (!defs)
+      return 1;
+  }
+
+  for (IrParam *p = f->params; p && !bail; p = p->next) {
+    size_t id;
+    if (!p->value.temp || ir_temp_owner(p->value.temp) != f) {
+      bail = 1;
+      break;
+    }
+    id = ir_temp_id(p->value.temp);
+    if (id >= ntemps || defs[id]) {
+      bail = 1;
+      break;
+    }
+    defs[id] = entry;
+  }
+
+  for (IrBlock *b = f->first; b && !bail; b = ir_block_successor(b)) {
+    if (b->term == IR_JMP && b->target == entry)
+      bail = 1;
+    else if (b->term == IR_JNZ &&
+             (b->target == entry || b->otherwise == entry))
+      bail = 1;
+  }
+
+  for (IrBlock *b = f->first; b && !bail; b = ir_block_successor(b))
+    for (IrInst *in = b->first; in && !bail; in = ir_inst_successor(in)) {
+      size_t id;
+      if (!in->dest.temp)
+        continue;
+      if (ir_temp_owner(in->dest.temp) != f) {
+        bail = 1;
+        break;
+      }
+      id = ir_temp_id(in->dest.temp);
+      if (id >= ntemps || defs[id]) {
+        bail = 1;
+        break;
+      }
+      defs[id] = b;
+    }
+
+  for (IrBlock *b = f->first; b && !bail; b = ir_block_successor(b)) {
+    if (cff_use_safe(f, entry, defs, ntemps, b, b->value) != 0) {
+      bail = 1;
+      break;
+    }
+    for (IrInst *in = b->first; in && !bail; in = ir_inst_successor(in)) {
+      if (cff_use_safe(f, entry, defs, ntemps, b, in->a) != 0 ||
+          cff_use_safe(f, entry, defs, ntemps, b, in->b) != 0 ||
+          (in->indirect &&
+           cff_use_safe(f, entry, defs, ntemps, b, in->callee_val) != 0))
+        bail = 1;
+      for (size_t k = 0; !bail && k < in->nargs; k++)
+        if (cff_use_safe(f, entry, defs, ntemps, b, in->args[k]) != 0)
+          bail = 1;
+    }
+  }
+
+  free(defs);
+  return bail;
+}
+
 int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
   if (!ctx || !f || !f->first)
     return -1;
@@ -1378,15 +1479,21 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
       if (i->op == IR_PHI)
         return 0;
 
+  /* ... and whenever a definition would stop dominating its use. */
+  if (cff_needs_bail(f))
+    return 0;
+
   IrTxn *txn = ir_txn_begin(f);
   if (!txn)
     return -1;
 
   IrBlock **orig = qcc_calloc_array(nblocks, sizeof(*orig));
-  IrBlock **cmps = (nblocks > 1)
-                       ? qcc_calloc_array(nblocks - 1, sizeof(*cmps))
+  /* One cmp block per case beyond the first; the dispatcher itself
+   * compares against case 1. */
+  IrBlock **cmps = (nblocks > 2)
+                       ? qcc_calloc_array(nblocks - 2, sizeof(*cmps))
                        : NULL;
-  if (!orig || (nblocks > 1 && !cmps)) {
+  if (!orig || (nblocks > 2 && !cmps)) {
     free(orig);
     free(cmps);
     ir_txn_rollback(txn);
@@ -1397,33 +1504,21 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
   for (IrBlock *b = f->first; b; b = ir_block_successor(b))
     orig[ni++] = b;
 
+  /* The entry block keeps its original instructions and terminator and
+   * runs once before dispatch, so definitions made there (locals, the
+   * stack guard, parameters) still dominate every case block. It gets
+   * no case number; cases 1..N-1 cover the remaining blocks. */
   IrBlock *entry = orig[0];
-
-  /* Create case0 holding entry's original content. */
-  IrBlock *case0 = ir_block(f, "cff.0");
-  if (!case0)
-    goto fail;
-  IrTerm entry_term = entry->term;
-  IrValue entry_value = entry->value;
-  IrBlock *entry_target = entry->target;
-  IrBlock *entry_otherwise = entry->otherwise;
-  ir_splice_insts(case0, entry);
-  ir_open_block(entry);
-  case0->term = entry_term;
-  case0->value = entry_value;
-  case0->target = entry_target;
-  case0->otherwise = entry_otherwise;
-  orig[0] = case0;
 
   IrBlock *loopEnd = ir_block(f, "cff.loopend");
   if (!loopEnd)
     goto fail;
 
-  for (size_t k = 0; k < nblocks - 1; k++) {
+  for (size_t k = 2; k < nblocks; k++) {
     char name[32];
-    snprintf(name, sizeof(name), "cff.cmp%zu", k + 1);
-    cmps[k] = ir_block(f, name);
-    if (!cmps[k])
+    snprintf(name, sizeof(name), "cff.cmp%zu", k);
+    cmps[k - 2] = ir_block(f, name);
+    if (!cmps[k - 2])
       goto fail;
   }
 
@@ -1435,7 +1530,7 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
   if (!sv.temp)
     goto fail;
 
-  /* Dispatcher: load sv, compare to 0, jnz -> case0 or first cmp. */
+  /* Dispatcher: load sv, compare to 1, jnz -> case 1 or first cmp. */
   {
     IrValue t = ir_temp(f, IR_W);
     IrValue c = ir_temp(f, IR_W);
@@ -1443,16 +1538,16 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
       goto fail;
     if (ir_load(dispatcher, t, sv) != 0)
       goto fail;
-    if (ir_append(dispatcher, IR_EQ, c, t, ir_imm(IR_W, 0)) != 0)
+    if (ir_append(dispatcher, IR_EQ, c, t, ir_imm(IR_W, 1)) != 0)
       goto fail;
-    IrBlock *nextCmp = (nblocks > 1) ? cmps[0] : loopEnd;
-    if (ir_jnz(dispatcher, c, orig[0], nextCmp) != 0)
+    IrBlock *nextCmp = (nblocks > 2) ? cmps[0] : loopEnd;
+    if (ir_jnz(dispatcher, c, orig[1], nextCmp) != 0)
       goto fail;
   }
 
-  /* cmp blocks for original blocks 1..N-1. */
-  for (size_t k = 1; k < nblocks; k++) {
-    IrBlock *cb = cmps[k - 1];
+  /* cmp blocks for original blocks 2..N-1 (case 1 is the dispatcher). */
+  for (size_t k = 2; k < nblocks; k++) {
+    IrBlock *cb = cmps[k - 2];
     IrValue t = ir_temp(f, IR_W);
     IrValue c = ir_temp(f, IR_W);
     if (!t.temp || !c.temp)
@@ -1461,7 +1556,7 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
       goto fail;
     if (ir_append(cb, IR_EQ, c, t, ir_imm(IR_W, (int64_t)k)) != 0)
       goto fail;
-    IrBlock *nextCmp = (k + 1 < nblocks) ? cmps[k] : loopEnd;
+    IrBlock *nextCmp = (k + 1 < nblocks) ? cmps[k - 1] : loopEnd;
     if (ir_jnz(cb, c, orig[k], nextCmp) != 0)
       goto fail;
   }
@@ -1469,13 +1564,27 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
   if (ir_jmp(loopEnd, dispatcher) != 0)
     goto fail;
 
-  /* Prologue (entry): alloc sv, store 0, jmp dispatcher. */
-  if (ir_alloc(entry, sv, 4) != 0)
-    goto fail;
-  if (ir_store(entry, ir_imm(IR_W, 0), sv) != 0)
-    goto fail;
-  if (ir_jmp(entry, dispatcher) != 0)
-    goto fail;
+  /* Prologue: allocate the state slot at the end of the entry block.
+   * Builders only append to open blocks, so save the entry terminator,
+   * reopen, append, then restore it; the rewrite loop below rewrites it
+   * like any other block's, and control reaches the dispatcher through
+   * a trampoline (or directly for a jump) with the successor case
+   * already stored. */
+  {
+    IrTerm entry_term = entry->term;
+    IrValue entry_value = entry->value;
+    IrBlock *entry_target = entry->target;
+    IrBlock *entry_otherwise = entry->otherwise;
+    ir_open_block(entry);
+    if (ir_alloc(entry, sv, 4) != 0)
+      goto fail;
+    if (ir_store(entry, ir_imm(IR_W, 0), sv) != 0)
+      goto fail;
+    entry->term = entry_term;
+    entry->value = entry_value;
+    entry->target = entry_target;
+    entry->otherwise = entry_otherwise;
+  }
 
   /* Rewrite each original block's terminator. */
   for (size_t i = 0; i < nblocks; i++) {
