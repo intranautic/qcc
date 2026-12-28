@@ -12,9 +12,9 @@ if test "$#" -eq 5; then
   mkdir -p "$5"
   cd "$5"
 fi
-version=1.2
-digest=a6d50eb952525a234bf76ba151861f73b7a382ac952d985f2b9af1df5368225d
-url=https://deb.debian.org/debian/pool/main/q/qbe/qbe_${version}.orig.tar.xz
+version=1.3
+digest=d587905d620dc5e1d2bfa7c2cc642b9b837aa89a3188c6e37b53d756cf66e320
+url=https://c9x.me/compile/release/qbe-${version}.tar.xz
 mkdir -p .qbe-build
 cd .qbe-build
 archive=qbe-$version.tar.xz

@@ -29,9 +29,16 @@ PROBES := build/pp_dump $(UNIT_PROBES)
 COMMON := -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP
 TEST_LDLIBS ?= -latomic -pthread
 SYSTEM_QBE := $(shell command -v qbe 2>/dev/null)
+# QBE binaries do not print a version number, so probe -h output for the
+# amd64_win target that appeared in QBE 1.3 (Windows ABI): a system QBE is
+# new enough only if it lists that target. In auto mode an outdated or
+# missing system QBE falls back to the bundled backend (including for
+# `make install`).
+QBE_MIN_VERSION := 1.3
+SYSTEM_QBE_OK := $(if $(SYSTEM_QBE),$(shell $(SYSTEM_QBE) -h </dev/null 2>&1 | grep -q 'amd64_win' && echo yes))
 BACKEND := $(QBE)
 ifeq ($(QBE),auto)
-BACKEND := $(if $(SYSTEM_QBE),system,bundled)
+BACKEND := $(if $(SYSTEM_QBE_OK),system,bundled)
 endif
 QBE_TEST := qbe
 ifeq ($(BACKEND),bundled)
@@ -64,6 +71,8 @@ ifeq ($(SYSTEM_QBE),)
 qcc $(RELEASE)/qcc: | missing-qbe
 missing-qbe:
 	@echo 'QBE=system requires qbe on PATH' >&2; exit 1
+else ifneq ($(SYSTEM_QBE_OK),yes)
+$(warning QBE=system: $(SYSTEM_QBE) has no amd64_win target (QBE < $(QBE_MIN_VERSION)); using it anyway per QBE=system. Use QBE=auto or QBE=bundled to bundle QBE $(QBE_MIN_VERSION))
 endif
 else
 $(error QBE must be auto, system or bundled)

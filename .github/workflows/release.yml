@@ -35,8 +35,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/release/.qbe-build
-          key: qbe-1.2-${{ runner.os }}
-          restore-keys: qbe-1.2-
+          key: qbe-1.3-${{ runner.os }}
+          restore-keys: qbe-1.3-
 
       - name: Build release
         run: make release

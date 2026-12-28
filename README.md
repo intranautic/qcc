@@ -125,9 +125,11 @@ make check
 make install
 ```
 
-The default `--with-qbe=auto` uses `qbe` from PATH. If it is absent, the
-first build downloads QBE 1.2 from Debian's source archive over HTTPS,
-verifies its pinned SHA-256 and builds `qcc-qbe` alongside `qcc`. This
+The default `--with-qbe=auto` uses `qbe` from PATH when it is QBE 1.3 or
+newer (detected via the `amd64_win` target in `qbe -h`, since QBE prints
+no version number). If PATH has no QBE or an outdated one, the first
+build downloads QBE 1.3 from c9x.me over HTTPS, verifies its pinned
+SHA-256 and builds `qcc-qbe` alongside `qcc`. This
 requires curl or wget, sha256sum or shasum, tar and xz. The verified
 archive is cached in the build directory until `make clean`.
 Use `--with-qbe=system` to forbid downloads or `--with-qbe=bundled` to
@@ -158,7 +160,8 @@ and its support files.
 
 Without a configured GNUmakefile, GNU Make uses the standalone Makefile.
 It shares the verified QBE download script with Autotools. The default
-`QBE=auto` uses the system backend when available. Use `make QBE=system`
+`QBE=auto` uses the system backend when PATH has QBE 1.3 or newer and
+otherwise bundles QBE 1.3. Use `make QBE=system`
 to require it or `make QBE=bundled` to build a private copy. Pass the same
 selection to `make install` if overriding the default. Development and
 release builds share the backend cache in `build/plain/.qbe-build`.
