@@ -56,6 +56,33 @@ int main(void) {
     config_release(config);
   }
 
+  /* --target selects the QBE backend target (borrowed argv text) */
+  {
+    char* argv[] = {(char*)"qcc", "--target=amd64_win", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+
+    assert(config->status == CONFIG_OK);
+    assert(config_windows_target(config) == 1);
+    assert(strcmp(config->qbe_target, "amd64_win") == 0);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", "--target", "amd64_sysv", (char*)"a.c"};
+    Config* config = parse(argv, 4);
+
+    assert(config->status == CONFIG_OK);
+    assert(config_windows_target(config) == 0);
+    assert(strcmp(config->qbe_target, "amd64_sysv") == 0);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", "--target=arm64", (char*)"a.c"};
+    Config* config = parse(argv, 3);
+
+    assert(config->status == CONFIG_USAGE_ERROR);
+    config_release(config);
+  }
+
   /* several inputs keep their command line order */
   {
     char* argv[] = {(char*)"qcc", (char*)"a.c", (char*)"b.c", (char*)"c.c"};

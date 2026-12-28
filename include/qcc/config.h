@@ -93,6 +93,8 @@ struct config {
   int host, host_query;
   const char *program_query;
   const char *prefix;
+  /* --target value, borrowed from argv; NULL = host default amd64_sysv */
+  const char *qbe_target;
   /* Borrowed argv entries, kept in command-line order for each phase. */
   char **as_args;
   struct link_arg {
@@ -117,6 +119,9 @@ Config *config_parse(int argc, char **argv);
 
 /* release a config and everything it owns; NULL is ignored */
 void config_release(Config *config);
+
+/* true when --target=amd64_win (Windows x86-64) was requested */
+int config_windows_target(const Config *config);
 
 /* print the usage line to out */
 void config_usage(FILE *out);

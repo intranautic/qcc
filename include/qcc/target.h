@@ -63,14 +63,19 @@ struct target {
   int byte_bits;       /* bits in a byte (6.2.5p3) */
   bool char_is_signed; /* plain char signedness (6.2.5p3) */
   bool little_endian;
+  int va_list_size;  /* __builtin_va_list cell, owned by the backend ABI */
+  int va_list_align;
   TargetTypeInfo types[TARGET_TYPE_COUNT];
 };
 
 /*
- * The only supported profile: x86-64 Linux, LP64.  The record is static and
- * lives for the whole program.
+ * x86-64 Linux, LP64 (default).  The records are static and live for the
+ * whole program.
  */
 const Target *target_x86_64_linux(void);
+
+/* x86-64 Windows, LLP64 (--target=amd64_win) */
+const Target *target_x86_64_windows(void);
 
 /* type record for `id`, NULL for a NULL target or an out of range id */
 const TargetTypeInfo *target_type_info(const Target *target, TargetTypeId id);

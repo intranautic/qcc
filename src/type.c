@@ -34,9 +34,11 @@ Type *pred_float = &(Type){.kind = TYPE_FLOAT};
 Type *pred_double = &(Type){.kind = TYPE_DOUBLE};
 Type *pred_ldouble = &(Type){.kind = TYPE_LDOUBLE};
 
-/* SysV x86-64 va_list: array[1] of a 24-byte, 8-aligned element.  Declared
-   as an array so ordinary expression/parameter rules decay it to a pointer,
-   matching GCC's __builtin_va_list. */
+/* va_list: array[1] of an element sized by the target profile (SysV struct
+   on Linux, a single pointer cell on Windows; the QBE backend owns the
+   register save area layout).  Declared as an array so ordinary
+   expression/parameter rules decay it to a pointer, matching GCC's
+   __builtin_va_list. */
 static Type va_list_struct = {
     .kind = TYPE_STRUCT, .size = 24, .align = 8, .builtin = true};
 Type *pred_va_list =
@@ -84,6 +86,12 @@ void type_bind_target(const struct target *target) {
   bind_pred(pred_float, TARGET_TYPE_FLOAT);
   bind_pred(pred_double, TARGET_TYPE_DOUBLE);
   bind_pred(pred_ldouble, TARGET_TYPE_LDOUBLE);
+
+  /* va_list is not a TargetTypeInfo row; its cell comes from the profile */
+  va_list_struct.size = target->va_list_size;
+  va_list_struct.align = target->va_list_align;
+  pred_va_list->size = target->va_list_size;
+  pred_va_list->align = target->va_list_align;
 }
 
 const struct target *type_target(void) {

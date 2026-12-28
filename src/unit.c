@@ -39,6 +39,10 @@ void unit_set_config(Unit *unit, const Config *config) {
   unit->config = *config;
   if (unit->lexer)
     unit->lexer->config = &unit->config;
+  if (config_windows_target(config)) {
+    unit->target = target_x86_64_windows();
+    type_bind_target(unit->target);
+  }
 }
 
 int unit_own_type(Unit *unit, Type *type) {

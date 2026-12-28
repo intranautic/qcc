@@ -121,6 +121,7 @@ static void rewrite_use_site(Token **items, size_t first, size_t after,
 static int predefined_push(Lexer *lexer, PpTokenList *out, const Token *at,
                            const Token *use) {
   const char *name = at->spelling;
+  int windows = config_windows_target(lexer->config);
   char text[32];
   Token *tok = NULL;
 
@@ -191,13 +192,15 @@ static int predefined_push(Lexer *lexer, PpTokenList *out, const Token *at,
   } else if (!strcmp(name, "__INT_MAX__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "2147483647", 10);
   } else if (!strcmp(name, "__LONG_MAX__")) {
-    tok = token_create_pp(TOKEN_PP_NUMBER, "9223372036854775807L", 20);
+    tok = token_create_pp(TOKEN_PP_NUMBER,
+                          windows ? "2147483647" : "9223372036854775807L",
+                          windows ? 10 : 20);
   } else if (!strcmp(name, "__SIZEOF_SHORT__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "2", 1);
   } else if (!strcmp(name, "__SIZEOF_INT__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "4", 1);
   } else if (!strcmp(name, "__SIZEOF_LONG__")) {
-    tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
+    tok = token_create_pp(TOKEN_PP_NUMBER, windows ? "4" : "8", 1);
   } else if (!strcmp(name, "__SIZEOF_LONG_LONG__")) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "8", 1);
   } else if (!strcmp(name, "__SIZEOF_POINTER__")) {
@@ -234,10 +237,18 @@ static int predefined_push(Lexer *lexer, PpTokenList *out, const Token *at,
     tok = token_create_pp(TOKEN_PP_NUMBER, "1.08420217248550443401e-19L", 27);
   } else if (!strcmp(name, "__STDC_HOSTED__") || !strcmp(name, "__x86_64__") ||
              !strcmp(name, "__x86_64") || !strcmp(name, "__amd64__") ||
-             !strcmp(name, "__amd64") || !strcmp(name, "__linux__") ||
-             !strcmp(name, "__linux") || !strcmp(name, "__unix__") ||
-             !strcmp(name, "__unix") || !strcmp(name, "__ELF__") ||
-             !strcmp(name, "__LP64__") || !strcmp(name, "_LP64")) {
+             !strcmp(name, "__amd64")) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
+  } else if (windows &&
+             (!strcmp(name, "__WIN32__") || !strcmp(name, "__WIN64__") ||
+              !strcmp(name, "_WIN64") || !strcmp(name, "__MINGW32__") ||
+              !strcmp(name, "__MINGW64__"))) {
+    tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
+  } else if (!windows &&
+             (!strcmp(name, "__linux__") || !strcmp(name, "__linux") ||
+              !strcmp(name, "__unix__") || !strcmp(name, "__unix") ||
+              !strcmp(name, "__ELF__") || !strcmp(name, "__LP64__") ||
+              !strcmp(name, "_LP64"))) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!strcmp(name, "__FILE__")) {
     /* a token of a spliced header names its own file (6.10.8); a #line

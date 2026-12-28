@@ -88,7 +88,7 @@ static int parse_defined(PpEval *e, const Token *at, PpValue *out) {
   /* a predefined name has no table entry but counts as defined (6.10.8) */
   *out = make_value(macro_table_find(e->lexer->pp_macros, name->spelling) !=
                             NULL ||
-                        pp_is_predefined_name(name->spelling),
+                        pp_is_predefined_name(e->lexer, name->spelling),
                     false);
   return 0;
 }

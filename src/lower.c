@@ -3033,7 +3033,7 @@ static IrValue lower_call(Lower *l, Node *node) {
       src = lower_expr(l, b);
       if (l->failed)
         return ir_none();
-      if (lower_memcpy(l, dst, src, 24, node) != 0)
+      if (lower_memcpy(l, dst, src, pred_va_list->size, node) != 0)
         return ir_none();
     }
     return ir_none();

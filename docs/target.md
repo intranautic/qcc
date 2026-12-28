@@ -1,8 +1,9 @@
 # Target profile: x86-64 Linux (LP64)
 
 `qcc` checks declarations and expressions against one documented target
-profile. The profile is `target_x86_64_linux()` in `src/target.c`; it is the
-single source of every type property the frontend uses.
+profile. The default profile is `target_x86_64_linux()` in `src/target.c`
+(`--target=amd64_win` selects `target_x86_64_windows()`); whichever is
+selected, it is the single source of every type property the frontend uses.
 
 Nothing in the frontend may derive a type property from the compiler that
 builds `qcc`: no `sizeof` on a host type, no host `<limits.h>` macro, no host
@@ -81,3 +82,21 @@ expression has.
   by asking the host what fits.
 * `semantics_check()` records the resolved size, alignment, linkage and
   storage duration on the tree; the dump prints them.
+
+## Windows profile (`--target=amd64_win`)
+
+`target_x86_64_windows()` is the same x86-64 profile with the Windows LLP64
+data model and the Windows `va_list` representation:
+
+| Property | Linux (LP64) | Windows (LLP64) |
+| --- | --- | --- |
+| Triple | `x86_64-unknown-linux-gnu` | `x86_64-w64-mingw32` |
+| `long` / `unsigned long` | 8 bytes | 4 bytes, 32-bit ranges |
+| `va_list` | 24-byte struct (array of 1) | 8-byte pointer |
+
+Everything else — `char` signedness, `long long`, pointer width, floating
+types (including `long double`), ranks and byte order — is identical. The
+`--target` value also selects the QBE backend target (`amd64_sysv` or
+`amd64_win`); on Windows the appended stack-protector helpers read the
+`__security_cookie` global instead of the Linux `%fs:0x28` canary, and
+assembly/linking go through `x86_64-w64-mingw32-gcc`.

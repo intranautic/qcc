@@ -390,7 +390,7 @@ static int eval_condition(Lexer *lexer, Source *source, Token **toks,
         syn->is_keyword = false;
         syn->spelling = (char *)((macro_table_find(lexer->pp_macros,
                                                    operand->spelling) != NULL ||
-                                  pp_is_predefined_name(operand->spelling))
+                                  pp_is_predefined_name(lexer, operand->spelling))
                                      ? "1"
                                      : "0");
         filtered[filtered_count++] = syn;
@@ -514,7 +514,7 @@ static int conditional_process(Lexer *lexer, Source *source, Token **toks,
       /* a predefined name has no table entry but counts as defined */
       bool defined =
           macro_table_find(lexer->pp_macros, operand->spelling) != NULL ||
-          pp_is_predefined_name(operand->spelling);
+          pp_is_predefined_name(lexer, operand->spelling);
       condition = !strcmp(name, "ifdef") ? defined : !defined;
     }
   }
@@ -617,7 +617,7 @@ static int handle_line(Lexer *lexer, Source *source, Token **toks, size_t end,
 
 /* the predefined names are reserved (6.10.8p3); Task 3 registers them,
    and defined/#ifdef/#ifndef must see them as defined too */
-bool pp_is_predefined_name(const char *name) {
+bool pp_is_predefined_name(const Lexer *lexer, const char *name) {
   static const char *const names[] = {
       "__LINE__",
       "__FILE__",
@@ -631,13 +631,6 @@ bool pp_is_predefined_name(const char *name) {
       "__x86_64",
       "__amd64__",
       "__amd64",
-      "__linux__",
-      "__linux",
-      "__unix__",
-      "__unix",
-      "__ELF__",
-      "__LP64__",
-      "_LP64",
       "__ATOMIC_RELAXED",
       "__ATOMIC_CONSUME",
       "__ATOMIC_ACQUIRE",
@@ -694,8 +687,28 @@ bool pp_is_predefined_name(const char *name) {
       "__LDBL_MIN__",
       "__LDBL_EPSILON__",
   };
+  static const char *const linux_names[] = {
+      "__linux__", "__linux", "__unix__", "__unix",
+      "__ELF__",   "__LP64__", "_LP64",
+  };
+  static const char *const win_names[] = {
+      "__WIN32__", "__WIN64__", "_WIN64", "__MINGW32__", "__MINGW64__",
+  };
+  const char *const *flavor = NULL;
+  size_t flavor_count = 0;
+
   for (size_t k = 0; k < sizeof names / sizeof names[0]; ++k)
     if (!strcmp(names[k], name))
+      return true;
+  if (config_windows_target(lexer ? lexer->config : NULL)) {
+    flavor = win_names;
+    flavor_count = sizeof win_names / sizeof win_names[0];
+  } else {
+    flavor = linux_names;
+    flavor_count = sizeof linux_names / sizeof linux_names[0];
+  }
+  for (size_t k = 0; k < flavor_count; ++k)
+    if (!strcmp(flavor[k], name))
       return true;
   return false;
 }
@@ -819,7 +832,7 @@ int directive_handle(Lexer *lexer, Source *source, Token **toks, size_t begin,
   ++i;
 
   /* the predefined names cannot be redefined or undefined (6.10.8p3) */
-  if (pp_is_predefined_name(subject->spelling))
+  if (pp_is_predefined_name(lexer, subject->spelling))
     return pp_located_error(source, subject,
                             "cannot define or undef a predefined macro");
 

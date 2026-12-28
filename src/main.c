@@ -412,11 +412,21 @@ static char *qbe_program(const Config *config) {
   return strdup("qbe");
 }
 
+/* Native assembler/linker driver for the selected backend target. Windows
+ * assembly is COFF and must go through the mingw driver; SysV uses cc. */
+static const char *host_cc(const Config *config) {
+  return config_windows_target(config) ? "x86_64-w64-mingw32-gcc" : "cc";
+}
+
 /* GCC owns its own option ordering, phase selection, dry run and timing. */
 static int host_driver(const Config *config, char **argv) {
   if (config->mode == CONFIG_MODE_DUMP_AST ||
       config->mode == CONFIG_MODE_DUMP_IR) {
     fputs("qcc: error: QCC dumps require the native C99 frontend\n", stderr);
+    return 2;
+  }
+  if (config->qbe_target) {
+    fputs("qcc: error: --target requires the native C99 frontend\n", stderr);
     return 2;
   }
   if (config->program_query && !strcmp(config->program_query, "qbe")) {
@@ -488,21 +498,60 @@ static int append_stack_chk_helper(const char *asmpath,
       "\tmovq %fs:0x28, %rax\n"
       "\tmovq %rax, (%rdi)\n"
       "\tret\n";
+  static const char intrinsics_win[] =
+      "\n\t.text\n"
+      "__qcc_mm_lfence:\n"
+      "\tlfence\n"
+      "\tret\n"
+      "__qcc_mm_mfence:\n"
+      "\tmfence\n"
+      "\tret\n"
+      "__qcc_mm_sfence:\n"
+      "\tsfence\n"
+      "\tret\n"
+      "__qcc_mm_pause:\n"
+      "\tpause\n"
+      "\tret\n"
+      "__qcc_rdtsc:\n"
+      "\trdtsc\n"
+      "\tshlq $32, %rdx\n"
+      "\torq %rdx, %rax\n"
+      "\tret\n"
+      "__qcc_rdtscp:\n"
+      "\trdtscp\n"
+      "\tshlq $32, %rdx\n"
+      "\torq %rdx, %rax\n"
+      "\tmovl %ecx, (%rcx)\n"
+      "\tret\n";
+  static const char guard_helper_win[] =
+      "__qcc_stack_chk_guard:\n"
+      "\tmovq __security_cookie(%rip), %rax\n"
+      "\tret\n"
+      "__qcc_stack_chk_guard_init:\n"
+      "\tmovq __security_cookie(%rip), %rax\n"
+      "\tmovq %rax, (%rcx)\n"
+      "\tret\n";
+  const char *intr = intrinsics;
+  const char *guard = guard_helper;
   FILE *f;
+  if (config_windows_target(config)) {
+    intr = intrinsics_win;
+    guard = guard_helper_win;
+  }
   f = fopen(asmpath, "a");
   if (!f) {
     fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
             strerror(errno));
     return -1;
   }
-  if (fputs(intrinsics, f) == EOF) {
+  if (fputs(intr, f) == EOF) {
     fclose(f);
     fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
             strerror(errno));
     return -1;
   }
   if (config && config->stack_protector != CONFIG_SSP_NONE &&
-      fputs(guard_helper, f) == EOF) {
+      fputs(guard, f) == EOF) {
     fclose(f);
     fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
             strerror(errno));
@@ -613,7 +662,8 @@ commands:
   if (!qbe_argv[0])
     goto done;
   qbe_argv[1] = (char *)"-t";
-  qbe_argv[2] = (char *)"amd64_sysv";
+  qbe_argv[2] =
+      (char *)(config->qbe_target ? config->qbe_target : "amd64_sysv");
   qbe_argv[3] = (char *)"-o";
   qbe_argv[4] = asmpath;
   qbe_argv[5] = ilpath;
@@ -647,7 +697,7 @@ commands:
     goto done;
   }
   size_t n = 0;
-  cc_argv[n++] = "cc";
+  cc_argv[n++] = (char *)host_cc(config);
   cc_argv[n++] = "-c";
   for (size_t i = 0; i < config->as_count; i++)
     cc_argv[n++] = config->as_args[i];
@@ -963,7 +1013,7 @@ static int link_inputs(const Config *config) {
   }
 
   object.mode = CONFIG_MODE_OBJECT;
-  args[0] = "cc";
+  args[0] = (char *)host_cc(config);
   for (size_t i = 0; i < n; i++) {
     const char *input = config->inputs[i];
     const char *ext = strrchr(input, '.');

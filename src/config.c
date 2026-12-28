@@ -35,7 +35,8 @@ enum option_id {
   OPT_VERBOSE,
   OPT_SAVE_TEMPS,
   OPT_NO_LINEMARKERS,
-  OPT_NO_WARNINGS
+  OPT_NO_WARNINGS,
+  OPT_TARGET
 };
 
 static const struct opt {
@@ -78,6 +79,8 @@ static const struct opt {
      "Trace IR optimization passes to stderr"},
     {OPT_CFF, "--cff", NULL, NULL,
      "Apply control-flow flattening"},
+    {OPT_TARGET, "--target", NULL, "TARGET",
+     "QBE backend target: amd64_sysv (default) or amd64_win"},
     {OPT_KEEP_TEMPS, "--keep-temps", NULL, NULL, "Keep temporary files"},
     {OPT_OBJECT, "-c", NULL, NULL, "Produce an object file without linking"},
     {OPT_ASSEMBLY, "-S", NULL, NULL, "Stop after generating assembly"},
@@ -624,7 +627,10 @@ Config *config_parse(int argc, char **argv) {
       continue;
     }
 
-    if (!strncmp(arg, "--jobs=", 7)) {
+    if (!strncmp(arg, "--target=", 9)) {
+      option = find_option("--target");
+      optarg = arg + 9;
+    } else if (!strncmp(arg, "--jobs=", 7)) {
       option = find_option("--jobs");
       optarg = arg + 7;
     } else if (arg[0] == '-' && arg[1] == 'j' && arg[2]) {
@@ -743,6 +749,12 @@ Config *config_parse(int argc, char **argv) {
     case OPT_CFF:
       config->cff = 1;
       break;
+    case OPT_TARGET:
+      if (!optarg || (strcmp(optarg, "amd64_sysv") != 0 &&
+                      strcmp(optarg, "amd64_win") != 0))
+        goto usage;
+      config->qbe_target = optarg;
+      break;
     case OPT_AST:
       config->mode = CONFIG_MODE_DUMP_AST;
       break;
@@ -815,6 +827,11 @@ void config_release(Config *config) {
   free(config->forced_includes);
   free(config->output);
   free(config);
+}
+
+int config_windows_target(const Config *config) {
+  return config && config->qbe_target &&
+         !strcmp(config->qbe_target, "amd64_win");
 }
 
 void config_usage(FILE *out) {

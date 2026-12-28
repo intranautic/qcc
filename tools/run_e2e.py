@@ -132,6 +132,29 @@ class E2E(unittest.TestCase):
             self.assertEqual(build.returncode, 0, build.stderr)
             self.assertEqual(run(["./probe"], cwd=tmp).returncode, 0)
 
+    def test_windows_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "probe.c").write_text(
+                "struct pair { long a; void *b; };\n"
+                "typedef char qcc_assert_llp64["
+                "(sizeof(long) == 4 && sizeof(void *) == 8) ? 1 : -1];\n"
+                "struct pair make(long a, void *b);\n"
+                "long use(struct pair p) { return p.a; }\n"
+                "int printf(const char *fmt, ...);\n"
+                "int f(int x) { struct pair p = make(x, (void *)0);"
+                " return (int)use(p); }\n"
+            )
+            syntax = run([QCC, "--target=amd64_win", "-fsyntax-only",
+                          "probe.c"], cwd=tmp)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
+            out = Path(tmp, "out.s")
+            res = run([QCC, "--target=amd64_win", "-fstack-protector-all",
+                       "-S", "probe.c", "-o", str(out)], cwd=tmp)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            asm = out.read_text()
+            self.assertIn("__security_cookie", asm)
+            self.assertNotIn("%fs:0x28", asm)
+
     def test_frontend_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, "unit.c")
