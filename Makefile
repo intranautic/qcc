@@ -1,4 +1,8 @@
 # Standalone GNU Make build. After ./configure, GNUmakefile takes precedence.
+ifeq ($(OS),Windows_NT)
+include Makefile.windows
+else
+
 CC              ?= cc
 CFLAGS          ?= -O2
 RELEASE_CFLAGS  ?= -O2 -DNDEBUG
@@ -163,3 +167,5 @@ distclean: clean
 
 format:
 	clang-format -i $(SOURCES) $(HEADERS)
+
+endif

@@ -1,0 +1,34 @@
+# Standalone GNU Make build for Windows hosts.
+#
+# Invoked from the top-level Makefile when OS=Windows_NT.  The default Windows
+# shell is cmd.exe and there is usually no POSIX make toolchain on PATH, so this
+# file drives the mingw-w64 target through zig cc with cmd-compatible recipes.
+WIN_CC          ?= zig cc -target x86_64-windows-gnu
+WIN_CFLAGS      ?= -O2
+WIN_COMMON      := -std=c99 -D_DEFAULT_SOURCE -D__USE_MINGW_ANSI_STDIO=1 -Iinclude -MMD -MP
+WIN_SOURCES     := $(wildcard src/*.c)
+WIN_OBJDIR      := build/win/obj
+WIN_OBJECTS     := $(patsubst src/%.c,$(WIN_OBJDIR)/%.o,$(WIN_SOURCES))
+
+.PHONY: all debug release clean
+
+all: qcc.exe
+
+debug: WIN_CFLAGS := -O0 -g
+debug: qcc.exe
+
+release: WIN_CFLAGS := -O2 -DNDEBUG
+release: qcc.exe
+
+qcc.exe: $(WIN_OBJECTS)
+	$(WIN_CC) $(WIN_CFLAGS) $(WIN_OBJECTS) -o "$@"
+
+$(WIN_OBJDIR)/%.o: src/%.c
+	@if not exist build\win\obj mkdir build\win\obj
+	$(WIN_CC) $(WIN_COMMON) $(WIN_CFLAGS) -c "$<" -o "$@"
+
+clean:
+	@if exist build\win rmdir /S /Q build\win
+	@if exist qcc.exe del /Q qcc.exe
+
+-include $(WIN_OBJECTS:.o=.d)

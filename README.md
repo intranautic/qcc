@@ -166,6 +166,10 @@ to require it or `make QBE=bundled` to build a private copy. Pass the same
 selection to `make install` if overriding the default. Development and
 release builds share the backend cache in `build/plain/.qbe-build`.
 
+On Windows, the Makefile includes `Makefile.windows` and builds a native
+`qcc.exe` with `zig cc` for the mingw-w64 target. The Windows path does not
+bundle QBE; install QBE 1.3 or newer on PATH so `qcc.exe` can find it.
+
 To build a development binary with debug information, run:
 
 ```sh

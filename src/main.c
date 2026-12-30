@@ -6,9 +6,17 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <windows.h>
+#else
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
+#endif
+#include <time.h>
 
 #include "qcc/error.h"
 #include "qcc/ir_emit.h"
@@ -16,6 +24,15 @@
 #include "qcc/qcc.h"
 #include "qcc/regalloc.h"
 #include "qcc/toolchain.h"
+
+#ifdef _WIN32
+#ifndef X_OK
+#define X_OK 0
+#endif
+#define unlink _unlink
+#define chmod _chmod
+#define access _access
+#endif
 
 static char *append_suffix(const char *base, const char *suffix) {
   size_t base_len = strlen(base);
@@ -34,9 +51,88 @@ static char *append_suffix(const char *base, const char *suffix) {
 
 /* Mode a newly created ordinary file had under fopen("wb"). */
 static mode_t output_creation_mode(mode_t base) {
+#ifdef _WIN32
+  return base;
+#else
   mode_t mask = umask(0);
   umask(mask);
   return base & ~mask;
+#endif
+}
+
+static int create_temp_fd(char *tmpl) {
+#ifdef _WIN32
+  char *mark = strstr(tmpl, "XXXXXX");
+  unsigned long attempt;
+  if (!mark) {
+    errno = EINVAL;
+    return -1;
+  }
+  for (attempt = 0; attempt < 1024; attempt++) {
+    unsigned long value = (unsigned long)GetCurrentProcessId() * 2654435761UL +
+                          (unsigned long)GetTickCount() +
+                          (unsigned long)_getpid() * 7919UL + attempt;
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    int fd;
+    int i;
+    for (i = 0; i < 6; i++) {
+      mark[i] = digits[value % 36];
+      value /= 36;
+    }
+    fd = _open(tmpl, _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY,
+               _S_IREAD | _S_IWRITE);
+    if (fd >= 0)
+      return fd;
+    if (errno != EEXIST)
+      return -1;
+  }
+  errno = EEXIST;
+  return -1;
+#else
+  return mkstemp(tmpl);
+#endif
+}
+
+static int replace_file(const char *src, const char *dst) {
+#ifdef _WIN32
+  if (MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING))
+    return 0;
+  errno = EIO;
+  return -1;
+#else
+  return rename(src, dst);
+#endif
+}
+
+static const char *last_dir_sep(const char *path) {
+  const char *slash = strrchr(path, '/');
+#ifdef _WIN32
+  const char *back = strrchr(path, '\\');
+  if (back && (!slash || back > slash))
+    slash = back;
+#endif
+  return slash;
+}
+
+static double monotonic_seconds(void) {
+#ifdef _WIN32
+  LARGE_INTEGER freq, now;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&now);
+  return (double)now.QuadPart / (double)freq.QuadPart;
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+#endif
+}
+
+static char *resolve_input_path(const char *path) {
+#ifdef _WIN32
+  return _fullpath(NULL, path, 0);
+#else
+  return realpath(path, NULL);
+#endif
 }
 
 static int make_adjacent_template(const char *dst, char **path_out) {
@@ -67,13 +163,14 @@ static int open_output_temp(const char *dst, char **tmp_out, FILE **out_out) {
 
   if (make_adjacent_template(dst, &tmp) != 0)
     return -1;
-  fd = mkstemp(tmp);
+  fd = create_temp_fd(tmp);
   if (fd < 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
             strerror(errno));
     free(tmp);
     return -1;
   }
+#ifndef _WIN32
   if (fchmod(fd, output_creation_mode(0666)) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
             strerror(errno));
@@ -82,6 +179,7 @@ static int open_output_temp(const char *dst, char **tmp_out, FILE **out_out) {
     free(tmp);
     return -1;
   }
+#endif
   out = fdopen(fd, "wb");
   if (!out) {
     int saved = errno;
@@ -105,15 +203,17 @@ static int create_tool_temp(const char *dst, char **tmp_out) {
 
   if (make_adjacent_template(dst, &tmp) != 0)
     return -1;
-  fd = mkstemp(tmp);
+  fd = create_temp_fd(tmp);
   if (fd < 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
             strerror(errno));
     free(tmp);
     return -1;
   }
+#ifndef _WIN32
   if (fchmod(fd, output_creation_mode(0666)) != 0)
     saved = errno;
+#endif
   if (close(fd) != 0 && saved == 0)
     saved = errno;
   if (saved != 0) {
@@ -128,13 +228,17 @@ static int create_tool_temp(const char *dst, char **tmp_out) {
 }
 
 static int commit_tool_temp(const char *tmp, const char *dst, mode_t base) {
+#ifndef _WIN32
   if (chmod(tmp, output_creation_mode(base)) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
             strerror(errno));
     unlink(tmp);
     return -1;
   }
-  if (rename(tmp, dst) != 0) {
+#else
+  (void)base;
+#endif
+  if (replace_file(tmp, dst) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
             strerror(errno));
     unlink(tmp);
@@ -175,7 +279,7 @@ static int copy_file(const char *src, const char *dst) {
     goto done;
   }
   out = NULL;
-  if (rename(tmp, dst) != 0) {
+  if (replace_file(tmp, dst) != 0) {
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
             strerror(errno));
     goto done;
@@ -214,7 +318,7 @@ static void remove_dir_contents(const char *dir) {
 
 static char *output_path_for(const Config *config, const char *input,
                              const char *suffix) {
-  const char *base = strrchr(input, '/');
+  const char *base = last_dir_sep(input);
   const char *dot;
   size_t stem_len;
   char *out;
@@ -233,7 +337,7 @@ static char *output_path_for(const Config *config, const char *input,
 }
 
 static char *stem_name(const char *input) {
-  const char *base = strrchr(input, '/');
+  const char *base = last_dir_sep(input);
   const char *dot;
   size_t len;
   char *out;
@@ -254,17 +358,60 @@ static char *make_temp_dir(void) {
   static const char suffix[] = "qcc-XXXXXX";
   size_t len, need;
   char *dir;
+  int sep;
+#ifdef _WIN32
+  char base[MAX_PATH];
+  unsigned long attempt;
+  int i;
 
   if (!tmp || !*tmp)
+    tmp = getenv("TEMP");
+  if (!tmp || !*tmp)
+    tmp = getenv("TMP");
+  if (!tmp || !*tmp) {
+    if (GetTempPathA(sizeof base, base) == 0)
+      tmp = ".";
+    else
+      tmp = base;
+  }
+#else
+  (void)sep;
+  if (!tmp || !*tmp)
     tmp = "/tmp";
+#endif
   len = strlen(tmp);
-  need = len + (tmp[len - 1] == '/' ? 0 : 1) + sizeof suffix;
+  sep = (tmp[len - 1] == '/' || tmp[len - 1] == '\\') ? 0 : 1;
+  need = len + sep + sizeof suffix;
   dir = (char *)malloc(need);
   if (!dir) {
     fprintf(stderr, "qcc: error: out of memory\n");
     return NULL;
   }
-  snprintf(dir, need, "%s%sqcc-XXXXXX", tmp, tmp[len - 1] == '/' ? "" : "/");
+  snprintf(dir, need, "%s%sqcc-XXXXXX", tmp, sep ? "/" : "");
+#ifdef _WIN32
+  {
+    char *mark = strstr(dir, "XXXXXX");
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    for (attempt = 0; attempt < 1024; attempt++) {
+      unsigned long value = (unsigned long)GetCurrentProcessId() * 2654435761UL +
+                            (unsigned long)GetTickCount() +
+                            (unsigned long)_getpid() * 7919UL + attempt;
+      for (i = 0; i < 6; i++) {
+        mark[i] = digits[value % 36];
+        value /= 36;
+      }
+      if (CreateDirectoryA(dir, NULL))
+        return dir;
+      if (GetLastError() != ERROR_ALREADY_EXISTS)
+        break;
+    }
+    errno = EIO;
+    fprintf(stderr, "qcc: error: cannot create temporary directory: %s\n",
+            strerror(errno));
+    free(dir);
+    return NULL;
+  }
+#else
   if (!mkdtemp(dir)) {
     fprintf(stderr, "qcc: error: cannot create temporary directory: %s\n",
             strerror(errno));
@@ -272,6 +419,7 @@ static char *make_temp_dir(void) {
     return NULL;
   }
   return dir;
+#endif
 }
 
 static int preprocess_file(const Config *config, const char *file);
@@ -317,7 +465,7 @@ static int dump_ir(const Config *config, Unit *unit, const char *file) {
       goto done;
     }
     out = NULL;
-    if (rename(tmp, outpath) != 0) {
+    if (replace_file(tmp, outpath) != 0) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
               strerror(errno));
       goto done;
@@ -352,37 +500,58 @@ static void print_command(char **args, int quote) {
 }
 
 static int run_tool(const Config *config, char **args) {
-  struct timespec start, end;
+  double start = 0;
   if (config->verbose || config->dry_run)
     print_command(args, config->dry_run);
   if (config->dry_run)
     return 0;
   if (config->timing)
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    start = monotonic_seconds();
   int code = tool_run(args);
   if (config->timing) {
-    clock_gettime(CLOCK_MONOTONIC, &end);
-    fprintf(stderr, "# %s %.6fs\n", args[0],
-            (double)(end.tv_sec - start.tv_sec) +
-                (end.tv_nsec - start.tv_nsec) / 1e9);
+    double end = monotonic_seconds();
+    fprintf(stderr, "# %s %.6fs\n", args[0], end - start);
   }
   return config->pass_exit_codes ? code : code != 0;
 }
 
 /* QBE is a QCC component, so GCC cannot locate it for us. */
 static char *find_program(const char *name, const char *paths) {
-  if (!paths || strchr(name, '/'))
+  if (!paths || strchr(name, '/')
+#ifdef _WIN32
+      || strchr(name, '\\')
+#endif
+  )
     return NULL;
   const char *dir = paths;
   for (;;) {
-    size_t len = strcspn(dir, ":");
-    char *path = malloc(len + strlen(name) + 3);
+#ifdef _WIN32
+    const char *seps = ";";
+#else
+    const char *seps = ":";
+#endif
+    size_t len = strcspn(dir, seps);
+    size_t need = len + strlen(name) + 3;
+    char *path = malloc(need);
     if (!path)
       return NULL;
-    snprintf(path, len + strlen(name) + 3, "%.*s/%s", len ? (int)len : 1,
-             len ? dir : ".", name);
+    snprintf(path, need, "%.*s/%s", len ? (int)len : 1, len ? dir : ".", name);
     if (!access(path, X_OK))
       return path;
+#ifdef _WIN32
+    {
+      char *exe = malloc(need + 4);
+      if (exe) {
+        snprintf(exe, need + 4, "%s", path);
+        strcat(exe, ".exe");
+        if (!access(exe, X_OK)) {
+          free(path);
+          return exe;
+        }
+        free(exe);
+      }
+    }
+#endif
     free(path);
     if (!dir[len])
       return NULL;
@@ -398,6 +567,23 @@ static char *qbe_program(const Config *config) {
     return path;
   /* Prefer a private backend beside the driver, even when no compile-time
    * bundled-backend flag was requested; the lookup is harmless if absent. */
+#ifdef _WIN32
+  {
+    char exe[4096];
+    DWORD n = GetModuleFileNameA(NULL, exe, sizeof exe);
+    if (n > 0 && (size_t)n < sizeof exe) {
+      char *base = (char *)last_dir_sep(exe);
+      if (base && sizeof exe - (size_t)(base - exe) >= sizeof "/qcc-qbe") {
+        strcpy(base, "/qcc-qbe");
+        if (access(exe, X_OK) == 0)
+          return strdup(exe);
+        strcpy(base, "/qcc-qbe.exe");
+        if (access(exe, X_OK) == 0)
+          return strdup(exe);
+      }
+    }
+  }
+#else
   char exe[4096];
   ssize_t n = readlink("/proc/self/exe", exe, sizeof exe);
   if (n > 0 && (size_t)n < sizeof exe) {
@@ -409,6 +595,7 @@ static char *qbe_program(const Config *config) {
         return strdup(exe);
     }
   }
+#endif
   return strdup("qbe");
 }
 
@@ -442,9 +629,20 @@ static int host_driver(const Config *config, char **argv) {
   argv[0] = "gcc";
   if (config->verbose)
     print_command(argv, 1);
+#ifdef _WIN32
+  {
+    intptr_t rc = _spawnvp(_P_WAIT, argv[0], (const char *const *)argv);
+    if (rc < 0) {
+      fprintf(stderr, "qcc: error: cannot run gcc: %s\n", strerror(errno));
+      return 1;
+    }
+    return (int)rc;
+  }
+#else
   execvp(argv[0], argv);
   fprintf(stderr, "qcc: error: cannot run gcc: %s\n", strerror(errno));
   return 1;
+#endif
 }
 
 static int append_stack_chk_helper(const char *asmpath,
@@ -773,7 +971,7 @@ static int preprocess_file(const Config *config, const char *file) {
       goto done;
     }
     out = NULL;
-    if (rename(tmp, outpath) != 0) {
+    if (replace_file(tmp, outpath) != 0) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
               strerror(errno));
       goto done;
@@ -878,10 +1076,14 @@ static char *indexed_object_path(const char *dir, size_t index) {
 typedef int (*InputTask)(const Config *config, size_t index, void *ctx);
 
 static int wait_status_code(int status) {
+#ifndef _WIN32
   if (WIFEXITED(status))
     return WEXITSTATUS(status);
   if (WIFSIGNALED(status))
     return 128 + WTERMSIG(status);
+#else
+  (void)status;
+#endif
   return 1;
 }
 
@@ -891,6 +1093,14 @@ static int wait_status_code(int status) {
 static int run_tasks_parallel(const Config *config, size_t n,
                               const unsigned char *selected, InputTask task,
                               void *ctx, int *codes) {
+#ifdef _WIN32
+  size_t i;
+  (void)codes;
+  for (i = 0; i < n; i++)
+    if (selected[i])
+      codes[i] = task(config, i, ctx);
+  return 0;
+#else
   size_t jobs = config->jobs > 0 ? (size_t)config->jobs : 1;
   size_t next = 0, active = 0;
   pid_t *pids;
@@ -965,6 +1175,7 @@ static int run_tasks_parallel(const Config *config, size_t n,
   free(pids);
   free(idxs);
   return failed ? -1 : 0;
+#endif
 }
 
 typedef struct {
@@ -1020,7 +1231,7 @@ static int link_inputs(const Config *config) {
     char *path;
     if (!config->force_c[i] && ext &&
         (!strcmp(ext, ".o") || !strcmp(ext, ".a"))) {
-      objects[i] = config->dry_run ? strdup(input) : realpath(input, NULL);
+      objects[i] = config->dry_run ? strdup(input) : resolve_input_path(input);
       if (!objects[i]) {
         fprintf(stderr, "qcc: error: %s: %s\n", input, strerror(errno));
         goto cleanup;
@@ -1122,6 +1333,30 @@ done:
 
 static int output_is_input(const Config *config) {
   const char *target = config->output;
+#ifdef _WIN32
+  char *out_path;
+  size_t i;
+  if (!target && config->mode == CONFIG_MODE_LINK)
+    target = "a.out";
+  if (!target || GetFileAttributesA(target) == INVALID_FILE_ATTRIBUTES)
+    return 0;
+  out_path = _fullpath(NULL, target, 0);
+  if (!out_path)
+    return 0;
+  for (i = 0; i < config->input_count; i++) {
+    char *in_path = _fullpath(NULL, config->inputs[i], 0);
+    int same = in_path && _stricmp(in_path, out_path) == 0;
+    free(in_path);
+    if (same) {
+      fprintf(stderr, "qcc: error: output '%s' is also an input file\n",
+              target);
+      free(out_path);
+      return 1;
+    }
+  }
+  free(out_path);
+  return 0;
+#else
   struct stat out, in;
 
   if (!target && config->mode == CONFIG_MODE_LINK)
@@ -1137,6 +1372,7 @@ static int output_is_input(const Config *config) {
     }
   }
   return 0;
+#endif
 }
 
 int main(int argc, char **argv) {

@@ -1,5 +1,7 @@
 #include <ctype.h>
+#ifndef _WIN32
 #include <glob.h>
+#endif
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -266,6 +268,7 @@ static int seed_system_paths(Config *config) {
     if (add_system_dir(config, &cap, dirs[i]) != 0)
       return -1;
 
+#ifndef _WIN32
   for (i = 0; i < sizeof builtin_patterns / sizeof builtin_patterns[0]; i++) {
     glob_t gl;
     if (glob(builtin_patterns[i], 0, NULL, &gl) == 0) {
@@ -277,6 +280,7 @@ static int seed_system_paths(Config *config) {
       globfree(&gl);
     }
   }
+#endif
   return 0;
 }
 
