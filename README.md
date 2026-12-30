@@ -169,6 +169,20 @@ release builds share the backend cache in `build/plain/.qbe-build`.
 On Windows, the Makefile includes `Makefile.windows` and builds a native
 `qcc.exe` with `zig cc` for the mingw-w64 target. The Windows path does not
 bundle QBE; install QBE 1.3 or newer on PATH so `qcc.exe` can find it.
+`make install` builds the release `qcc.exe` and installs it under
+`$(PREFIX)\bin`, defaulting to `%USERPROFILE%\.local\bin`. `DESTDIR` is
+supported for staged packaging, and `make uninstall` removes the installed
+binary.
+
+The `scripts/install.ps1` PowerShell wrapper runs the same targets and accepts
+`--prefix DIR`, `--destdir DIR` and `--uninstall`. `scripts\install.bat` is a
+cmd.exe launcher for the same script.
+
+```powershell
+.\scripts\install.ps1
+.\scripts\install.ps1 --prefix C:\Tools\qcc
+.\scripts\install.ps1 --uninstall
+```
 
 To build a development binary with debug information, run:
 

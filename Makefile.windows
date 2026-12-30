@@ -10,7 +10,18 @@ WIN_SOURCES     := $(wildcard src/*.c)
 WIN_OBJDIR      := build/win/obj
 WIN_OBJECTS     := $(patsubst src/%.c,$(WIN_OBJDIR)/%.o,$(WIN_SOURCES))
 
-.PHONY: all debug release clean
+WIN_HOME        := $(if $(USERPROFILE),$(USERPROFILE),$(HOMEDRIVE)$(HOMEPATH))
+PREFIX          ?= $(WIN_HOME)\.local
+BINDIR          ?= $(PREFIX)\bin
+DESTDIR         ?=
+WIN_BINDIR_SLASH := $(patsubst %/,%,$(subst \,/,$(BINDIR)))
+WIN_BINDIR_NODRIVE := $(if $(findstring :,$(WIN_BINDIR_SLASH)),$(subst $(firstword $(subst :, ,$(WIN_BINDIR_SLASH))):,,$(WIN_BINDIR_SLASH)),$(WIN_BINDIR_SLASH))
+WIN_BINDIR_REL  := $(patsubst /%,%,$(WIN_BINDIR_NODRIVE))
+WIN_DESTDIR_SLASH := $(patsubst %/,%,$(subst \,/,$(DESTDIR)))
+WIN_INSTALL_BINDIR := $(if $(strip $(DESTDIR)),$(WIN_DESTDIR_SLASH)/$(WIN_BINDIR_REL),$(WIN_BINDIR_SLASH))
+WIN_INSTALL_BINDIR_WIN := $(subst /,\,$(WIN_INSTALL_BINDIR))
+
+.PHONY: all debug release install uninstall clean
 
 all: qcc.exe
 
@@ -22,6 +33,14 @@ release: qcc.exe
 
 qcc.exe: $(WIN_OBJECTS)
 	$(WIN_CC) $(WIN_CFLAGS) $(WIN_OBJECTS) -o "$@"
+
+install: release
+	@if not exist "$(WIN_INSTALL_BINDIR_WIN)" mkdir "$(WIN_INSTALL_BINDIR_WIN)"
+	@copy /Y "qcc.exe" "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe" >NUL
+	@echo Installed "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe"
+
+uninstall:
+	@if exist "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe" del /Q "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe"
 
 $(WIN_OBJDIR)/%.o: src/%.c
 	@if not exist build\win\obj mkdir build\win\obj
