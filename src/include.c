@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -345,33 +346,95 @@ int include_splice(Lexer *lexer) {
   return splice_pending_into(lexer, &lexer->pp_tokens, &lexer->pp_count);
 }
 
-/* Try each directory in order; on success the opened header and its owned
-   path are returned, while *oom records a path allocation failure. */
-static Source *open_in_dirs(char *const *dirs, size_t count,
-                            const char *filename, char **path_out, int *oom) {
+/* Whether `path` lies inside directory `dir`, tolerating slash direction
+   and, on Windows, case differences. */
+static int path_matches_dir(const char *path, const char *dir) {
+  size_t i = 0;
+  while (dir[i]) {
+    unsigned char a = (unsigned char)dir[i];
+    unsigned char b = (unsigned char)path[i];
+    if (!b)
+      return 0;
+    if (a == '\\')
+      a = '/';
+    if (b == '\\')
+      b = '/';
+#ifdef _WIN32
+    if (a >= 'A' && a <= 'Z')
+      a = (unsigned char)(a - 'A' + 'a');
+    if (b >= 'A' && b <= 'Z')
+      b = (unsigned char)(b - 'A' + 'a');
+#endif
+    if (a != b)
+      return 0;
+    i++;
+  }
+  if (i == 0)
+    return 0;
+  if (dir[i - 1] == '/' || dir[i - 1] == '\\')
+    return 1;
+  return path[i] == '/' || path[i] == '\\' || path[i] == '\0';
+}
+
+static int path_readable(const char *path) {
+  FILE *file = fopen(path, "rb");
+  if (!file)
+    return 0;
+  fclose(file);
+  return 1;
+}
+
+/* Find `filename` in one of `dirs`.  For #include_next, directories up to
+   and including the one holding `includer_path` are skipped.  On success the
+   allocated path is returned; *oom records path allocation failure. */
+static char *find_in_dirs(char *const *dirs, size_t count,
+                          const char *filename, const char *includer_path,
+                          int next, int *matched, int *oom) {
   for (size_t i = 0; i < count; i++) {
     const char *dir = dirs[i];
     char *path;
-    Source *header;
     if (!dir || !*dir)
       continue;
+    if (next && !*matched) {
+      if (path_matches_dir(includer_path, dir))
+        *matched = 1;
+      continue;
+    }
     path = path_join(dir, filename);
     if (!path) {
       *oom = 1;
       return NULL;
     }
-    header = source_create(path);
-    if (header) {
-      *path_out = path;
-      return header;
-    }
+    if (path_readable(path))
+      return path;
     free(path);
   }
   return NULL;
 }
 
-int include_process(Lexer *lexer, Source *includer, const Token *directive,
-                    const char *filename, int angled) {
+/* Try each directory in order; on success the opened header and its owned
+   path are returned, while *oom records a path allocation failure. */
+static Source *open_in_dirs(char *const *dirs, size_t count,
+                            const char *filename, const char *includer_path,
+                            int next, int *matched, char **path_out,
+                            int *oom) {
+  char *path = find_in_dirs(dirs, count, filename, includer_path, next,
+                            matched, oom);
+  Source *header;
+  if (!path)
+    return NULL;
+  header = source_create(path);
+  if (!header) {
+    free(path);
+    return NULL;
+  }
+  *path_out = path;
+  return header;
+}
+
+static int include_process_impl(Lexer *lexer, Source *includer,
+                                const Token *directive, const char *filename,
+                                int angled, int next) {
   if (!lexer || !includer || !directive || !filename)
     return -1;
 
@@ -380,11 +443,13 @@ int include_process(Lexer *lexer, Source *includer, const Token *directive,
 
   /* GCC search order: quoted includes check the including file's directory,
      then -iquote, -I, -isystem, standard system directories (unless
-     -nostdinc), and finally -idirafter.  The winning path is owned by the
-     lexer until its teardown, after every Source that borrowed it is gone. */
+     -nostdinc), and finally -idirafter.  #include_next skips directories up
+     through the one holding the including header.  The winning path is owned
+     by the lexer until its teardown, after every Source that borrowed it is
+     gone. */
   Source *header = NULL;
   char *path = NULL;
-  if (!angled) {
+  if (!angled && !next) {
     path = source_resolve_quoted(includer->path, filename);
     if (!path)
       return pp_located_error(includer, directive,
@@ -396,7 +461,8 @@ int include_process(Lexer *lexer, Source *includer, const Token *directive,
     }
   }
 
-  if (!header && filename && strcmp(filename, "stdatomic.h") == 0) {
+  if (!header && !next && filename &&
+      strcmp(filename, "stdatomic.h") == 0) {
     path = strdup("<qcc>/stdatomic.h");
     if (!path)
       return pp_located_error(includer, directive,
@@ -405,7 +471,7 @@ int include_process(Lexer *lexer, Source *includer, const Token *directive,
                                   sizeof builtin_stdatomic - 1);
   }
 
-  if (!header && filename &&
+  if (!header && !next && filename &&
       (!strcmp(filename, "immintrin.h") || !strcmp(filename, "xmmintrin.h") ||
        !strcmp(filename, "emmintrin.h") || !strcmp(filename, "pmmintrin.h") ||
        !strcmp(filename, "mmintrin.h") || !strcmp(filename, "mm3dnow.h") ||
@@ -421,23 +487,27 @@ int include_process(Lexer *lexer, Source *includer, const Token *directive,
   if (!header && lexer->config) {
     const Config *config = lexer->config;
     int oom = 0;
+    int matched = 0;
 
     if (!angled)
       header = open_in_dirs(config->quote_paths, config->quote_count, filename,
-                            &path, &oom);
+                            includer->path, next, &matched, &path, &oom);
     if (!header && !oom)
       header = open_in_dirs(config->include_paths, config->include_count,
-                            filename, &path, &oom);
+                            filename, includer->path, next, &matched, &path,
+                            &oom);
     if (!header && !oom)
       header = open_in_dirs(config->isystem_paths, config->isystem_count,
-                            filename, &path, &oom);
+                            filename, includer->path, next, &matched, &path,
+                            &oom);
     if (!header && !oom && !config->no_std_inc)
-      header =
-          open_in_dirs(config->system_include_paths,
-                       config->system_include_count, filename, &path, &oom);
+      header = open_in_dirs(config->system_include_paths,
+                            config->system_include_count, filename,
+                            includer->path, next, &matched, &path, &oom);
     if (!header && !oom)
       header = open_in_dirs(config->idirafter_paths, config->idirafter_count,
-                            filename, &path, &oom);
+                            filename, includer->path, next, &matched, &path,
+                            &oom);
     if (oom)
       return pp_located_error(includer, directive,
                               "out of memory while including");
@@ -612,5 +682,74 @@ int include_process(Lexer *lexer, Source *includer, const Token *directive,
   record->count = out.count;
   record->next = lexer->pending;
   lexer->pending = record;
+  return 0;
+}
+
+int include_process(Lexer *lexer, Source *includer, const Token *directive,
+                    const char *filename, int angled) {
+  return include_process_impl(lexer, includer, directive, filename, angled, 0);
+}
+
+int include_next_process(Lexer *lexer, Source *includer,
+                         const Token *directive, const char *filename,
+                         int angled) {
+  return include_process_impl(lexer, includer, directive, filename, angled, 1);
+}
+
+static int is_builtin_header(const char *filename) {
+  return filename &&
+         (!strcmp(filename, "stdatomic.h") ||
+          !strcmp(filename, "immintrin.h") ||
+          !strcmp(filename, "xmmintrin.h") ||
+          !strcmp(filename, "emmintrin.h") ||
+          !strcmp(filename, "pmmintrin.h") ||
+          !strcmp(filename, "mmintrin.h") ||
+          !strcmp(filename, "mm3dnow.h") ||
+          !strcmp(filename, "x86intrin.h") ||
+          !strcmp(filename, "intrin.h"));
+}
+
+/* Test whether an include operand can be resolved without opening a header. */
+int include_exists(Lexer *lexer, Source *includer, const char *filename,
+                   int angled, int next) {
+  if (!lexer || !includer || !filename)
+    return 0;
+  if (!angled && !next) {
+    char *path = source_resolve_quoted(includer->path, filename);
+    if (path) {
+      int found = path_readable(path);
+      free(path);
+      if (found)
+        return 1;
+    }
+  }
+  if (!next && is_builtin_header(filename))
+    return 1;
+  if (!lexer->config)
+    return 0;
+  const Config *config = lexer->config;
+  int oom = 0;
+  int matched = 0;
+  char *path = NULL;
+  if (!angled)
+    path = find_in_dirs(config->quote_paths, config->quote_count, filename,
+                        includer->path, next, &matched, &oom);
+  if (!path && !oom)
+    path = find_in_dirs(config->include_paths, config->include_count, filename,
+                        includer->path, next, &matched, &oom);
+  if (!path && !oom)
+    path = find_in_dirs(config->isystem_paths, config->isystem_count, filename,
+                        includer->path, next, &matched, &oom);
+  if (!path && !oom && !config->no_std_inc)
+    path = find_in_dirs(config->system_include_paths,
+                        config->system_include_count, filename,
+                        includer->path, next, &matched, &oom);
+  if (!path && !oom)
+    path = find_in_dirs(config->idirafter_paths, config->idirafter_count,
+                        filename, includer->path, next, &matched, &oom);
+  if (path) {
+    free(path);
+    return 1;
+  }
   return 0;
 }

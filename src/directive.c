@@ -17,9 +17,14 @@
 #include "qcc/source.h"
 
 /* the quoted-include splice driver (include.c); its header list is closed,
-   so the prototype lives here */
+   so the prototypes live here */
 int include_process(Lexer *lexer, Source *includer, const Token *directive,
                     const char *filename, int angled);
+int include_next_process(Lexer *lexer, Source *includer,
+                         const Token *directive, const char *filename,
+                         int angled);
+int include_exists(Lexer *lexer, Source *includer, const char *filename,
+                   int angled, int next);
 
 /* the replacement lists must agree token for token (6.10.3p2) */
 static bool same_replacement(const Macro *macro, Token **toks, size_t count) {
@@ -336,6 +341,55 @@ int conditional_finish(Source *source) {
   return conditional_balance(source, 0);
 }
 
+/* Parse one #include operand: `<...>` assembled from tokens, or a string
+   literal.  On success *filename is allocated and *after is the index just
+   past the operand. */
+static int parse_header_name(Source *source, const Token *directive,
+                             Token **toks, size_t i, size_t end, size_t *after,
+                             char **out, int *angled) {
+  const Token *operand = toks[i];
+  char *filename;
+  if (operand->kind == TOKEN_PP_PUNCTUATOR && !strcmp(operand->spelling, "<")) {
+    size_t k = i + 1;
+    size_t total = 1;
+    while (k < end && !(toks[k]->kind == TOKEN_PP_PUNCTUATOR &&
+                        !strcmp(toks[k]->spelling, ">"))) {
+      total += strlen(toks[k]->spelling);
+      k++;
+    }
+    if (k >= end || k == i + 1)
+      return pp_located_error(source, operand, "invalid include operand");
+    filename = malloc(total);
+    if (!filename)
+      return pp_located_error(source, directive,
+                              "out of memory while including");
+    filename[0] = '\0';
+    for (size_t j = i + 1; j < k; j++)
+      strcat(filename, toks[j]->spelling);
+    *after = k + 1;
+    *angled = 1;
+  } else {
+    const char *s;
+    size_t n;
+    if (operand->kind != TOKEN_PP_STRING)
+      return pp_located_error(source, directive, "invalid include operand");
+    s = operand->spelling;
+    n = strlen(s);
+    if (n < 2)
+      return pp_located_error(source, operand, "invalid include operand");
+    filename = malloc(n - 1);
+    if (!filename)
+      return pp_located_error(source, directive,
+                              "out of memory while including");
+    memcpy(filename, s + 1, n - 2);
+    filename[n - 2] = '\0';
+    *after = i + 1;
+    *angled = 0;
+  }
+  *out = filename;
+  return 0;
+}
+
 /*
  * Macro-expand the controlling expression of #if/#elif, keeping the
  * operands of `defined` unexpanded (6.10.1p4), then evaluate it.  The
@@ -396,6 +450,44 @@ static int eval_condition(Lexer *lexer, Source *source, Token **toks,
         filtered[filtered_count++] = syn;
       }
       i += step;
+      continue;
+    }
+    if (i < end && tok->kind == TOKEN_PP_IDENTIFIER &&
+        (!strcmp(tok->spelling, "__has_include") ||
+         !strcmp(tok->spelling, "__has_include_next"))) {
+      int next = !strcmp(tok->spelling, "__has_include_next");
+      size_t after = i + 2;
+      char *filename = NULL;
+      int angled = 0;
+      int exists = 0;
+      if (i + 2 >= end || !pp_is_lparen_token(toks[i + 1])) {
+        status = pp_located_error(source, tok,
+                                  "operator requires a parenthesized header");
+        goto done;
+      }
+      status = parse_header_name(source, tok, toks, i + 2, end, &after,
+                                 &filename, &angled);
+      if (status != 0)
+        goto done;
+      if (after >= end || toks[after]->kind != TOKEN_PP_PUNCTUATOR ||
+          strcmp(toks[after]->spelling, ")")) {
+        free(filename);
+        status = pp_located_error(source, tok,
+                                  "expected ')' after header name");
+        goto done;
+      }
+      exists = include_exists(lexer, source, filename, angled, next);
+      free(filename);
+      {
+        Token *syn = &synthetic[synth_count++];
+        *syn = *tok;
+        syn->kind = TOKEN_PP_NUMBER;
+        syn->cclass = TOKEN_CLASS_NUMBER;
+        syn->is_keyword = false;
+        syn->spelling = (char *)(exists ? "1" : "0");
+        filtered[filtered_count++] = syn;
+      }
+      i = after + 1;
       continue;
     }
     filtered[filtered_count++] = toks[i++];
@@ -623,6 +715,8 @@ bool pp_is_predefined_name(const Lexer *lexer, const char *name) {
       "__FILE__",
       "__DATE__",
       "__TIME__",
+      "__has_include",
+      "__has_include_next",
       "__STDC__",
       "__STDC_VERSION__",
       "__STDC_HOSTED__",
@@ -720,64 +814,38 @@ static bool is_conditional_name(const char *name) {
 }
 
 /*
- * #include (6.10.2): a quoted operand names a header next to the
- * including file, an <...> operand names a system header, which this
- * implementation does not search.  A quoted operand goes to
- * include_process, which records the preprocessed header stream; the
- * newline of the directive line is marked with the header Source so the
- * splice pass (include.c) finds its place in the enclosing stream.
+ * #include and #include_next (6.10.2 plus the GCC extension): a quoted
+ * operand names a header next to the including file, an <...> operand
+ * names a system header.  The operand goes to include_process, which
+ * records the preprocessed header stream; the newline of the directive
+ * line is marked with the header Source so the splice pass (include.c)
+ * finds its place in the enclosing stream.
  */
 static int handle_include(Lexer *lexer, Source *source, Token **toks,
-                          size_t end, size_t i) {
+                          size_t end, size_t i, int next) {
   const Token *directive = toks[i - 1];
+  char *filename = NULL;
+  size_t after = 0;
+  int angled = 0;
+  int status;
+
   if (i >= end)
     return pp_located_error(source, directive, "missing include file name");
 
-  const Token *operand = toks[i];
-  char *filename;
-  int angled = 0;
-
-  if (operand->kind == TOKEN_PP_PUNCTUATOR && !strcmp(operand->spelling, "<")) {
-    size_t k = i + 1;
-    size_t total = 1;
-
-    while (k < end && !(toks[k]->kind == TOKEN_PP_PUNCTUATOR &&
-                        !strcmp(toks[k]->spelling, ">"))) {
-      total += strlen(toks[k]->spelling);
-      k++;
-    }
-    if (k >= end || k == i + 1)
-      return pp_located_error(source, operand, "invalid include operand");
-    if (k + 1 < end)
-      return pp_located_error(source, toks[k + 1],
-                              "extra tokens after #include");
-    filename = malloc(total);
-    if (!filename)
-      return pp_located_error(source, directive,
-                              "out of memory while including");
-    filename[0] = '\0';
-    for (size_t j = i + 1; j < k; j++)
-      strcat(filename, toks[j]->spelling);
-    angled = 1;
-  } else {
-    if (operand->kind != TOKEN_PP_STRING)
-      return pp_located_error(source, directive, "invalid include operand");
-    if (i + 1 < end)
-      return pp_located_error(source, toks[i + 1],
-                              "extra tokens after #include");
-
-    const char *s = operand->spelling;
-    size_t n = strlen(s);
-    if (n < 2)
-      return pp_located_error(source, operand, "invalid include operand");
-    filename = malloc(n - 1);
-    if (!filename)
-      return pp_located_error(source, directive,
-                              "out of memory while including");
-    memcpy(filename, s + 1, n - 2);
-    filename[n - 2] = '\0';
+  status = parse_header_name(source, directive, toks, i, end, &after,
+                             &filename, &angled);
+  if (status != 0)
+    return status;
+  if (after < end) {
+    free(filename);
+    return pp_located_error(source, toks[after],
+                            next ? "extra tokens after #include_next"
+                                 : "extra tokens after #include");
   }
-  int status = include_process(lexer, source, directive, filename, angled);
+  status = next
+               ? include_next_process(lexer, source, directive, filename,
+                                      angled)
+               : include_process(lexer, source, directive, filename, angled);
   free(filename);
   if (status != 0)
     return status;
@@ -817,7 +885,9 @@ int directive_handle(Lexer *lexer, Source *source, Token **toks, size_t begin,
   if (!strcmp(name, "line"))
     return handle_line(lexer, source, toks, end, i + 1);
   if (!strcmp(name, "include"))
-    return handle_include(lexer, source, toks, end, i + 1);
+    return handle_include(lexer, source, toks, end, i + 1, 0);
+  if (!strcmp(name, "include_next"))
+    return handle_include(lexer, source, toks, end, i + 1, 1);
 
   int defining = !strcmp(name, "define");
   if (!defining && strcmp(name, "undef"))

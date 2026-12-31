@@ -167,8 +167,12 @@ selection to `make install` if overriding the default. Development and
 release builds share the backend cache in `build/plain/.qbe-build`.
 
 On Windows, the Makefile includes `Makefile.windows` and builds a native
-`qcc.exe` with `zig cc` for the mingw-w64 target. The Windows path does not
-bundle QBE; install QBE 1.3 or newer on PATH so `qcc.exe` can find it.
+`qcc.exe` with `clang-cl` (or another MSVC-compatible compiler selected with
+`WIN_CC`). The Windows path does not bundle QBE; install QBE 1.3 or newer on
+PATH so `qcc.exe` can find it. For the default Linux target, `qcc.exe`
+discovers a Linux sysroot from WSL (`wsl.exe -e wslpath -w /`), or from
+`QCC_SYSROOT` when set, so system headers such as `<stdio.h>` resolve without
+extra flags. Pass `-isystem` / `-I` to use another header tree.
 `make install` builds the release `qcc.exe` and installs it under
 `$(PREFIX)\bin`, defaulting to `%USERPROFILE%\.local\bin`. `DESTDIR` is
 supported for staged packaging, and `make uninstall` removes the installed

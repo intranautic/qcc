@@ -3,12 +3,18 @@
 #include <glob.h>
 #endif
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#else
+#include <windows.h>
+#endif
 
 #include "qcc/config.h"
+#include "qcc/win_compat.h"
 
 enum option_id {
   OPT_HELP_SHORT,
@@ -226,15 +232,142 @@ static int push_forced_include(Config *config, size_t *capacity,
 }
 
 static int add_system_dir(Config *config, size_t *cap, const char *dir) {
+#ifdef _WIN32
+  DWORD attrs = GetFileAttributesA(dir);
+  if (attrs == INVALID_FILE_ATTRIBUTES ||
+      !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+    return 0;
+#else
   struct stat st;
 
   if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))
     return 0;
+#endif
   return push_string(&config->system_include_paths,
                      &config->system_include_count, cap, dir);
 }
 
+#ifdef _WIN32
+static int add_system_subdir(Config *config, size_t *cap, const char *root,
+                             const char *subdir) {
+  char path[2048];
+  int n = snprintf(path, sizeof path, "%s\\%s", root, subdir);
+  if (n < 0 || (size_t)n >= sizeof path)
+    return 0;
+  return add_system_dir(config, cap, path);
+}
+
+/* Locate the GCC builtin include directories inside a Windows sysroot
+   (normally a WSL distribution exposed as \\wsl.localhost\...). */
+static int add_sysroot_gcc_dirs(Config *config, size_t *cap,
+                                const char *root) {
+  char pattern[2048];
+  WIN32_FIND_DATAA arch;
+  HANDLE arch_handle;
+  int n = snprintf(pattern, sizeof pattern, "%s\\usr\\lib\\gcc\\*", root);
+  if (n < 0 || (size_t)n >= sizeof pattern)
+    return 0;
+  arch_handle = FindFirstFileA(pattern, &arch);
+  if (arch_handle == INVALID_HANDLE_VALUE)
+    return 0;
+  do {
+    char arch_path[2048];
+    char version_pattern[2048];
+    WIN32_FIND_DATAA version;
+    HANDLE version_handle;
+    if (!(arch.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        !strcmp(arch.cFileName, ".") || !strcmp(arch.cFileName, ".."))
+      continue;
+    n = snprintf(arch_path, sizeof arch_path, "%s\\usr\\lib\\gcc\\%s", root,
+                 arch.cFileName);
+    if (n < 0 || (size_t)n >= sizeof arch_path)
+      continue;
+    n = snprintf(version_pattern, sizeof version_pattern, "%s\\*", arch_path);
+    if (n < 0 || (size_t)n >= sizeof version_pattern)
+      continue;
+    version_handle = FindFirstFileA(version_pattern, &version);
+    if (version_handle == INVALID_HANDLE_VALUE)
+      continue;
+    do {
+      char version_path[2048];
+      if (!(version.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+          !strcmp(version.cFileName, ".") || !strcmp(version.cFileName, ".."))
+        continue;
+      n = snprintf(version_path, sizeof version_path, "%s\\%s", arch_path,
+                   version.cFileName);
+      if (n < 0 || (size_t)n >= sizeof version_path)
+        continue;
+      if (add_system_subdir(config, cap, version_path, "include") != 0) {
+        FindClose(version_handle);
+        FindClose(arch_handle);
+        return -1;
+      }
+      if (add_system_subdir(config, cap, version_path, "include-fixed") != 0) {
+        FindClose(version_handle);
+        FindClose(arch_handle);
+        return -1;
+      }
+    } while (FindNextFileA(version_handle, &version));
+    FindClose(version_handle);
+  } while (FindNextFileA(arch_handle, &arch));
+  FindClose(arch_handle);
+  return 0;
+}
+
+static int add_sysroot_dirs(Config *config, size_t *cap, const char *root) {
+  static const char *const subdirs[] = {
+      "usr\\local\\include",
+      "usr\\include",
+      "usr\\include\\x86_64-linux-gnu",
+  };
+  for (size_t i = 0; i < sizeof subdirs / sizeof subdirs[0]; i++)
+    if (add_system_subdir(config, cap, root, subdirs[i]) != 0)
+      return -1;
+  return add_sysroot_gcc_dirs(config, cap, root);
+}
+
+/* WSL gives Windows a Linux sysroot without installing a cross toolchain;
+   `wslpath -w /` resolves the default distribution's UNC root. */
+static int discover_wsl_sysroot(char *out, size_t out_size) {
+  FILE *pipe = _popen("wsl.exe -e wslpath -w /", "r");
+  if (!pipe)
+    return 0;
+  if (!fgets(out, (int)out_size, pipe)) {
+    _pclose(pipe);
+    return 0;
+  }
+  _pclose(pipe);
+  size_t len = strlen(out);
+  while (len > 0 &&
+         (out[len - 1] == '\r' || out[len - 1] == '\n' ||
+          out[len - 1] == ' ' || out[len - 1] == '\t'))
+    out[--len] = '\0';
+  while (len > 1 && (out[len - 1] == '\\' || out[len - 1] == '/'))
+    out[--len] = '\0';
+  return len > 0;
+}
+
+static int seed_windows_paths(Config *config) {
+  size_t cap = 0;
+  char root[1024];
+  const char *env_root = getenv("QCC_SYSROOT");
+
+  if (config_windows_target(config))
+    return 0;
+  if (env_root && *env_root) {
+    strncpy(root, env_root, sizeof root - 1);
+    root[sizeof root - 1] = '\0';
+  } else if (!discover_wsl_sysroot(root, sizeof root)) {
+    return 0;
+  }
+  return add_sysroot_dirs(config, &cap, root);
+}
+#endif
+
 static int seed_system_paths(Config *config) {
+#ifdef _WIN32
+  return seed_windows_paths(config);
+#else
   static const char *const dirs[] = {
       "/usr/local/include",
       "/usr/include",
@@ -268,7 +401,6 @@ static int seed_system_paths(Config *config) {
     if (add_system_dir(config, &cap, dirs[i]) != 0)
       return -1;
 
-#ifndef _WIN32
   for (i = 0; i < sizeof builtin_patterns / sizeof builtin_patterns[0]; i++) {
     glob_t gl;
     if (glob(builtin_patterns[i], 0, NULL, &gl) == 0) {
@@ -280,8 +412,8 @@ static int seed_system_paths(Config *config) {
       globfree(&gl);
     }
   }
-#endif
   return 0;
+#endif
 }
 
 /* Driver options that need more than a single switch in the frontend.
@@ -518,8 +650,7 @@ Config *config_parse(int argc, char **argv) {
   config->as_args = calloc(argc + 1, sizeof(char *));
   config->ld_args = calloc(argc + 1, sizeof *config->ld_args);
   config->force_c = calloc(argc + 1, sizeof(int));
-  if (!config->as_args || !config->ld_args || !config->force_c ||
-      seed_system_paths(config) != 0) {
+  if (!config->as_args || !config->ld_args || !config->force_c) {
     config_release(config);
     return NULL;
   }
@@ -791,6 +922,10 @@ Config *config_parse(int argc, char **argv) {
       (config->mode == CONFIG_MODE_DUMP_AST ||
        (config->input_count > 1 && config->mode != CONFIG_MODE_LINK)))
     config->status = CONFIG_USAGE_ERROR;
+  if (config->status == CONFIG_OK && seed_system_paths(config) != 0) {
+    config_release(config);
+    return NULL;
+  }
   return config;
 usage:
   config->status = CONFIG_USAGE_ERROR;

@@ -4,10 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #include "qcc/color.h"
 #include "qcc/error.h"
+#include "qcc/win_compat.h"
 
 /* the name diagnostics report for a Source: a #line rename (6.10.4p3)
    is the presumed file, otherwise the opening name is kept */

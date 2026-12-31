@@ -5,6 +5,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "qcc/win_compat.h"
+
 Source *source_create(const char *path) {
   FILE *file = fopen(path, "rb");
   if (!file)

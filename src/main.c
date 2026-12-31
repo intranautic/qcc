@@ -1,4 +1,6 @@
+#ifndef _WIN32
 #include <dirent.h>
+#endif
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -24,6 +26,7 @@
 #include "qcc/qcc.h"
 #include "qcc/regalloc.h"
 #include "qcc/toolchain.h"
+#include "qcc/win_compat.h"
 
 #ifdef _WIN32
 #ifndef X_OK
@@ -297,6 +300,31 @@ done:
 }
 
 static void remove_dir_contents(const char *dir) {
+#ifdef _WIN32
+  char *pattern = path_join(dir, "*");
+  WIN32_FIND_DATAA data;
+  HANDLE handle;
+
+  if (!pattern)
+    return;
+  handle = FindFirstFileA(pattern, &data);
+  free(pattern);
+  if (handle != INVALID_HANDLE_VALUE) {
+    do {
+      char *path;
+      if (!strcmp(data.cFileName, ".") || !strcmp(data.cFileName, ".."))
+        continue;
+      path = path_join(dir, data.cFileName);
+      if (!path)
+        continue;
+      if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        DeleteFileA(path);
+      free(path);
+    } while (FindNextFileA(handle, &data));
+    FindClose(handle);
+  }
+  RemoveDirectoryA(dir);
+#else
   DIR *d = opendir(dir);
   struct dirent *ent;
 
@@ -314,6 +342,7 @@ static void remove_dir_contents(const char *dir) {
   }
   closedir(d);
   rmdir(dir);
+#endif
 }
 
 static char *output_path_for(const Config *config, const char *input,
