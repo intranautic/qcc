@@ -43,7 +43,6 @@ typedef struct {
   X86Abi abi;
   X86ObjectFormat format;
   X86Object *obj;
-  uint64_t section_size[X86_SECTION_COUNT];
   LowerSymbol *syms;
   size_t nsyms;
   size_t sym_cap;
@@ -298,6 +297,15 @@ static int pending_add(Lower *low, X86Section section, uint64_t offset,
   return 0;
 }
 
+static int current_section_size(Lower *low, X86Section section,
+                                uint64_t *out_size) {
+  if (x86_object_section_size(low->obj, section, out_size) != 0) {
+    lower_set_error("cannot query object section size");
+    return -1;
+  }
+  return 0;
+}
+
 static int section_align(Lower *low, X86Section section, uint64_t align) {
   uint64_t current;
   uint64_t aligned;
@@ -309,7 +317,8 @@ static int section_align(Lower *low, X86Section section, uint64_t align) {
                     align);
     return -1;
   }
-  current = low->section_size[section];
+  if (current_section_size(low, section, &current) != 0)
+    return -1;
   if (current > UINT64_MAX - (align - 1)) {
     lower_set_error("section size overflow while aligning");
     return -1;
@@ -319,34 +328,39 @@ static int section_align(Lower *low, X86Section section, uint64_t align) {
     return 0;
   if (x86_object_section_align(low->obj, section, align) != 0)
     return obj_error(low, "cannot align object section");
-  low->section_size[section] = aligned;
   return 0;
 }
 
 static int section_append(Lower *low, X86Section section,
                           const unsigned char *bytes, size_t len) {
+  uint64_t current;
+
   if (len == 0)
     return 0;
-  if ((uint64_t)len > UINT64_MAX - low->section_size[section]) {
+  if (current_section_size(low, section, &current) != 0)
+    return -1;
+  if ((uint64_t)len > UINT64_MAX - current) {
     lower_set_error("section size overflow while appending data");
     return -1;
   }
   if (x86_object_section_append(low->obj, section, bytes, (uint64_t)len) != 0)
     return obj_error(low, "cannot append object section bytes");
-  low->section_size[section] += (uint64_t)len;
   return 0;
 }
 
 static int section_reserve(Lower *low, X86Section section, uint64_t len) {
+  uint64_t current;
+
   if (len == 0)
     return 0;
-  if (len > UINT64_MAX - low->section_size[section]) {
+  if (current_section_size(low, section, &current) != 0)
+    return -1;
+  if (len > UINT64_MAX - current) {
     lower_set_error("section size overflow while reserving bss");
     return -1;
   }
   if (x86_object_section_reserve(low->obj, section, len) != 0)
     return obj_error(low, "cannot reserve object section bytes");
-  low->section_size[section] += len;
   return 0;
 }
 
@@ -430,7 +444,8 @@ static int emit_data(Lower *low, const IrData *data) {
   }
   if (section_align(low, section, align) != 0)
     return -1;
-  offset = low->section_size[section];
+  if (current_section_size(low, section, &offset) != 0)
+    return -1;
 
   if (section == X86_SECTION_BSS || section == X86_SECTION_TBSS) {
     if (section_reserve(low, section, (uint64_t)len) != 0)
@@ -2414,7 +2429,8 @@ static int lower_function(Lower *low, const IrFunction *fn) {
 
     if (section_align(low, X86_SECTION_TEXT, 16) != 0)
       goto done;
-    fn_offset = low->section_size[X86_SECTION_TEXT];
+    if (current_section_size(low, X86_SECTION_TEXT, &fn_offset) != 0)
+      goto done;
     if (section_append(low, X86_SECTION_TEXT, code, code_size) != 0)
       goto done;
     for (r = 0; r < reloc_count; r++) {
@@ -2508,8 +2524,11 @@ X86Object *x86_lower_module(const IrModule *module, const Target *target,
   }
   if (module->asm_first) {
     const char *asm_err = NULL;
-    if (x86_assemble_helpers_at(low.obj, module,
-                                low.section_size[X86_SECTION_TEXT], NULL,
+    uint64_t text_size;
+
+    if (current_section_size(&low, X86_SECTION_TEXT, &text_size) != 0)
+      goto fail;
+    if (x86_assemble_helpers_at(low.obj, module, text_size, NULL,
                                 &asm_err) != 0) {
       lower_set_error("%s", asm_err ? asm_err : "inline assembly failed");
       goto fail;

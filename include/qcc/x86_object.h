@@ -84,6 +84,15 @@ int x86_object_section_align(X86Object *obj, X86Section section,
                              uint64_t alignment);
 int x86_object_section_set_flags(X86Object *obj, X86Section section,
                                  X86SectionFlags flags);
+/*
+ * Returns the current logical section size, including reserved NOBITS bytes
+ * and alignment padding. Returns 0 and stores the size in *out_size for valid
+ * arguments, or -1 without touching *out_size for a null object, null output
+ * or invalid section. The query is read-only: it never changes object state
+ * or the sticky diagnostic and remains valid after a failed operation.
+ */
+int x86_object_section_size(const X86Object *obj, X86Section section,
+                            uint64_t *out_size);
 
 /*
  * Names are copied and may be any non-empty length. Defined symbols must lie

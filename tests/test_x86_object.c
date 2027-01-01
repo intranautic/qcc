@@ -1150,6 +1150,70 @@ static void test_find_symbol(void) {
   x86_object_free(obj);
 }
 
+static void test_section_sizes(void) {
+  X86Object *obj;
+  uint64_t size;
+  const char *error;
+
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(obj != NULL);
+  size = UINT64_C(0x123456789abcdef);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TEXT, &size) == 0 &&
+        size == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_BSS, &size) == 0 &&
+        size == 0);
+  CHECK(x86_object_section_append(obj, X86_SECTION_TEXT, "abc", 3) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TEXT, &size) == 0 &&
+        size == 3);
+  CHECK(x86_object_section_align(obj, X86_SECTION_TEXT, 16) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TEXT, &size) == 0 &&
+        size == 16);
+  CHECK(x86_object_section_align(obj, X86_SECTION_TEXT, 8) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TEXT, &size) == 0 &&
+        size == 16);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_BSS, 24) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_BSS, &size) == 0 &&
+        size == 24);
+  CHECK(x86_object_section_align(obj, X86_SECTION_BSS, 16) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_BSS, &size) == 0 &&
+        size == 32);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TBSS, 5) == 0);
+  CHECK(x86_object_section_align(obj, X86_SECTION_TBSS, 8) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TBSS, &size) == 0 &&
+        size == 8);
+  CHECK(x86_object_error(obj) == NULL);
+
+  size = 99;
+  CHECK(x86_object_section_size(NULL, X86_SECTION_TEXT, &size) == -1 &&
+        size == 99);
+  CHECK(x86_object_section_size(obj, X86_SECTION_COUNT, &size) == -1 &&
+        size == 99);
+  CHECK(x86_object_section_size(obj, (X86Section)-1, &size) == -1 &&
+        size == 99);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TEXT, NULL) == -1);
+  CHECK(x86_object_error(obj) == NULL);
+
+  size = 7;
+  CHECK(x86_object_section_align(obj, X86_SECTION_TEXT, 3) == -1);
+  error = x86_object_error(obj);
+  CHECK(error != NULL);
+  CHECK(x86_object_section_size(obj, X86_SECTION_TEXT, &size) == 0 &&
+        size == 16);
+  CHECK(x86_object_error(obj) == error);
+  CHECK(x86_object_section_size(obj, X86_SECTION_COUNT, &size) == -1 &&
+        size == 16);
+  CHECK(x86_object_error(obj) == error);
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(obj != NULL);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_BSS, 8) == 0);
+  CHECK(x86_object_section_align(obj, X86_SECTION_BSS, 16) == 0);
+  CHECK(x86_object_section_size(obj, X86_SECTION_BSS, &size) == 0 &&
+        size == 16);
+  x86_object_free(obj);
+}
+
 static void test_rejections(void) {
   char path[512];
   X86Object *obj;
@@ -1470,6 +1534,7 @@ int main(void) {
   test_custom_flags();
   test_elf_tls();
   test_find_symbol();
+  test_section_sizes();
   test_rejections();
   puts("x86_object tests passed");
   return 0;

@@ -492,6 +492,14 @@ int x86_object_section_set_flags(X86Object *obj, X86Section section,
   return 0;
 }
 
+int x86_object_section_size(const X86Object *obj, X86Section section,
+                            uint64_t *out_size) {
+  if (!obj || !out_size || !section_valid(section))
+    return -1;
+  *out_size = obj->sections[section].size;
+  return 0;
+}
+
 static char *copy_symbol_name(X86Object *obj, const char *name) {
   size_t len;
   char *copy;

@@ -31,10 +31,10 @@
  *
  * x86_assemble_helpers() assumes obj's .text section is empty and starts
  * helper placement at offset 0.  x86_assemble_helpers_at() accepts the current
- * .text size in text_offset (required because X86Object has no section-size
- * query API); it appends helper code after that offset and, when out_text_size
- * is non-NULL, returns the resulting .text size.  Callers appending helpers
- * after existing code must pass the exact current .text size.
+ * .text size in text_offset; it appends helper code after that offset and, when
+ * out_text_size is non-NULL, returns the resulting .text size.  Callers
+ * appending helpers after existing code must pass the exact current .text
+ * size.
  */
 int x86_assemble_helpers(X86Object *obj, const IrModule *module,
                          const char **error);
