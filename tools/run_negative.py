@@ -14,7 +14,9 @@ import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
+# Resolve before any test runs in a temporary cwd; a relative QCC_BUILD_DIR is
+# relative to the caller's shell, not to the per-case working directory.
+BUILD = os.path.abspath(os.environ.get("QCC_BUILD_DIR", REPO))
 QCC = os.path.join(BUILD, "qcc")
 FIXTURES = os.path.join(REPO, "tests", "negative")
 LOCATED = re.compile(r"^\S+:\d+:\d+: error: ")

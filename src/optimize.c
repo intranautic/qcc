@@ -921,28 +921,18 @@ static int split_block_fanin(IrFunction *f, IrBlock *s, IrBlock **group,
     kept[keep].block = m;
     kept[keep].value = dest;
     keep++;
-    free(phi->phi);
-    phi->phi = kept;
-    phi->nphi = keep;
+    if (ir_phi_set_args(s, phi, keep, kept) != 0) {
+      free(kept);
+      return -1;
+    }
+    free(kept);
   }
   if (ir_jmp(m, s) != 0)
     return -1;
   for (size_t j = 0; j < ng; j++) {
     IrBlock *p = group[j];
-    if (p->term == IR_JMP) {
-      if (p->target != s)
-        return -1;
-      p->target = m;
-    } else if (p->term == IR_JNZ) {
-      if (p->target == s)
-        p->target = m;
-      if (p->otherwise == s)
-        p->otherwise = m;
-      if (p->target != m && p->otherwise != m)
-        return -1;
-    } else {
+    if (ir_redirect_successor(p, s, m) != 0)
       return -1;
-    }
   }
   return 0;
 }
@@ -1610,10 +1600,12 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
       goto fail;
     if (ir_store(entry, ir_imm(IR_W, 0), sv) != 0)
       goto fail;
-    entry->term = entry_term;
-    entry->value = entry_value;
-    entry->target = entry_target;
-    entry->otherwise = entry_otherwise;
+    if (entry_term == IR_JMP) {
+      if (ir_jmp(entry, entry_target) != 0)
+        goto fail;
+    } else if (ir_jnz(entry, entry_value, entry_target, entry_otherwise) != 0) {
+      goto fail;
+    }
   }
 
   /* Rewrite each original block's terminator. */
@@ -1662,7 +1654,8 @@ int opt_pass_cff_func(PassContext *ctx, IrFunction *f) {
     }
   }
 
-  f->version++;
+  if (ir_mark_changed(f) != 0)
+    goto fail;
   ir_txn_set_changed(txn, 1);
   if (ir_txn_commit(txn) != 0) {
     ir_txn_free(txn);

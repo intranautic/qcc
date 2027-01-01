@@ -64,6 +64,12 @@ int ir_set_export(IrFunction *f, int exported) {
   f->version++;
   return 0;
 }
+int ir_mark_changed(IrFunction *f) {
+  if (!f)
+    return -1;
+  f->version++;
+  return 0;
+}
 int ir_set_ordered_memory(IrModule *m, int ordered) {
   if (!m)
     return -1;
@@ -847,6 +853,29 @@ int ir_phi_remove_arg(IrBlock *b, IrInst *phi, IrBlock *pred) {
   return -1;
 }
 
+int ir_phi_set_args(IrBlock *b, IrInst *phi, size_t nargs,
+                    const IrPhiArg *args) {
+  IrPhiArg *copy = NULL;
+  if (!b || !b->function || !phi || phi->op != IR_PHI || phi->block != b)
+    return -1;
+  if (nargs && !args)
+    return -1;
+  for (size_t k = 0; k < nargs; k++)
+    if (!args[k].block || args[k].block->function != b->function ||
+        !usable(b, args[k].value) || args[k].value.type != phi->dest.type)
+      return -1;
+  if (nargs) {
+    copy = malloc(nargs * sizeof(*copy));
+    if (!copy)
+      return -1;
+    memcpy(copy, args, nargs * sizeof(*copy));
+  }
+  free(phi->phi);
+  phi->phi = copy;
+  phi->nphi = nargs;
+  return 0;
+}
+
 int ir_erase_inst(IrBlock *b, IrInst *i) {
   if (!b || !b->function || !i || i->block != b ||
       ir_pool_get(b->function->inst_pool, i->handle) != i)
@@ -1240,6 +1269,28 @@ int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no) {
   b->otherwise = no;
   if (b->function)
     b->function->version++;
+  return 0;
+}
+
+int ir_redirect_successor(IrBlock *b, IrBlock *from, IrBlock *to) {
+  if (!b || !b->function || !from || !to ||
+      from->function != b->function || to->function != b->function)
+    return -1;
+  if (b->term == IR_JMP) {
+    if (b->target != from)
+      return -1;
+    b->target = to;
+  } else if (b->term == IR_JNZ) {
+    if (b->target != from && b->otherwise != from)
+      return -1;
+    if (b->target == from)
+      b->target = to;
+    if (b->otherwise == from)
+      b->otherwise = to;
+  } else {
+    return -1;
+  }
+  b->function->version++;
   return 0;
 }
 

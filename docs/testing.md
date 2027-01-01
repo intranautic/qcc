@@ -65,6 +65,22 @@ percentage, and totals for valid compiles, errors, crashes, timeouts, and
 invalid outputs; per-case outcome lines are streamed to stdout as cases
 finish. A clean run prints a summary and exits zero; configuration errors exit
 with status 2.
+## Known sanitizer findings
+
+`tools/run_sanitize.py` sets `detect_leaks=0`, so LeakSanitizer exit leaks are
+not gated by the sanitized suite. Running the compiler with leak detection on
+reports parser-owned `Type` leaks at `type_ptrto` (`src/type.c:213`) and
+`type_array` (`src/type.c:243`), and at `type_func` (`src/type.c:265`) on
+parse-error paths. These are real leaks, not program-lifetime singletons:
+`parse_parameter_list` (`src/parser.c:1568-1575`) converts an array or
+function parameter by wrapping its element type in a fresh pointer and
+discarding the derived type just built by `parse_declarator`, so
+`adopt_decl_type` never sees it and `unit_destroy` never frees it. Volume
+scales with declaration count (each array parameter leaks one 72-byte `Type`;
+100 such declarations leak 7200 bytes). Disposition: report and fix in a future
+wave (free discarded declarator types in the parser); sanitizer runs that
+require a clean leak check will keep reporting these until then.
+
 ## Layout
 
 * `tests/test_*.c` — standalone C unit probes linked against the compiler

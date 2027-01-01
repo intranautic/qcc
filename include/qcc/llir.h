@@ -250,6 +250,9 @@ int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
                               size_t named, size_t nargs, const IrValue *args);
 int ir_set_variadic(IrFunction *f, int variadic);
 int ir_set_export(IrFunction *f, int exported);
+/* Bump f's version to mark it changed. The module version is left alone:
+ * no module-version readers exist, matching ir_set_ordered_memory. */
+int ir_mark_changed(IrFunction *f);
 /* The only way to mark a module as containing ordered (volatile/atomic)
  * memory accesses. Zero clears the mark. */
 int ir_set_ordered_memory(IrModule *m, int ordered);
@@ -261,6 +264,10 @@ IrInst *ir_phi_front(IrBlock *b, IrValue dest, size_t nargs,
                      const IrPhiArg *args);
 int ir_phi_add_arg(IrBlock *b, IrInst *phi, IrBlock *pred, IrValue value);
 int ir_phi_remove_arg(IrBlock *b, IrInst *phi, IrBlock *pred);
+/* Replace a phi's argument list with a copy of args. The phi arg mutators
+ * do not bump the function version, matching ir_phi_add_arg/remove_arg. */
+int ir_phi_set_args(IrBlock *b, IrInst *phi, size_t nargs,
+                    const IrPhiArg *args);
 int ir_erase_inst(IrBlock *b, IrInst *i);
 /* Open a terminated block by clearing its terminator. The caller must set a
  * new terminator (ir_ret/ir_jmp/ir_jnz) afterwards; clears target/otherwise/
@@ -278,6 +285,9 @@ int ir_fold_jnz(IrBlock *b, int condition);
 int ir_ret(IrBlock *b, IrValue value);
 int ir_jmp(IrBlock *b, IrBlock *target);
 int ir_jnz(IrBlock *b, IrValue condition, IrBlock *yes, IrBlock *no);
+/* Retarget every JMP/JNZ edge from old successor to new successor in b.
+ * Bumps the function version. */
+int ir_redirect_successor(IrBlock *b, IrBlock *from, IrBlock *to);
 /* Preflight structural completeness before writing. Pointer values print
  * with the emitter's LP64 address width; the in-memory type stays distinct. */
 int ir_materialize_phi_globals(IrModule *m);

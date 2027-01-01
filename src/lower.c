@@ -48,12 +48,12 @@ typedef struct Lower {
   /* binding id -> slots[] index + 1, zero when the id has no slot */
   int *slot_index;
   size_t slot_index_cap;
-  IrBlock *breaks[128];
-  int break_depth;
-  IrBlock *continues[128];
-  int continue_depth;
-  SwitchCtx *switches[64];
-  int switch_depth;
+  IrBlock **breaks;
+  int break_depth, break_cap;
+  IrBlock **continues;
+  int continue_depth, continue_cap;
+  SwitchCtx **switches;
+  int switch_depth, switch_cap;
   LabelTarget *labels;
   size_t label_count, label_cap;
   size_t anon_counter;
@@ -171,6 +171,80 @@ static void lower_state_clear(Lower *l) {
   free(l->labels);
   l->labels = NULL;
   l->label_count = l->label_cap = 0;
+  free(l->breaks);
+  l->breaks = NULL;
+  l->break_depth = l->break_cap = 0;
+  free(l->continues);
+  l->continues = NULL;
+  l->continue_depth = l->continue_cap = 0;
+  free(l->switches);
+  l->switches = NULL;
+  l->switch_depth = l->switch_cap = 0;
+}
+
+static int push_break(Lower *l, IrBlock *block) {
+  if (l->break_depth == l->break_cap) {
+    if (l->break_cap > INT_MAX / 2)
+      return -1;
+    int cap = l->break_cap ? l->break_cap * 2 : 128;
+    IrBlock **grown = (IrBlock **)realloc(l->breaks, (size_t)cap * sizeof *grown);
+    if (!grown)
+      return -1;
+    l->breaks = grown;
+    l->break_cap = cap;
+  }
+  l->breaks[l->break_depth++] = block;
+  return 0;
+}
+
+static int push_continue(Lower *l, IrBlock *block) {
+  if (l->continue_depth == l->continue_cap) {
+    if (l->continue_cap > INT_MAX / 2)
+      return -1;
+    int cap = l->continue_cap ? l->continue_cap * 2 : 128;
+    IrBlock **grown = (IrBlock **)realloc(l->continues, (size_t)cap * sizeof *grown);
+    if (!grown)
+      return -1;
+    l->continues = grown;
+    l->continue_cap = cap;
+  }
+  l->continues[l->continue_depth++] = block;
+  return 0;
+}
+
+static int push_switch(Lower *l, SwitchCtx *ctx) {
+  if (l->switch_depth == l->switch_cap) {
+    if (l->switch_cap > INT_MAX / 2)
+      return -1;
+    int cap = l->switch_cap ? l->switch_cap * 2 : 64;
+    SwitchCtx **grown = (SwitchCtx **)realloc(l->switches, (size_t)cap * sizeof *grown);
+    if (!grown)
+      return -1;
+    l->switches = grown;
+    l->switch_cap = cap;
+  }
+  l->switches[l->switch_depth++] = ctx;
+  return 0;
+}
+
+static int push_loop_targets(Lower *l, IrBlock *brk, IrBlock *cont) {
+  if (push_break(l, brk) != 0)
+    return -1;
+  if (push_continue(l, cont) != 0) {
+    l->break_depth--;
+    return -1;
+  }
+  return 0;
+}
+
+static int push_switch_targets(Lower *l, SwitchCtx *ctx, IrBlock *brk) {
+  if (push_switch(l, ctx) != 0)
+    return -1;
+  if (push_break(l, brk) != 0) {
+    l->switch_depth--;
+    return -1;
+  }
+  return 0;
 }
 static IrBlock *new_block(Lower *l) {
   char name[32];
@@ -257,6 +331,7 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
       IrValue z = lower_zero_ir(l, v.type, where);
       if (l->failed)
         return ir_none();
+      dest = ir_temp(l->fn, IR_W);
       if (ir_append(l->cur, IR_NE, dest, v, z) != 0) {
         fail_at(l, where, "cannot lower boolean conversion");
         return ir_none();
@@ -2961,7 +3036,6 @@ static IrValue lower_call(Lower *l, Node *node) {
   Node *arg;
   size_t nargs = 0, k = 0;
   IrValue *vals = NULL;
-  IrType rtype;
   IrValue result = ir_none();
   Type *decl_type = node->f.name ? node->f.name->type : NULL;
   Type *ftype = decl_type;
@@ -3585,8 +3659,12 @@ static void lower_switch(Lower *l, Node *node) {
     ir_jmp(l->cur, default_b ? default_b : end_b);
 
   if (!l->failed) {
-    l->switches[l->switch_depth++] = &ctx;
-    l->breaks[l->break_depth++] = end_b;
+    if (push_switch_targets(l, &ctx, end_b) != 0) {
+      fail_at(l, node, "out of memory while lowering switch");
+      l->cur = end_b;
+      free(ctx.cases);
+      return;
+    }
     if (node->c.ifnode && node->c.ifnode->kind == NODE_BLOCK) {
       for (n = node->c.ifnode->c.ifnode; n && !l->failed; n = n->next) {
         if (l->cur->term != IR_OPEN && n->kind != NODE_CASE &&
@@ -4322,8 +4400,10 @@ static void lower_stmt(Lower *l, Node *node) {
       fail_at(l, node, "cannot lower while condition");
       return;
     }
-    l->breaks[l->break_depth++] = end_b;
-    l->continues[l->continue_depth++] = cond_b;
+    if (push_loop_targets(l, end_b, cond_b) != 0) {
+      fail_at(l, node, "out of memory while lowering while statement");
+      return;
+    }
     l->cur = body_b;
     lower_stmt(l, node->c.ifnode);
     if (!l->failed && l->cur->term == IR_OPEN)
@@ -4341,8 +4421,10 @@ static void lower_stmt(Lower *l, Node *node) {
       return;
     }
     emit_jmp(l, body_b);
-    l->breaks[l->break_depth++] = end_b;
-    l->continues[l->continue_depth++] = cond_b;
+    if (push_loop_targets(l, end_b, cond_b) != 0) {
+      fail_at(l, node, "out of memory while lowering do statement");
+      return;
+    }
     l->cur = body_b;
     lower_stmt(l, node->c.ifnode);
     if (!l->failed && l->cur->term == IR_OPEN)
@@ -4392,8 +4474,10 @@ static void lower_stmt(Lower *l, Node *node) {
     } else {
       emit_jmp(l, body_b);
     }
-    l->breaks[l->break_depth++] = end_b;
-    l->continues[l->continue_depth++] = step_b;
+    if (push_loop_targets(l, end_b, step_b) != 0) {
+      fail_at(l, node, "out of memory while lowering for statement");
+      return;
+    }
     l->cur = body_b;
     lower_stmt(l, node->loop.body);
     if (!l->failed && l->cur->term == IR_OPEN)

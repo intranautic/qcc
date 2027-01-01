@@ -266,6 +266,91 @@ static void test_module_ordered_memory(void) {
   assert(ir_set_ordered_memory(m, 7) == 0 && m->has_ordered_memory == 1);
   ir_module_destroy(m);
 }
+
+static void test_phi_set_args(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "phi", IR_W);
+  IrFunction *g = ir_function(m, "other", IR_W);
+  IrBlock *entry = ir_block(f, "entry");
+  IrBlock *pred = ir_block(f, "pred");
+  IrBlock *foreign = ir_block(g, "entry");
+  IrValue dest = ir_temp(f, IR_W);
+  IrValue x = ir_temp(f, IR_W);
+  IrValue y = ir_imm(IR_W, 7);
+  IrPhiArg args[2];
+  assert(ir_phi(entry, dest, 0, NULL) == 0);
+  IrInst *phi = entry->first;
+  assert(phi && phi->op == IR_PHI);
+  args[0].block = entry;
+  args[0].value = x;
+  args[1].block = pred;
+  args[1].value = y;
+  assert(ir_phi_set_args(NULL, phi, 2, args) < 0);
+  assert(ir_phi_set_args(entry, NULL, 2, args) < 0);
+  assert(ir_phi_set_args(entry, phi, 2, NULL) < 0);
+  args[1].block = foreign;
+  assert(ir_phi_set_args(entry, phi, 2, args) < 0);
+  args[1].block = pred;
+  args[1].value = ir_imm(IR_L, 7);
+  assert(ir_phi_set_args(entry, phi, 2, args) < 0);
+  assert(phi->nphi == 0 && !phi->phi);
+  args[1].value = y;
+  assert(ir_phi_set_args(entry, phi, 2, args) == 0);
+  assert(phi->nphi == 2 && phi->phi[0].block == entry &&
+         phi->phi[0].value.temp == x.temp &&
+         phi->phi[1].block == pred && phi->phi[1].value.imm == 7);
+  args[0].value = y;
+  assert(phi->phi[0].value.temp == x.temp);
+  assert(ir_phi_set_args(entry, phi, 0, NULL) == 0);
+  assert(phi->nphi == 0 && !phi->phi);
+  ir_module_destroy(m);
+}
+
+static void test_redirect_successor(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "redir", IR_W);
+  IrFunction *g = ir_function(m, "other", IR_W);
+  IrBlock *p = ir_block(f, "p");
+  IrBlock *q = ir_block(f, "q");
+  IrBlock *s = ir_block(f, "s");
+  IrBlock *t = ir_block(f, "t");
+  IrBlock *foreign = ir_block(g, "entry");
+  IrValue c = ir_temp(f, IR_W);
+  uint64_t ver;
+  assert(ir_jmp(p, s) == 0);
+  ver = f->version;
+  assert(ir_redirect_successor(NULL, s, t) < 0);
+  assert(ir_redirect_successor(p, NULL, t) < 0);
+  assert(ir_redirect_successor(p, s, NULL) < 0);
+  assert(ir_redirect_successor(p, t, s) < 0);
+  assert(ir_redirect_successor(p, s, foreign) < 0);
+  assert(p->term == IR_JMP && p->target == s && f->version == ver);
+  assert(ir_redirect_successor(p, s, t) == 0);
+  assert(p->term == IR_JMP && p->target == t && f->version > ver);
+  assert(ir_redirect_successor(q, s, t) < 0);
+  assert(q->term == IR_OPEN);
+  assert(ir_jnz(q, c, s, t) == 0);
+  ver = f->version;
+  assert(ir_redirect_successor(q, t, p) == 0);
+  assert(q->target == s && q->otherwise == p && f->version > ver);
+  assert(ir_open_block(q) == 0);
+  assert(ir_jnz(q, c, s, s) == 0);
+  assert(ir_redirect_successor(q, s, p) == 0);
+  assert(q->target == p && q->otherwise == p);
+  ir_module_destroy(m);
+}
+
+static void test_mark_changed(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "changed", IR_W);
+  uint64_t fver = f->version;
+  uint64_t mver = m->version;
+  assert(ir_mark_changed(NULL) < 0);
+  assert(ir_mark_changed(f) == 0);
+  assert(f->version == fver + 1);
+  assert(m->version == mver);
+  ir_module_destroy(m);
+}
 static void test_module_txn_rollback(void) {
   IrModule *m = ir_module_new();
   IrFunction *a = ir_function(m, "a", IR_W);
@@ -383,6 +468,9 @@ static void test_module_txn_partial(void) {
 
 int main(void) {
   test_module_ordered_memory();
+  test_phi_set_args();
+  test_redirect_successor();
+  test_mark_changed();
   test_module_txn_rollback();
   test_module_txn_commit();
   test_module_txn_partial();
