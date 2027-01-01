@@ -60,7 +60,16 @@ Octal source/test hashes verified unchanged after audit.
       Cannot-verify items: builds/tests claimed in report accepted as evidence
       per cannot-verify policy; integration `make check` re-runs all suites;
       staging must exclude other workers' files (controller commits per-task).
-- [ ] Independent task reviews — Task 1 and Task 2 reviewers dispatched
-      (review packages in `C:\Users\folly\AppData\Local\Temp\opencode\qcc-sdd\`,
-      working-tree diffs scoped to each task's files, base `105074e`).
-- [ ] Integration verification and whole-wave review.
+- [x] Independent task reviews. Tasks 1-3 all APPROVED; no Critical/Important
+      findings anywhere; seven Minors parked as polish (task 2: one; task 3:
+      six, see task 3 ledger line).
+- [x] Integration verification. `make -s -j4 check` exit 0, 38 E2E tests OK
+      (34 baseline + 4 new task-3 characterization tests); `make sanitize-check`
+      exit 0 (ASan/UBSan units incl. x86_object/x86_lower, frontend, negative,
+      multi-TU, E2E; inventory still omits assembler probe); `git diff --check`
+      exit 0; octal file hashes verified preserved pre-commit.
+- [x] Wave landed on `main` per user directive: five commits 6dd4176..b6d2750
+      (octal fix, preprocess, x86 sizes, driver, docs), pushed to origin/main.
+      Working tree clean on `main`; all further work happens on `main`.
+      Deferred correctness fixes remain separate future work: run_ir checker
+      empty-first-function bug; `-c -x c` derived-output input collision.
