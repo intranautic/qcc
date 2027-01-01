@@ -721,6 +721,55 @@ class E2E(unittest.TestCase):
             finally:
                 os.umask(old_umask)
 
+    def test_derived_output_input_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = b"int collide(void) { return 1; }\n"
+            for name, args in (
+                    ("object", ["-c", "-x", "c", "input.o"]),
+                    ("object-dot-path", ["-c", "-x", "c", "./input.o"])):
+                with self.subTest(case=name):
+                    Path(tmp, "input.o").write_bytes(source)
+                    p = run([QCC, *args], cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn(
+                        "qcc: error: output 'input.o' is also an input file",
+                        p.stderr)
+                    self.assertEqual(Path(tmp, "input.o").read_bytes(), source)
+            write_c(Path(tmp, "safe.c"), """
+                int safe(void) { return 2; }
+            """)
+            write_c(Path(tmp, "clash.c"), """
+                int clash(void) { return 3; }
+            """)
+            Path(tmp, "clash.o").write_bytes(source)
+            p = run([QCC, "-c", "-x", "c", "safe.c", "clash.o", "clash.c"],
+                    cwd=tmp)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("qcc: error: output 'clash.o' is also an input file",
+                          p.stderr)
+            self.assertEqual(Path(tmp, "clash.o").read_bytes(), source)
+            self.assertFalse(Path(tmp, "safe.o").exists())
+            for name, flag, filename in (
+                    ("preprocess", "-E", "clobber.i"),
+                    ("dump-ir", "--dump-ir", "clobber.ir")):
+                with self.subTest(case=name):
+                    path = Path(tmp, filename)
+                    path.write_bytes(source)
+                    p = run([QCC, flag, "-x", "c", filename, "-o", filename],
+                            cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn(
+                        "qcc: error: output '%s' is also an input file" %
+                        filename, p.stderr)
+                    self.assertEqual(path.read_bytes(), source)
+            for flag in ("-E", "--dump-ir"):
+                with self.subTest(stdout=flag):
+                    Path(tmp, "input.o").write_bytes(source)
+                    p = run([QCC, flag, "-x", "c", "input.o"], cwd=tmp)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertNotEqual(p.stdout, "")
+                    self.assertEqual(Path(tmp, "input.o").read_bytes(), source)
+
     def test_output_failure_preserves_destination(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, "main.c")

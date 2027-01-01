@@ -1077,34 +1077,16 @@ done:
   return highest > status ? highest : status;
 }
 
-static int output_is_input(const Config *config) {
-  const char *default_path =
-      config->mode == CONFIG_MODE_LINK ? "a.out" : NULL;
-  char *target;
+static int output_target_is_input(const Config *config, const char *target) {
 #ifdef _WIN32
   char *out_path;
   size_t i;
-#else
-  struct stat out, in;
-#endif
 
-  if (!config->output && !default_path)
+  if (GetFileAttributesA(target) == INVALID_FILE_ATTRIBUTES)
     return 0;
-  target = planned_output_path(config, NULL, NULL, default_path);
-  if (!target) {
-    fprintf(stderr, "qcc: error: out of memory\n");
-    return 1;
-  }
-#ifdef _WIN32
-  if (GetFileAttributesA(target) == INVALID_FILE_ATTRIBUTES) {
-    free(target);
-    return 0;
-  }
   out_path = _fullpath(NULL, target, 0);
-  if (!out_path) {
-    free(target);
+  if (!out_path)
     return 0;
-  }
   for (i = 0; i < config->input_count; i++) {
     char *in_path = _fullpath(NULL, config->inputs[i], 0);
     int same = in_path && _stricmp(in_path, out_path) == 0;
@@ -1113,30 +1095,62 @@ static int output_is_input(const Config *config) {
       fprintf(stderr, "qcc: error: output '%s' is also an input file\n",
               target);
       free(out_path);
-      free(target);
       return 1;
     }
   }
   free(out_path);
-  free(target);
   return 0;
 #else
-  if (stat(target, &out) != 0) {
-    free(target);
+  struct stat out, in;
+  size_t i;
+
+  if (stat(target, &out) != 0)
     return 0;
-  }
-  for (size_t i = 0; i < config->input_count; i++) {
+  for (i = 0; i < config->input_count; i++) {
     if (stat(config->inputs[i], &in) == 0 && in.st_dev == out.st_dev &&
         in.st_ino == out.st_ino) {
       fprintf(stderr, "qcc: error: output '%s' is also an input file\n",
               target);
-      free(target);
       return 1;
     }
   }
-  free(target);
   return 0;
 #endif
+}
+
+static int output_is_input(const Config *config) {
+  const char *default_path =
+      config->mode == CONFIG_MODE_LINK ? "a.out" : NULL;
+  char *target;
+  size_t i;
+
+  if (config->output || default_path) {
+    target = planned_output_path(config, NULL, NULL, default_path);
+    if (!target) {
+      fprintf(stderr, "qcc: error: out of memory\n");
+      return 1;
+    }
+    if (output_target_is_input(config, target)) {
+      free(target);
+      return 1;
+    }
+    free(target);
+  }
+  if (!config->output && config->mode == CONFIG_MODE_OBJECT) {
+    for (i = 0; i < config->input_count; i++) {
+      target = planned_output_path(config, config->inputs[i], ".o", NULL);
+      if (!target) {
+        fprintf(stderr, "qcc: error: out of memory\n");
+        return 1;
+      }
+      if (output_target_is_input(config, target)) {
+        free(target);
+        return 1;
+      }
+      free(target);
+    }
+  }
+  return 0;
 }
 
 int main(int argc, char **argv) {
