@@ -1,5 +1,5 @@
 /*
- * Literal conversion and concatenation (C99 5.1.1.2 phase 7): adjacent
+ * Literal conversion and concatenation (C99 5.1.1.2 phase 6): adjacent
  * string literals are joined into one token and unsupported literal forms
  * are diagnosed.  The pass is spelling-level work only -- no literal value
  * is folded -- and runs inside lexer_classify, after macro expansion, so
@@ -102,6 +102,60 @@ static const char *literal_problem(const Token *tok) {
 }
 
 /*
+ * Consumption state of the first literal's interior, mirroring how
+ * literal_decode_string folds escapes: a hexadecimal escape leaves an open
+ * digit run when its digits reach the interior end, and an octal escape
+ * leaves an open run when fewer than three octal digits reach the end.
+ * An open run would continue into an appended member's leading hex digits,
+ * folding bytes across the literal boundary.
+ */
+static void literal_interior_run_open(const char *s, size_t n, int *hex_open,
+                                      int *oct_open) {
+  size_t i = 0;
+  *hex_open = 0;
+  *oct_open = 0;
+  while (i < n) {
+    char e;
+    *hex_open = 0;
+    *oct_open = 0;
+    if (s[i] != '\\') {
+      ++i;
+      continue;
+    }
+    if (i + 1 >= n)
+      break; /* malformed interior; the validator rejects it earlier */
+    e = s[i + 1];
+    if (e == 'x') {
+      i += 2;
+      while (i < n && literal_is_hex(s[i]))
+        ++i;
+      if (i == n)
+        *hex_open = 1;
+      continue;
+    }
+    if (literal_is_octal(e)) {
+      int digits = 1;
+      i += 2;
+      while (digits < 3 && i < n && literal_is_octal(s[i])) {
+        ++i;
+        ++digits;
+      }
+      if (i == n && digits < 3)
+        *oct_open = 1;
+      continue;
+    }
+    if (e == 'u' || e == 'U') {
+      size_t width = e == 'u' ? 4 : 8;
+      if (i + 2 + width > n)
+        break;
+      i += 2 + width;
+      continue;
+    }
+    i += 2;
+  }
+}
+
+/*
  * Append the contents of `member` (everything between its quotes) to the
  * first literal's spelling, keeping one closing quote.  Consumes nothing;
  * the caller destroys the member.  Returns 0, or -1 when out of memory.
@@ -116,9 +170,31 @@ static int literal_append(Token *first, const Token *member) {
   size_t fcontent = flen > fstart + 1 ? flen - fstart - 1 : 0;
   size_t mcontent = mlen > mstart + 1 ? mlen - mstart - 1 : 0;
   int wide = fpref || mpref;
-  size_t total = (wide ? 1 : 0) + 2 + fcontent + mcontent + 1;
-  char *grown = malloc(total);
+  int hex_open = 0, oct_open = 0;
+  const char *mint = member->spelling + mstart;
+  size_t guarded = 0;
+  size_t total;
+  char *grown;
   size_t w = 0;
+
+  /*
+   * Escapes fold per literal (C99 5.1.1.2 phase 5), but the join is
+   * spelling-level, so an open digit run at the first interior's end would
+   * swallow the member's leading hex digits at decode time.  Re-escape
+   * that leading run as \xNN so the run terminates at the boundary.
+   */
+  literal_interior_run_open(first->spelling + fstart, fcontent, &hex_open,
+                            &oct_open);
+  /* An open octal run guards with hex digits too: octal digits are a
+   * subset of hex, so re-escaping the leading run as \xNN over-covers
+   * and decodes to the identical characters. */
+  if (mcontent > 0 && ((hex_open && literal_is_hex(mint[0])) ||
+                       (oct_open && literal_is_octal(mint[0])))) {
+    while (guarded < mcontent && literal_is_hex(mint[guarded]))
+      ++guarded;
+  }
+  total = (wide ? 1 : 0) + 2 + fcontent + mcontent + 3 * guarded + 1;
+  grown = malloc(total);
   if (!grown)
     return -1;
   if (wide)
@@ -128,9 +204,16 @@ static int literal_append(Token *first, const Token *member) {
     memcpy(grown + w, first->spelling + fstart, fcontent);
     w += fcontent;
   }
-  if (mcontent) {
-    memcpy(grown + w, member->spelling + mstart, mcontent);
-    w += mcontent;
+  for (size_t k = 0; k < guarded; ++k) {
+    static const char digits[] = "0123456789abcdef";
+    grown[w++] = '\\';
+    grown[w++] = 'x';
+    grown[w++] = digits[(mint[k] >> 4) & 0xf];
+    grown[w++] = digits[mint[k] & 0xf];
+  }
+  if (mcontent > guarded) {
+    memcpy(grown + w, mint + guarded, mcontent - guarded);
+    w += mcontent - guarded;
   }
   grown[w++] = '"';
   grown[w] = '\0';
