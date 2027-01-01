@@ -515,6 +515,9 @@ static void test_misc_encoding(void) {
       "\t.local __qcc_asm_misc\n"
       "\t.type __qcc_asm_misc, @function\n"
       "__qcc_asm_misc:\n"
+      "\tmovl $010, %eax\n"
+      "\tmovl $-010, %eax\n"
+      "\tmovl 020(%rax), %edx\n"
       "\tmovzbl (%rax), %edx\n"
       "\tmovsbl (%rax), %edx\n"
       "\tmovslq (%rax), %r11\n"
@@ -549,6 +552,9 @@ static void test_misc_encoding(void) {
       "\tjmp .Lback\n"
       "\tret\n";
   static const uint8_t expected[] = {
+      0xb8, 0x08, 0x00, 0x00, 0x00,
+      0xb8, 0xf8, 0xff, 0xff, 0xff,
+      0x8b, 0x50, 0x10,
       0x0f, 0xb6, 0x10,
       0x0f, 0xbe, 0x10,
       0x4c, 0x63, 0x18,
@@ -739,6 +745,7 @@ static void expect_reject(const char *body, const char *needle) {
 }
 
 static void test_rejections(void) {
+  expect_reject("\tmovl $08, %eax\n", "invalid immediate");
   expect_reject("\tnop\n\tbogus %eax\n", "unsupported instruction");
   expect_reject("\tmovq %eax, %rbx\n", "width mismatch");
   expect_reject("\tmovq %foo, %rax\n", "invalid register");

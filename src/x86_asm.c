@@ -201,6 +201,8 @@ static int parse_integer(const char *text, ParsedInt *out) {
   } else if (s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) {
     base = 2;
     s += 2;
+  } else if (s[0] == '0') {
+    base = 8;
   }
   if (*s == '\0')
     return -1;
