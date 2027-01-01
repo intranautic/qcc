@@ -16,14 +16,17 @@ typedef enum {
   X86_SECTION_RODATA = 1,
   X86_SECTION_DATA = 2,
   X86_SECTION_BSS = 3,
-  X86_SECTION_COUNT = 4
+  X86_SECTION_TDATA = 4,
+  X86_SECTION_TBSS = 5,
+  X86_SECTION_COUNT = 6
 } X86Section;
 
 enum {
   X86_SECTION_FLAG_ALLOC = 1u << 0,
   X86_SECTION_FLAG_WRITE = 1u << 1,
   X86_SECTION_FLAG_EXEC = 1u << 2,
-  X86_SECTION_FLAG_CODE = 1u << 3
+  X86_SECTION_FLAG_CODE = 1u << 3,
+  X86_SECTION_FLAG_TLS = 1u << 4
 };
 typedef uint32_t X86SectionFlags;
 
@@ -34,7 +37,8 @@ typedef enum {
 
 typedef enum {
   X86_SYMBOL_DATA = 0,
-  X86_SYMBOL_FUNCTION = 1
+  X86_SYMBOL_FUNCTION = 1,
+  X86_SYMBOL_TLS = 2
 } X86SymbolKind;
 
 typedef uint32_t X86SymbolId;
@@ -43,7 +47,8 @@ typedef uint32_t X86SymbolId;
 typedef enum {
   X86_RELOC_ABS64 = 0,
   X86_RELOC_PC32 = 1,
-  X86_RELOC_PLT32 = 2
+  X86_RELOC_PLT32 = 2,
+  X86_RELOC_TPOFF32 = 3
 } X86RelocKind;
 
 /*
@@ -54,14 +59,16 @@ typedef enum {
  * from x86_object_error() and further mutating calls and writes fail without
  * touching the recorded message. Invalid input is never written to disk.
  *
- * Section names are fixed: .text, .rodata, .data, .bss. Default flags are
- * ALLOC|EXEC|CODE, ALLOC, ALLOC|WRITE, and ALLOC|WRITE respectively. Default
- * alignment is 1. x86_object_section_align() pads the current section end with
- * zero bytes up to the requested alignment and raises the section alignment to
- * at least that value; alignment must be a power of two in [1, 8192].
+ * Section names are fixed: .text, .rodata, .data, .bss, .tdata, .tbss.
+ * Default flags are ALLOC|EXEC|CODE, ALLOC, ALLOC|WRITE, ALLOC|WRITE,
+ * ALLOC|WRITE|TLS, and ALLOC|WRITE|TLS respectively. Default alignment is 1.
+ * x86_object_section_align() pads the current section end with zero bytes up
+ * to the requested alignment and raises the section alignment to at least that
+ * value; alignment must be a power of two in [1, 8192].
  *
- * Reserved bytes and alignment padding are zero. Appending to .bss is allowed
- * only when every appended byte is zero; .bss occupies no file bytes.
+ * Reserved bytes and alignment padding are zero. Appending to .bss or .tbss is
+ * allowed only when every appended byte is zero; those sections occupy no file
+ * bytes. TLS sections and symbols are ELF-only; COFF rejects them.
  *
  * x86_object_new() returns NULL for an unsupported format or allocation
  * failure. x86_object_error(NULL) returns a static diagnostic string.
@@ -90,17 +97,29 @@ int x86_object_add_symbol(X86Object *obj, const char *name,
                           X86SymbolId *out_id);
 int x86_object_add_undefined(X86Object *obj, const char *name,
                              X86SymbolId *out_id);
+/* Adds an undefined global ELF STT_TLS symbol; rejected for COFF. */
+int x86_object_add_undefined_tls(X86Object *obj, const char *name,
+                                 X86SymbolId *out_id);
 
 /*
- * A relocation occupies an existing 8-byte (ABS64) or 4-byte (PC32/PLT32)
- * field at section+offset. The writer owns those field bytes: ELF zero-fills
- * them and stores addend explicitly in .rela.*; COFF stores the addend in the
- * field. For ELF the relocation results are S+A, S+A-P, and L+A-P (PLT32)
- * where P is the field address. For COFF ABS64 the result is S+A and the field
- * holds A; PC32 computes S+field-(P+4), so the field holds A+4 (a call whose
- * target is the next instruction uses A = -4 and therefore field 0). COFF
- * rejects PLT32 and rejects PC32 addends outside [INT32_MIN-4, INT32_MAX-4].
- * Overlapping relocation fields and relocations in .bss are rejected.
+ * Finds a defined symbol by exact name. Returns 0 and stores its id when
+ * found, 1 when no defined symbol has that name, and -1 on invalid arguments.
+ */
+int x86_object_find_symbol(const X86Object *obj, const char *name,
+                           X86SymbolId *out_id);
+
+/*
+ * A relocation occupies an existing 8-byte (ABS64) or 4-byte (PC32/PLT32/
+ * TPOFF32) field at section+offset. The writer owns those field bytes: ELF
+ * zero-fills them and stores addend explicitly in .rela.*; COFF stores the
+ * addend in the field. For ELF the relocation results are S+A, S+A-P, L+A-P
+ * (PLT32), and S+A-TLS_TP (TPOFF32) where P is the field address. For COFF
+ * ABS64 the result is S+A and the field holds A; PC32 computes
+ * S+field-(P+4), so the field holds A+4 (a call whose target is the next
+ * instruction uses A = -4 and therefore field 0). COFF rejects PLT32 and
+ * TPOFF32, section relocations targeting TLS sections, and PC32 addends
+ * outside [INT32_MIN-4, INT32_MAX-4].
+ * Overlapping relocation fields and relocations in .bss or .tbss are rejected.
  */
 int x86_object_add_reloc(X86Object *obj, X86Section section, uint64_t offset,
                          X86RelocKind kind, X86SymbolId target, int64_t addend);

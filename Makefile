@@ -28,7 +28,7 @@ UNIT_PROBES := build/test_config build/test_error \
 	build/test_opt_inline build/test_ast build/test_lexer build/test_literal build/test_logger build/test_parser \
 	build/test_semantics build/test_source build/test_symbol build/test_token \
 	build/test_x86_abi build/test_x86_object build/test_x86_encode \
-	build/test_x86_lower
+	build/test_x86_lower build/test_x86_asm
 PROBES := build/pp_dump $(UNIT_PROBES)
 COMMON := -D_DEFAULT_SOURCE -Iinclude -std=c99 -MMD -MP
 TEST_LDLIBS ?= -latomic -pthread

@@ -53,9 +53,10 @@ driver.
 ```
 
 `-S` (assembly text) is rejected because the native backend emits object files
-directly; use `-c`. Variadic `va_*` lowering, TLS objects, inline-asm helpers
-and unsigned floating-point comparison are not yet supported by the native
-backend.
+directly; use `-c`. Variadic `va_*` lowering and GNU extended inline-asm
+helpers are supported by the native backend. Thread-local objects use the
+local-exec model on ELF64 only; TLS on COFF64 targets and unsigned
+floating-point comparison are not yet supported.
 
 Use `-v` to trace external commands and `-save-temps` or `--keep-temps`
 to retain intermediates in the reported temporary directories. Both

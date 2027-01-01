@@ -942,6 +942,182 @@ static void test_relocations(void) {
   }
 }
 
+static void test_tls_addressing(void) {
+  const uint8_t want_lea[] = {
+      0x64, 0x4C, 0x8B, 0x14, 0x25, 0x00, 0x00, 0x00, 0x00, /* mov r10, fs:0 */
+      0x4D, 0x8D, 0x94, 0x24, 0x00, 0x00, 0x00, 0x00, /* lea r10, [r12+sym@tpoff] */
+      0x4D, 0x8D, 0x8C, 0x24, 0x00, 0x00, 0x00, 0x00 /* lea r9, [r12+sym2@tpoff+16] */
+  };
+  X86Encoder *enc = x86_encoder_new();
+  const X86Reloc *r;
+  X86Op fs_op;
+  X86Op bad_seg;
+  assert(enc != NULL);
+  EXPECT_INST("mov rax, fs:[0]",
+              x86_inst2(X86_MOV, x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                        x86_fs_base(X86_WIDTH_64, 0)),
+              0x64, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_MOV,
+                            .dst = x86_reg(X86_REG_R10, X86_WIDTH_64),
+                            .src = x86_fs_base(X86_WIDTH_64, 0)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_LEA,
+                            .dst = x86_reg(X86_REG_R10, X86_WIDTH_64),
+                            .src = x86_tpoff_sym(X86_WIDTH_64, X86_REG_R12,
+                                                 "sym", 0)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_LEA,
+                            .dst = x86_reg(X86_REG_R9, X86_WIDTH_64),
+                            .src = x86_tpoff_sym(X86_WIDTH_64, X86_REG_R12,
+                                                 "sym2", 16)}) == 0);
+  assert(x86_encoder_finish(enc) == 0);
+  check_bytes("fs base and tpoff lea bytes", x86_encoder_code(enc),
+              x86_encoder_code_size(enc), want_lea, sizeof want_lea);
+  assert(x86_encoder_reloc_count(enc) == 2);
+  r = x86_encoder_reloc(enc, 0);
+  assert(r != NULL && r->kind == X86_RELOC_TPOFFSET32 && r->offset == 13 &&
+         r->addend == 0 && strcmp(r->symbol, "sym") == 0);
+  r = x86_encoder_reloc(enc, 1);
+  assert(r != NULL && r->kind == X86_RELOC_TPOFFSET32 && r->offset == 21 &&
+         r->addend == 16 && strcmp(r->symbol, "sym2") == 0);
+  x86_encoder_free(enc);
+
+  /* FS override across widths and base-relative addressing. */
+  fs_op = x86_mem_base(X86_WIDTH_64, X86_REG_RBX, 8);
+  fs_op.u.mem.seg = X86_SEG_FS;
+  EXPECT_INST("mov rax, fs:[rbx+8]",
+              x86_inst2(X86_MOV, x86_reg(X86_REG_RAX, X86_WIDTH_64), fs_op),
+              0x64, 0x48, 0x8B, 0x43, 0x08);
+  fs_op = x86_mem_base(X86_WIDTH_16, X86_REG_RBX, 0);
+  fs_op.u.mem.seg = X86_SEG_FS;
+  EXPECT_INST("mov ax, fs:[rbx]",
+              x86_inst2(X86_MOV, x86_reg(X86_REG_RAX, X86_WIDTH_16), fs_op),
+              0x64, 0x66, 0x8B, 0x03);
+  EXPECT_INST("mov eax, fs:[0x10]",
+              x86_inst2(X86_MOV, x86_reg(X86_REG_RAX, X86_WIDTH_32),
+                        x86_fs_base(X86_WIDTH_32, 0x10)),
+              0x64, 0x8B, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00);
+  EXPECT_INST("mov byte fs:[0x10], al",
+              x86_inst2(X86_MOV, x86_fs_base(X86_WIDTH_8, 0x10),
+                        x86_reg(X86_REG_RAX, X86_WIDTH_8)),
+              0x64, 0x88, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00);
+  fs_op = x86_mem_base(X86_WIDTH_64, X86_REG_RBX, 8);
+  fs_op.u.mem.seg = X86_SEG_FS;
+  EXPECT_INST("push qword fs:[rbx+8]",
+              x86_inst1(X86_PUSH, fs_op), 0x64, 0xFF, 0x73, 0x08);
+
+  /* TPOFF disp32 in every base form and both load/store directions. */
+  enc = x86_encoder_new();
+  assert(enc != NULL);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_LEA,
+                            .dst = x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                            .src = x86_tpoff_sym(X86_WIDTH_64, X86_REG_RBP,
+                                                 "sym", 0)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_LEA,
+                            .dst = x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                            .src = x86_tpoff_sym(X86_WIDTH_64, X86_REG_RSP,
+                                                 "sym", 0)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_LEA,
+                            .dst = x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                            .src = x86_tpoff_sym(X86_WIDTH_64, X86_REG_R13,
+                                                 "sym", 0)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_MOV,
+                            .dst = x86_reg(X86_REG_RCX, X86_WIDTH_64),
+                            .src = x86_tpoff_sym(X86_WIDTH_64, X86_REG_RBX,
+                                                 "sym", 0)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_MOV,
+                            .dst = x86_tpoff_sym(X86_WIDTH_64, X86_REG_RCX,
+                                                 "sym", 0),
+                            .src = x86_reg(X86_REG_RDX, X86_WIDTH_64)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_LEA,
+                            .dst = x86_reg(X86_REG_RAX, X86_WIDTH_32),
+                            .src = x86_tpoff_sym(X86_WIDTH_32, X86_REG_R12,
+                                                 "sym", 0)}) == 0);
+  assert(x86_encoder_finish(enc) == 0);
+  {
+    const uint8_t want_forms[] = {
+        0x48, 0x8D, 0x85, 0x00, 0x00, 0x00, 0x00, /* lea rax, [rbp+tpoff] */
+        0x48, 0x8D, 0x84, 0x24, 0x00, 0x00, 0x00, 0x00, /* rsp */
+        0x49, 0x8D, 0x85, 0x00, 0x00, 0x00, 0x00, /* r13 */
+        0x48, 0x8B, 0x8B, 0x00, 0x00, 0x00, 0x00, /* mov rcx, [rbx+tpoff] */
+        0x48, 0x89, 0x91, 0x00, 0x00, 0x00, 0x00, /* mov [rcx+tpoff], rdx */
+        0x41, 0x8D, 0x84, 0x24, 0x00, 0x00, 0x00, 0x00 /* lea eax, r12 */
+    };
+    static const size_t want_offsets[] = {3, 11, 18, 25, 32, 40};
+    size_t i;
+    check_bytes("tpoff base forms", x86_encoder_code(enc),
+                x86_encoder_code_size(enc), want_forms, sizeof want_forms);
+    assert(x86_encoder_reloc_count(enc) == 6);
+    for (i = 0; i < 6; i++) {
+      r = x86_encoder_reloc(enc, i);
+      assert(r != NULL && r->kind == X86_RELOC_TPOFFSET32 &&
+             r->offset == want_offsets[i] && r->addend == 0 &&
+             strcmp(r->symbol, "sym") == 0);
+    }
+  }
+  x86_encoder_free(enc);
+
+  /* disp32 reloc with trailing imm32: the TPOFF addend is the user's
+   * addend, with no instruction-length adjustment. */
+  enc = x86_encoder_new();
+  assert(enc != NULL);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_MOV,
+                            .dst = x86_tpoff_sym(X86_WIDTH_32, X86_REG_RAX,
+                                                 "sym", 0),
+                            .src = x86_uimm(7)}) == 0);
+  assert(x86_emit(enc, &(X86Inst){
+                            .op = X86_MOV,
+                            .dst = x86_tpoff_sym(X86_WIDTH_64, X86_REG_RBX,
+                                                 "sym2", -8),
+                            .src = x86_imm(-1)}) == 0);
+  assert(x86_encoder_finish(enc) == 0);
+  {
+    const uint8_t want_imm[] = {
+        0xC7, 0x80, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00,
+        0x00, /* mov dword [rax+sym@tpoff], 7 */
+        0x48, 0xC7, 0x83, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF,
+        0xFF, 0xFF /* mov qword [rbx+sym2@tpoff-8], -1 */
+    };
+    check_bytes("tpoff with trailing imm32", x86_encoder_code(enc),
+                x86_encoder_code_size(enc), want_imm, sizeof want_imm);
+    assert(x86_encoder_reloc_count(enc) == 2);
+    r = x86_encoder_reloc(enc, 0);
+    assert(r != NULL && r->kind == X86_RELOC_TPOFFSET32 && r->offset == 2 &&
+           r->addend == 0 && strcmp(r->symbol, "sym") == 0);
+    r = x86_encoder_reloc(enc, 1);
+    assert(r != NULL && r->kind == X86_RELOC_TPOFFSET32 && r->offset == 13 &&
+           r->addend == -8 && strcmp(r->symbol, "sym2") == 0);
+  }
+  x86_encoder_free(enc);
+
+  /* TLS operand error paths must fail closed. */
+  bad_seg = x86_fs_base(X86_WIDTH_64, 0);
+  bad_seg.u.mem.seg = (X86Seg)2;
+  expect_fail("unsupported segment override",
+              x86_inst2(X86_MOV, x86_reg(X86_REG_RAX, X86_WIDTH_64), bad_seg));
+  expect_fail("tpoff none base",
+              x86_inst2(X86_LEA, x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                        x86_tpoff_sym(X86_WIDTH_64, X86_REG_NONE, "sym", 0)));
+  expect_fail("tpoff xmm base",
+              x86_inst2(X86_LEA, x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                        x86_tpoff_sym(X86_WIDTH_64, X86_REG_XMM3, "sym", 0)));
+  expect_fail("tpoff empty name",
+              x86_inst2(X86_LEA, x86_reg(X86_REG_RAX, X86_WIDTH_64),
+                        x86_tpoff_sym(X86_WIDTH_64, X86_REG_RAX, "", 0)));
+  expect_fail("mov tpoff mem, mem",
+              x86_inst2(X86_MOV,
+                        x86_tpoff_sym(X86_WIDTH_64, X86_REG_RAX, "sym", 0),
+                        x86_mem_base(X86_WIDTH_64, X86_REG_RBX, 0)));
+}
+
 static void test_fences_and_timestamps(void) {
   EXPECT_INST("lfence", x86_inst0(X86_LFENCE), 0x0F, 0xAE, 0xE8);
   EXPECT_INST("mfence", x86_inst0(X86_MFENCE), 0x0F, 0xAE, 0xF0);
@@ -1099,6 +1275,7 @@ int main(void) {
   test_fences_and_timestamps();
   test_setcc_and_labels();
   test_relocations();
+  test_tls_addressing();
   test_errors();
   printf("x86 encoder tests passed\n");
   return 0;

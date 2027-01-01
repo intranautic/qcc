@@ -10,6 +10,7 @@
 #include "qcc/alloc.h"
 #include "qcc/x86.h"
 #include "qcc/x86_abi.h"
+#include "qcc/x86_asm.h"
 
 static char lower_error_text[512];
 
@@ -365,9 +366,10 @@ static int emit_data(Lower *low, const IrData *data) {
     lower_set_error("data object has an empty name");
     return -1;
   }
-  if (data->thread_local) {
-    lower_set_error("data '%s': thread-local storage is not supported",
-                    data->name);
+  if (data->thread_local && low->format != X86_OBJECT_ELF64) {
+    lower_set_error(
+        "data '%s': thread-local storage is not supported for COFF64 targets",
+        data->name);
     return -1;
   }
   has_patches = data->patches != NULL;
@@ -384,7 +386,10 @@ static int emit_data(Lower *low, const IrData *data) {
     }
     len = (size_t)data->width;
     all_zero = (data->init == 0);
-    section = all_zero ? X86_SECTION_BSS : X86_SECTION_DATA;
+    if (data->thread_local)
+      section = all_zero ? X86_SECTION_TBSS : X86_SECTION_TDATA;
+    else
+      section = all_zero ? X86_SECTION_BSS : X86_SECTION_DATA;
     align = data->align > 0 ? (uint64_t)data->align : (uint64_t)data->width;
   } else {
     size_t i;
@@ -400,11 +405,14 @@ static int emit_data(Lower *low, const IrData *data) {
       }
     }
     if (has_patches)
-      section = X86_SECTION_DATA;
+      section = data->thread_local ? X86_SECTION_TDATA : X86_SECTION_DATA;
     else if (all_zero)
-      section = X86_SECTION_BSS;
+      section = data->thread_local ? X86_SECTION_TBSS : X86_SECTION_BSS;
     else
-      section = X86_SECTION_RODATA;
+      section = data->thread_local
+                    ? X86_SECTION_TDATA
+                    : (data->is_blob ? X86_SECTION_DATA
+                                     : X86_SECTION_RODATA);
     align = data->align > 0 ? (uint64_t)data->align : 1;
   }
   for (patch = data->patches; patch; patch = patch->next) {
@@ -424,7 +432,7 @@ static int emit_data(Lower *low, const IrData *data) {
     return -1;
   offset = low->section_size[section];
 
-  if (section == X86_SECTION_BSS) {
+  if (section == X86_SECTION_BSS || section == X86_SECTION_TBSS) {
     if (section_reserve(low, section, (uint64_t)len) != 0)
       return -1;
   } else {
@@ -453,7 +461,8 @@ static int emit_data(Lower *low, const IrData *data) {
   }
   binding = data->exported ? X86_SYMBOL_GLOBAL : X86_SYMBOL_LOCAL;
   if (define_symbol(low, data->name, section, offset, (uint64_t)len,
-                    X86_SYMBOL_DATA, binding) != 0)
+                    data->thread_local ? X86_SYMBOL_TLS : X86_SYMBOL_DATA,
+                    binding) != 0)
     return -1;
   for (patch = data->patches; patch; patch = patch->next) {
     if (pending_add(low, section, offset + (uint64_t)patch->offset,
@@ -480,20 +489,28 @@ static int resolve_pending_relocs(Lower *low) {
   for (i = 0; i < low->npending; i++) {
     PendingReloc *reloc = &low->pending[i];
     LowerSymbol *sym = symtab_find(low, reloc->symbol);
-    X86SymbolId id;
+    X86SymbolId target;
 
-    if (!sym) {
-      if (x86_object_add_undefined(low->obj, reloc->symbol, &id) != 0)
+    if (sym) {
+      target = sym->id;
+    } else if (x86_object_find_symbol(low->obj, reloc->symbol, &target) == 0) {
+      /* Defined in this object, such as an inline-asm helper. */
+    } else {
+      int added = reloc->kind == X86_RELOC_TPOFF32
+                      ? x86_object_add_undefined_tls(low->obj, reloc->symbol,
+                                                     &target)
+                      : x86_object_add_undefined(low->obj, reloc->symbol,
+                                                 &target);
+      if (added != 0)
         return obj_error(low, "cannot define undefined symbol");
-      if (symtab_record(low, reloc->symbol, id) != 0) {
+      if (symtab_record(low, reloc->symbol, target) != 0) {
         lower_set_error("out of memory recording undefined symbol '%s'",
                         reloc->symbol);
         return -1;
       }
-      sym = &low->syms[low->nsyms - 1];
     }
     if (x86_object_add_reloc(low->obj, reloc->section, reloc->offset,
-                             reloc->kind, sym->id, reloc->addend) != 0)
+                             reloc->kind, target, reloc->addend) != 0)
       return obj_error(low, "cannot add relocation");
   }
   return 0;
@@ -600,6 +617,21 @@ static int local_offset_to_disp(FuncCtx *c, size_t local_offset,
   return 0;
 }
 
+static int emit_tls_address(FuncCtx *c, X86Reg reg, const char *name) {
+  X86Op dst = x86_reg(reg, X86_WIDTH_64);
+
+  if (!name || !*name)
+    return failf(c, "thread-local global has an empty symbol name");
+  if (c->low->format != X86_OBJECT_ELF64)
+    return failf(c, "thread-local global '%s' is not supported for COFF64 "
+                    "targets",
+                 name);
+  EMIT(c, x86_inst2(X86_MOV, dst, x86_fs_base(X86_WIDTH_64, 0)));
+  EMIT(c, x86_inst2(X86_LEA, dst,
+                    x86_tpoff_sym(X86_WIDTH_64, reg, name, 0)));
+  return 0;
+}
+
 static int load_gpr(FuncCtx *c, X86Reg reg, X86Width width, IrValue value) {
   X86Op dst = x86_reg(reg, width);
 
@@ -609,9 +641,12 @@ static int load_gpr(FuncCtx *c, X86Reg reg, X86Width width, IrValue value) {
     return failf(c, "expected a w value, got %s", type_name(value.type));
   if (width == X86_WIDTH_64 && !is_64bit_int_type(value.type))
     return failf(c, "expected an l/ptr value, got %s", type_name(value.type));
-  if (value.tls)
-    return failf(c, "thread-local global '%s' is not supported",
-                 value.global ? value.global : "<unnamed>");
+  if (value.tls) {
+    if (width != X86_WIDTH_64)
+      return failf(c, "thread-local global address cannot be loaded as a w "
+                      "value");
+    return emit_tls_address(c, reg, value.global);
+  }
   if (value.temp) {
     X86Op mem;
     if (temp_op(c, value.temp, width, &mem) != 0)
@@ -641,8 +676,7 @@ static int load_bits64(FuncCtx *c, X86Reg reg, IrValue value) {
   X86Op mem;
 
   if (value.tls)
-    return failf(c, "thread-local global '%s' is not supported",
-                 value.global ? value.global : "<unnamed>");
+    return emit_tls_address(c, reg, value.global);
   if (value.temp) {
     if (temp_op(c, value.temp, X86_WIDTH_64, &mem) != 0)
       return -1;
@@ -2395,7 +2429,14 @@ static int lower_function(Lower *low, const IrFunction *fn) {
       else if (rel->kind == X86_RELOC_PCREL32)
         kind = low->format == X86_OBJECT_ELF64 ? X86_RELOC_PLT32
                                                : X86_RELOC_PC32;
-      else {
+      else if (rel->kind == X86_RELOC_TPOFFSET32) {
+        if (low->format != X86_OBJECT_ELF64) {
+          lower_set_error("thread-local storage is not supported for COFF64 "
+                          "targets");
+          goto done;
+        }
+        kind = X86_RELOC_TPOFF32;
+      } else {
         lower_set_error("internal error: unsupported encoder relocation kind");
         goto done;
       }
@@ -2451,10 +2492,6 @@ X86Object *x86_lower_module(const IrModule *module, const Target *target,
   }
   if (target_abi_config(target, &low.abi, &low.format) != 0)
     goto fail;
-  if (module->asm_first) {
-    lower_set_error("inline assembly helpers are not supported");
-    goto fail;
-  }
   low.module = module;
   low.target = target;
   low.obj = x86_object_new(low.format);
@@ -2468,6 +2505,15 @@ X86Object *x86_lower_module(const IrModule *module, const Target *target,
   for (fn = module->first; fn; fn = ir_func_successor(fn)) {
     if (lower_function(&low, fn) != 0)
       goto fail;
+  }
+  if (module->asm_first) {
+    const char *asm_err = NULL;
+    if (x86_assemble_helpers_at(low.obj, module,
+                                low.section_size[X86_SECTION_TEXT], NULL,
+                                &asm_err) != 0) {
+      lower_set_error("%s", asm_err ? asm_err : "inline assembly failed");
+      goto fail;
+    }
   }
   if (resolve_pending_relocs(&low) != 0)
     goto fail;

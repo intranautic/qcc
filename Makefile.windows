@@ -14,7 +14,7 @@ WIN_LIB_OBJECTS := $(filter-out $(WIN_OBJDIR)/main.o,$(WIN_OBJECTS))
 WIN_UNIT_NAMES  := test_config test_hashmap test_ir_pool test_llir \
 	test_opt_cse test_opt_licm test_opt_strength test_opt_inline \
 	test_lexer test_literal test_symbol test_token \
-	test_x86_abi test_x86_object test_x86_encode test_x86_lower
+	test_x86_abi test_x86_object test_x86_encode test_x86_lower test_x86_asm
 WIN_UNIT_PROBES := $(addprefix build/win/,$(addsuffix .exe,$(WIN_UNIT_NAMES)))
 WIN_HOME        := $(if $(USERPROFILE),$(USERPROFILE),$(HOMEDRIVE)$(HOMEPATH))
 PREFIX          ?= $(WIN_HOME)\.local

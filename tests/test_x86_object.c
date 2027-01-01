@@ -367,7 +367,7 @@ static void verify_elf(const uint8_t *buf, size_t size) {
   shnum = rd16(buf + 60);
   shstrndx = rd16(buf + 62);
   shoff = rd64(buf + 40);
-  CHECK(shnum == 11);
+  CHECK(shnum == 13);
   CHECK(shstrndx < shnum);
   CHECK(shoff % 8 == 0);
   CHECK(shoff <= size && (uint64_t)shnum * 64 <= size - (size_t)shoff);
@@ -894,7 +894,7 @@ static void test_custom_flags(void) {
     ElfShdr sh[16];
     uint32_t i;
     int idx;
-    CHECK(shnum == 8 && shnum <= 16);
+    CHECK(shnum == 10 && shnum <= 16);
     CHECK(shoff <= size && (uint64_t)shnum * 64 <= size - (size_t)shoff);
     for (i = 0; i < shnum; i++) {
       const uint8_t *p = data + (size_t)shoff + (size_t)i * 64;
@@ -942,6 +942,212 @@ static void test_custom_flags(void) {
   free(data);
   x86_object_free(obj);
   remove(path);
+}
+
+static void test_elf_tls(void) {
+  char path[512];
+  static const uint8_t tdata_bytes[16] = {7, 0, 0, 0, 1, 0, 0, 0,
+                                          0, 0, 0, 0, 0, 0, 0, 0};
+  static const uint8_t text_bytes[16] = {0};
+  static const uint8_t data_bytes[8] = {0};
+  X86Object *obj;
+  X86SymbolId tls_global, tls_local, tls_zero, ext_tls, data_sym;
+  uint8_t *buf;
+  size_t size;
+  uint16_t shnum, shstrndx;
+  uint64_t shoff;
+  ElfShdr sh[32];
+  ElfSymRaw syms[32];
+  const uint8_t *strtab;
+  size_t nsyms;
+  int itext, idata, itdata, itbss, irtext, irtdata, isym, istr, ishstr;
+  int tls_global_sym, tls_local_sym, tls_zero_sym, ext_tls_sym, data_sym_idx;
+  uint64_t off;
+  uint32_t sym_index, type;
+  int64_t addend;
+  uint32_t i;
+
+  temp_path(path, sizeof path, "tls.o");
+  remove(path);
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(obj != NULL);
+  CHECK(x86_object_section_set_flags(
+            obj, X86_SECTION_TDATA,
+            X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE |
+                X86_SECTION_FLAG_TLS) == 0);
+  CHECK(x86_object_section_align(obj, X86_SECTION_TDATA, 8) == 0);
+  CHECK(x86_object_section_append(obj, X86_SECTION_TDATA, tdata_bytes,
+                                  sizeof tdata_bytes) == 0);
+  CHECK(x86_object_section_align(obj, X86_SECTION_TBSS, 16) == 0);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TBSS, 8) == 0);
+  CHECK(x86_object_section_append(obj, X86_SECTION_TEXT, text_bytes,
+                                  sizeof text_bytes) == 0);
+  CHECK(x86_object_section_append(obj, X86_SECTION_DATA, data_bytes,
+                                  sizeof data_bytes) == 0);
+  CHECK(x86_object_add_symbol(obj, "tls_global", X86_SECTION_TDATA, 0, 4,
+                              X86_SYMBOL_TLS, X86_SYMBOL_GLOBAL,
+                              &tls_global) == 0);
+  CHECK(x86_object_add_symbol(obj, "tls_local", X86_SECTION_TDATA, 4, 4,
+                              X86_SYMBOL_TLS, X86_SYMBOL_LOCAL,
+                              &tls_local) == 0);
+  CHECK(x86_object_add_symbol(obj, "tls_zero", X86_SECTION_TBSS, 0, 8,
+                              X86_SYMBOL_TLS, X86_SYMBOL_GLOBAL,
+                              &tls_zero) == 0);
+  CHECK(x86_object_add_undefined_tls(obj, "ext_tls", &ext_tls) == 0);
+  CHECK(x86_object_add_symbol(obj, "data_sym", X86_SECTION_DATA, 0, 8,
+                              X86_SYMBOL_DATA, X86_SYMBOL_GLOBAL,
+                              &data_sym) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TEXT, 0, X86_RELOC_TPOFF32,
+                             tls_global, 0) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TEXT, 4, X86_RELOC_TPOFF32,
+                             tls_local, 0) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TEXT, 8, X86_RELOC_TPOFF32,
+                             tls_zero, 0) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TEXT, 12, X86_RELOC_TPOFF32,
+                             ext_tls, 0) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TDATA, 8, X86_RELOC_ABS64,
+                             data_sym, 4) == 0);
+  CHECK(x86_object_write(obj, path) == 0);
+  x86_object_free(obj);
+
+  buf = read_file(path, &size);
+  CHECK(size >= 64);
+  shnum = rd16(buf + 60);
+  shstrndx = rd16(buf + 62);
+  shoff = rd64(buf + 40);
+  CHECK(shnum == 12 && shnum <= 32);
+  CHECK(shoff <= size && (uint64_t)shnum * 64 <= size - (size_t)shoff);
+  for (i = 0; i < shnum; i++) {
+    const uint8_t *p = buf + (size_t)shoff + (size_t)i * 64;
+    sh[i].name = rd32(p);
+    sh[i].type = rd32(p + 4);
+    sh[i].flags = rd64(p + 8);
+    sh[i].offset = rd64(p + 24);
+    sh[i].size = rd64(p + 32);
+    sh[i].link = rd32(p + 40);
+    sh[i].info = rd32(p + 44);
+    sh[i].addralign = rd64(p + 48);
+    sh[i].entsize = rd64(p + 56);
+  }
+  itext = elf_find_section(buf, size, sh, shnum, shstrndx, ".text");
+  idata = elf_find_section(buf, size, sh, shnum, shstrndx, ".data");
+  itdata = elf_find_section(buf, size, sh, shnum, shstrndx, ".tdata");
+  itbss = elf_find_section(buf, size, sh, shnum, shstrndx, ".tbss");
+  irtext = elf_find_section(buf, size, sh, shnum, shstrndx, ".rela.text");
+  irtdata = elf_find_section(buf, size, sh, shnum, shstrndx, ".rela.tdata");
+  isym = elf_find_section(buf, size, sh, shnum, shstrndx, ".symtab");
+  istr = elf_find_section(buf, size, sh, shnum, shstrndx, ".strtab");
+  ishstr = elf_find_section(buf, size, sh, shnum, shstrndx, ".shstrtab");
+  CHECK(itext > 0 && idata > 0 && itdata > 0 && itbss > 0);
+  CHECK(irtext > 0 && irtdata > 0);
+  CHECK(isym > 0 && istr > 0 && ishstr == (int)shstrndx);
+
+  CHECK(sh[itdata].type == 1 && sh[itdata].flags == 0x403);
+  CHECK(sh[itdata].addralign == 8 && sh[itdata].size == 16);
+  CHECK(memcmp(buf + (size_t)sh[itdata].offset, tdata_bytes, 16) == 0);
+  CHECK(sh[itbss].type == 8 && sh[itbss].flags == 0x403);
+  CHECK(sh[itbss].addralign == 16 && sh[itbss].size == 8);
+  CHECK(sh[irtext].type == 4 && sh[irtext].flags == 0x40);
+  CHECK(sh[irtext].info == (uint32_t)itext &&
+        sh[irtext].size == 4u * 24u && sh[irtext].entsize == 24);
+  CHECK(sh[irtdata].type == 4 && sh[irtdata].info == (uint32_t)itdata &&
+        sh[irtdata].size == 24 && sh[irtdata].entsize == 24);
+  CHECK(sh[irtext].link == (uint32_t)isym);
+  CHECK(sh[irtdata].link == (uint32_t)isym);
+
+  strtab = buf + (size_t)sh[istr].offset;
+  nsyms = (size_t)(sh[isym].size / 24);
+  CHECK(nsyms > 0 && nsyms <= 32);
+  for (i = 0; i < (uint32_t)nsyms; i++) {
+    const uint8_t *p = buf + (size_t)sh[isym].offset + (size_t)i * 24;
+    syms[i].name_off = rd32(p);
+    syms[i].info = p[4];
+    syms[i].other = p[5];
+    syms[i].shndx = rd16(p + 6);
+    syms[i].value = rd64(p + 8);
+    syms[i].size = rd64(p + 16);
+  }
+  tls_global_sym = check_elf_symbol(syms, nsyms, strtab, "tls_global", 1, 6,
+                                    (uint16_t)itdata, 0, 4);
+  tls_local_sym = check_elf_symbol(syms, nsyms, strtab, "tls_local", 0, 6,
+                                   (uint16_t)itdata, 4, 4);
+  tls_zero_sym = check_elf_symbol(syms, nsyms, strtab, "tls_zero", 1, 6,
+                                  (uint16_t)itbss, 0, 8);
+  ext_tls_sym = check_elf_symbol(syms, nsyms, strtab, "ext_tls", 1, 6, 0, 0,
+                                 0);
+  data_sym_idx = check_elf_symbol(syms, nsyms, strtab, "data_sym", 1, 1,
+                                  (uint16_t)idata, 0, 8);
+  CHECK(ext_tls_sym > 0 && data_sym_idx > 0);
+
+  read_elf_rela(buf + (size_t)sh[irtext].offset, 0, &off, &sym_index, &type,
+                &addend);
+  CHECK(off == 0 && type == 23 && (int)sym_index == tls_global_sym &&
+        addend == 0);
+  read_elf_rela(buf + (size_t)sh[irtext].offset, 1, &off, &sym_index, &type,
+                &addend);
+  CHECK(off == 4 && type == 23 && (int)sym_index == tls_local_sym &&
+        addend == 0);
+  read_elf_rela(buf + (size_t)sh[irtext].offset, 2, &off, &sym_index, &type,
+                &addend);
+  CHECK(off == 8 && type == 23 && (int)sym_index == tls_zero_sym &&
+        addend == 0);
+  read_elf_rela(buf + (size_t)sh[irtext].offset, 3, &off, &sym_index, &type,
+                &addend);
+  CHECK(off == 12 && type == 23 && (int)sym_index == ext_tls_sym &&
+        addend == 0);
+  read_elf_rela(buf + (size_t)sh[irtdata].offset, 0, &off, &sym_index, &type,
+                &addend);
+  CHECK(off == 8 && type == 1 && (int)sym_index == data_sym_idx &&
+        addend == 4);
+
+  free(buf);
+  remove(path);
+}
+
+static void test_find_symbol(void) {
+  X86Object *obj;
+  X86SymbolId global_id;
+  X86SymbolId local_id;
+  X86SymbolId id;
+  X86SymbolId found;
+
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(obj != NULL);
+  CHECK(x86_object_section_append(obj, X86_SECTION_TEXT, "\xC3", 1) == 0);
+  CHECK(x86_object_add_symbol(obj, "defined_global", X86_SECTION_TEXT, 0, 1,
+                              X86_SYMBOL_FUNCTION, X86_SYMBOL_GLOBAL,
+                              &global_id) == 0);
+  CHECK(x86_object_add_symbol(obj, "defined_local", X86_SECTION_TEXT, 0, 0,
+                              X86_SYMBOL_FUNCTION, X86_SYMBOL_LOCAL,
+                              &local_id) == 0);
+  CHECK(x86_object_add_undefined(obj, "undefined_ext", &id) == 0);
+  CHECK(x86_object_add_undefined_tls(obj, "undefined_tls", &id) == 0);
+  /* Defined symbols match regardless of binding; the first defined symbol
+   * with the given name wins. */
+  CHECK(x86_object_find_symbol(obj, "defined_global", &found) == 0);
+  CHECK(found == global_id);
+  CHECK(x86_object_find_symbol(obj, "defined_local", &found) == 0);
+  CHECK(found == local_id);
+  CHECK(x86_object_add_symbol(obj, "defined_global", X86_SECTION_TEXT, 0, 0,
+                              X86_SYMBOL_FUNCTION, X86_SYMBOL_LOCAL,
+                              &id) == 0);
+  CHECK(x86_object_find_symbol(obj, "defined_global", &found) == 0);
+  CHECK(found == global_id);
+  /* Undefined symbols are not defined, so they never match. */
+  CHECK(x86_object_find_symbol(obj, "undefined_ext", &found) == 1);
+  CHECK(x86_object_find_symbol(obj, "undefined_tls", &found) == 1);
+  CHECK(x86_object_find_symbol(obj, "no_such_symbol", &found) == 1);
+  CHECK(x86_object_find_symbol(NULL, "defined_global", &found) == -1);
+  CHECK(x86_object_find_symbol(obj, NULL, &found) == -1);
+  CHECK(x86_object_find_symbol(obj, "", &found) == -1);
+  CHECK(x86_object_find_symbol(obj, "defined_global", NULL) == -1);
+  /* Defined TLS symbols are found like any other defined symbol. */
+  CHECK(x86_object_add_symbol(obj, "tls_var", X86_SECTION_TDATA, 0, 0,
+                              X86_SYMBOL_TLS, X86_SYMBOL_GLOBAL,
+                              &id) == 0);
+  CHECK(x86_object_find_symbol(obj, "tls_var", &found) == 0);
+  CHECK(found == id);
+  x86_object_free(obj);
 }
 
 static void test_rejections(void) {
@@ -1033,7 +1239,7 @@ static void test_rejections(void) {
   x86_object_free(obj);
   obj = x86_object_new(X86_OBJECT_ELF64);
   CHECK(x86_object_add_symbol(obj, "bad", X86_SECTION_TEXT, 0, 0,
-                              (X86SymbolKind)2, X86_SYMBOL_LOCAL, &id) == -1);
+                              (X86SymbolKind)3, X86_SYMBOL_LOCAL, &id) == -1);
   CHECK_ERROR_CONTAINS(obj, "kind");
   x86_object_free(obj);
   obj = x86_object_new(X86_OBJECT_ELF64);
@@ -1071,6 +1277,105 @@ static void test_rejections(void) {
   CHECK(x86_object_add_reloc(obj, X86_SECTION_BSS, 0, X86_RELOC_ABS64, id,
                              0) == -1);
   CHECK_ERROR_CONTAINS(obj, ".bss");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TBSS, 8) == 0);
+  CHECK(x86_object_add_undefined_tls(obj, "ext_tls", &id) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TBSS, 0, X86_RELOC_TPOFF32, id,
+                             0) == -1);
+  CHECK_ERROR_CONTAINS(obj, ".tbss");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_append(obj, X86_SECTION_TDATA, "abcd", 4) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_add_symbol(obj, "tls", X86_SECTION_TDATA, 0, 4,
+                              X86_SYMBOL_TLS, X86_SYMBOL_GLOBAL, &id) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_add_undefined_tls(obj, "tls", &id) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_add_symbol(obj, "tls", X86_SECTION_TEXT, 0, 4,
+                              X86_SYMBOL_TLS, X86_SYMBOL_GLOBAL, &id) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_add_symbol(obj, "plain", X86_SECTION_TDATA, 0, 0,
+                              X86_SYMBOL_DATA, X86_SYMBOL_GLOBAL,
+                              &id) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_section_set_flags(
+            obj, X86_SECTION_TEXT,
+            X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_EXEC |
+                X86_SECTION_FLAG_CODE | X86_SECTION_FLAG_TLS) == -1);
+  CHECK_ERROR_CONTAINS(obj, "flags");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_section_set_flags(obj, X86_SECTION_TDATA,
+                                     X86_SECTION_FLAG_ALLOC |
+                                         X86_SECTION_FLAG_WRITE) == -1);
+  CHECK_ERROR_CONTAINS(obj, "flags");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_section_set_flags(
+            obj, X86_SECTION_TBSS,
+            X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE |
+                X86_SECTION_FLAG_TLS | X86_SECTION_FLAG_EXEC) == -1);
+  CHECK_ERROR_CONTAINS(obj, "flags");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_ELF64);
+  CHECK(x86_object_section_append(obj, X86_SECTION_TBSS, "\x01", 1) == -1);
+  CHECK_ERROR_CONTAINS(obj, ".tbss");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TDATA, 4) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_align(obj, X86_SECTION_TBSS, 8) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_set_flags(
+            obj, X86_SECTION_TDATA,
+            X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE |
+                X86_SECTION_FLAG_TLS) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TEXT, 4) == 0);
+  CHECK(x86_object_add_undefined(obj, "ext", &id) == 0);
+  CHECK(x86_object_add_reloc(obj, X86_SECTION_TEXT, 0, X86_RELOC_TPOFF32, id,
+                             0) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TPOFF32");
+  x86_object_free(obj);
+
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TEXT, 8) == 0);
+  CHECK(x86_object_add_section_reloc(obj, X86_SECTION_TEXT, 0,
+                                     X86_RELOC_ABS64, X86_SECTION_TDATA,
+                                     0) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
+  x86_object_free(obj);
+  obj = x86_object_new(X86_OBJECT_COFF64);
+  CHECK(x86_object_section_reserve(obj, X86_SECTION_TEXT, 8) == 0);
+  CHECK(x86_object_add_section_reloc(obj, X86_SECTION_TEXT, 0,
+                                     X86_RELOC_ABS64, X86_SECTION_TBSS,
+                                     0) == -1);
+  CHECK_ERROR_CONTAINS(obj, "TLS");
   x86_object_free(obj);
 
   obj = x86_object_new(X86_OBJECT_ELF64);
@@ -1163,6 +1468,8 @@ int main(void) {
   test_elf();
   test_coff();
   test_custom_flags();
+  test_elf_tls();
+  test_find_symbol();
   test_rejections();
   puts("x86_object tests passed");
   return 0;

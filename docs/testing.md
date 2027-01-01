@@ -74,8 +74,9 @@ with status 2.
   (located helpers, caret rendering and pty color gating in `test_error`),
   semantics conversion annotations (`test_semantics`), LLIR mutation helpers,
   CFG/dominance, SSA verification and construction, optimizer/register
-  placement, and native x86-64 ABI/encoding/object/lowering
-  (`test_x86_abi`, `test_x86_encode`, `test_x86_object`, `test_x86_lower`).
+  placement, and native x86-64 ABI/encoding/object/lowering/inline-asm
+  assembly (`test_x86_abi`, `test_x86_encode`, `test_x86_object`,
+  `test_x86_lower`, `test_x86_asm`).
 * `tests/pp_dump.c` — preprocessing/classification probe used by focused
   frontend tests. It dumps one `line:column class spelling` line per token.
 * `tests/e2e/*.c` — end-to-end compile-and-run fixtures. `run_e2e.py`
@@ -104,9 +105,14 @@ with status 2.
   per-function single-assignment/defined-temp invariants, and verifies that
   x86-64 codegen fixtures lower to the expected LLIR operations.
 * `tests/test_x86_abi.c`, `test_x86_encode.c`, `test_x86_object.c`,
-  `test_x86_lower.c` — native x86-64 ABI classification/frame layout,
-  instruction encoding, ELF64/COFF64 object serialization, and lowering of
-  scalar integer/FP, loads/stores, allocas, phis, calls, data and relocations.
+  `test_x86_lower.c`, `test_x86_asm.c` — native x86-64 ABI classification/frame
+  layout, instruction encoding, ELF64/COFF64 object serialization (including
+  ELF `.tdata`/`.tbss` TLS sections and `R_X86_64_TPOFF32` relocations),
+  lowering of scalar integer/FP, loads/stores, allocas, phis, calls, data and
+  relocations, and inline-asm helper assembly. `test_x86_asm` uses POSIX-only
+  headers (`<unistd.h>`), so it is built and run by `make unit` on POSIX hosts
+  only; the Windows `Makefile.windows` unit list does not include it (the
+  `x86_asm.c` module itself is still compiled into `qcc.exe` on Windows).
 * `tests/test_optimize.c` — optimizer registry, scalar/CFG passes, mem2reg,
   SSA construction/verification (including refusal on unreachable CFGs),
   mutation helpers, register-allocation classes/coalescing and copy erasure.

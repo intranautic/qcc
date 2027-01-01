@@ -17,9 +17,14 @@ Implemented and verified on Windows:
   ELF64/COFF64 object writer.
 - Direct object emission for `-c` and multi-source compile/link.
 - Core integer and scalar floating-point operations, loads/stores, branches,
-  calls (direct, indirect, and fixed-argument), globals, data, blobs, patches,
-  and PHI edges.
-- Variadic calls on Win64 and System V, including register-save areas.
+  calls (direct, indirect, and variadic), globals, data, blobs, patches, and
+  PHI edges.
+- Variadic calls and `va_start`/`va_arg`/`va_end` lowering on Win64 and
+  System V, including register-save areas.
+- ELF64 local-exec TLS objects: `.tdata`/`.tbss` sections, `STT_TLS` symbols
+  and `R_X86_64_TPOFF32` relocations with `fs:0`-relative access.
+- GNU extended inline-asm helpers: frontend lowering to module-local helper
+  bodies plus the `x86_asm.c` AT&T-syntax assembler appended to `.text`.
 - Windows SDK/MSVC/clang header discovery and Windows predefined macros.
 - Stack-protector runtime helpers and x86 fence/`rdtsc` intrinsic helpers.
 - Native link-driver selection through `QCC_LD`/`QCC_CC` and platform defaults.
@@ -29,8 +34,10 @@ Known gaps, in rough dependency order:
 
 - The lowerer uses fixed stack slots for temporaries; the existing
   color-based `regalloc` result is not yet turned into a physical allocation.
-- No unwind metadata, no PIC/PIE, no TLS, no inline assembly helpers, no
-  unsigned floating-point comparison, and `-S` is rejected.
+- No unwind metadata, no PIC/PIE, no unsigned floating-point comparison, and
+  `-S` is rejected. TLS is local-exec only and ELF64-only (no COFF64 TLS, no
+  initial-exec/general-dynamic). Inline assembly covers frontend-generated
+  GNU `asm` helper bodies, not MSVC `asm` or arbitrary module-level assembly.
 - No aggregate (by-value struct/union) ABI classification beyond the current
   scalar LLIR model.
 - No debug information or runtime library beyond local stack-protector helpers.
@@ -90,8 +97,10 @@ ABIs.
       switch/jump-table lowering where profitable.
 - [ ] Long double policy per target (x87 or same as double), `_Bool`, and
       character/short promotions.
-- [ ] Complete inline-assembly strategy: either lower GNU/MSVC asm templates
-      through the backend or reject them with a precise diagnostic everywhere
+- [ ] Complete inline-assembly coverage: the backend now assembles
+      frontend-generated GNU extended `asm` helper bodies (AT&T instruction
+      subset via `x86_asm.c`); extend instruction/directive coverage or keep
+      rejecting unsupported templates and MSVC `asm` with precise diagnostics
       (including system headers).
 
 ### Aggregates, variadics, and ABI edges
@@ -115,8 +124,9 @@ ABIs.
       on COFF (at minimum line tables and function boundaries).
 - [ ] Position-independent code and PIE support on ELF; RIP-relative addressing
       modes and GOT/PLT relocations.
-- [ ] TLS: local-exec/initial-exec/general-dynamic on ELF and TLS callbacks or
-      TLS directory models on Windows.
+- [ ] TLS: extend ELF local-exec support (landed) with initial-exec and
+      general-dynamic models, and add TLS callbacks or TLS directory models
+      on Windows.
 - [ ] Relocation kinds required by the above: PC-relative 32, absolute 64,
       section-relative, GOT/PLT, TLS, and COFF section/image-base forms.
 
@@ -135,8 +145,9 @@ producer.
 - [ ] Weak/linkonce/COMDAT symbols, common symbols, section groups, symbol
       visibility, and archive (`.a`/`.lib`) generation.
 - [ ] Full relocation coverage and correct addends for every emitted mode.
-- [ ] Read-only data, writable data, BSS, thread-local sections, init/fini
-      arrays, and constructor/destructor attributes.
+- [ ] Remaining object sections: read-only data, writable data, BSS and ELF
+      thread-local sections (`.tdata`/`.tbss`) are done; init/fini arrays,
+      constructor/destructor attributes, and COFF TLS remain.
 - [ ] COFF import libraries/export tables as needed for Windows DLLs; ELF
       dynamic symbol/`.dynsym` inputs handled by the linker step.
 - [ ] Address-size and large-model limits checked with diagnostics instead of

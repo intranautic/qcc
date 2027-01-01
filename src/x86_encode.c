@@ -44,8 +44,10 @@ typedef struct {
   bool rex_b;
   bool force_rex;
   bool symbolic;
+  X86RelocEncoding reloc_kind;
   const char *reloc_symbol;
   int64_t reloc_addend; /* user addend before PC-relative adjustment */
+  uint8_t seg_prefix;
 } RmPlan;
 
 typedef struct {
@@ -211,7 +213,7 @@ static void emit_rm(Emit *e, const RmPlan *p) {
     if (p->symbolic) {
       int i;
       e->b.has_reloc = true;
-      e->b.reloc_kind = X86_RELOC_PCREL32;
+      e->b.reloc_kind = p->reloc_kind;
       e->b.reloc_symbol = p->reloc_symbol;
       e->b.reloc_addend = p->reloc_addend;
       e->b.reloc_offset = e->b.len;
@@ -230,6 +232,7 @@ static void emit_rm(Emit *e, const RmPlan *p) {
 static void emit_mrm_op(Emit *e, uint8_t legacy, bool rex_w,
                         const RmPlan *p, const uint8_t *opcode, size_t n) {
   size_t i;
+  if (p->seg_prefix != 0) emit_byte(e, p->seg_prefix);
   if (legacy != 0) emit_byte(e, legacy);
   emit_rex(e, rex_w, p->rex_r, p->rex_x, p->rex_b, p->force_rex);
   for (i = 0; i < n; i++) emit_byte(e, opcode[i]);
@@ -294,7 +297,8 @@ static unsigned xmm_code(X86Reg r) {
 static bool is_none(const X86Op *op) { return op->kind == X86_OPK_NONE; }
 
 static bool is_memlike(const X86Op *op) {
-  return op->kind == X86_OPK_MEM || op->kind == X86_OPK_RIP_SYM;
+  return op->kind == X86_OPK_MEM || op->kind == X86_OPK_RIP_SYM ||
+         op->kind == X86_OPK_TPOFF_SYM;
 }
 
 static bool imm_in_s8(const X86Imm *imm) {
@@ -389,6 +393,10 @@ static bool plan_rm(X86Encoder *enc, const X86Op *op, unsigned reg_field,
     bool has_sib;
     uint8_t mod;
     uint8_t rm;
+    if (m->seg == X86_SEG_FS)
+      out->seg_prefix = 0x64u;
+    else if (m->seg != X86_SEG_NONE)
+      return enc_fail(enc, "unsupported segment override");
     if (has_base) {
       if (!is_gpr(m->base))
         return enc_fail(enc, "memory base must be a GPR");
@@ -453,6 +461,31 @@ static bool plan_rm(X86Encoder *enc, const X86Op *op, unsigned reg_field,
     out->modrm = (uint8_t)(((reg_field & 7u) << 3) | 5u);
     out->disp_size = 4;
     out->symbolic = true;
+    out->reloc_kind = X86_RELOC_PCREL32;
+    out->reloc_symbol = op->u.sym.name;
+    out->reloc_addend = op->u.sym.addend;
+    return true;
+  }
+
+  if (op->kind == X86_OPK_TPOFF_SYM) {
+    unsigned base_code;
+    if (op->u.sym.name == NULL || op->u.sym.name[0] == '\0')
+      return enc_fail(enc, "TPOFF symbol name is empty");
+    if (!is_gpr(op->u.sym.base))
+      return enc_fail(enc, "TPOFF symbol requires a GPR base");
+    base_code = gpr_code(op->u.sym.base);
+    out->rex_b = (base_code & 8u) != 0;
+    out->disp_size = 4;
+    if ((base_code & 7u) == 4u) {
+      out->has_sib = true;
+      out->sib = (uint8_t)((4u << 3) | (base_code & 7u));
+      out->modrm = (uint8_t)((2u << 6) | ((reg_field & 7u) << 3) | 4u);
+    } else {
+      out->modrm = (uint8_t)((2u << 6) | ((reg_field & 7u) << 3) |
+                             (base_code & 7u));
+    }
+    out->symbolic = true;
+    out->reloc_kind = X86_RELOC_TPOFFSET32;
     out->reloc_symbol = op->u.sym.name;
     out->reloc_addend = op->u.sym.addend;
     return true;
@@ -1568,6 +1601,19 @@ X86Op x86_mem_base(X86Width width, X86Reg base, int32_t disp) {
   return x86_mem(width, base, X86_REG_NONE, 0, disp);
 }
 
+X86Op x86_fs_base(X86Width width, int32_t disp) {
+  X86Op op;
+  memset(&op, 0, sizeof op);
+  op.kind = X86_OPK_MEM;
+  op.width = width;
+  op.u.mem.base = X86_REG_NONE;
+  op.u.mem.index = X86_REG_NONE;
+  op.u.mem.scale = 0;
+  op.u.mem.disp = disp;
+  op.u.mem.seg = X86_SEG_FS;
+  return op;
+}
+
 X86Op x86_rip_sym(X86Width width, const char *symbol, int32_t addend) {
   X86Op op;
   memset(&op, 0, sizeof op);
@@ -1575,6 +1621,18 @@ X86Op x86_rip_sym(X86Width width, const char *symbol, int32_t addend) {
   op.width = width;
   op.u.sym.name = symbol;
   op.u.sym.addend = addend;
+  return op;
+}
+
+X86Op x86_tpoff_sym(X86Width width, X86Reg base, const char *symbol,
+                    int32_t addend) {
+  X86Op op;
+  memset(&op, 0, sizeof op);
+  op.kind = X86_OPK_TPOFF_SYM;
+  op.width = width;
+  op.u.sym.name = symbol;
+  op.u.sym.addend = addend;
+  op.u.sym.base = base;
   return op;
 }
 

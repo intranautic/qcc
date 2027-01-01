@@ -19,6 +19,17 @@ Keep shared declarations in headers alongside the fixtures.
 Coverage includes integer arithmetic and conversions, expression evaluation,
 scope, recursion, stack arguments, variadic calls, conditional preprocessing,
 include guards, pointer aliasing, dynamic storage, sorting, searching and a
-prime sieve. The array and record size tests exercise type handling through
-`sizeof`. The algorithms use heap storage because qcc does not yet lower
-local aggregate variables.
+prime sieve. ELF thread-local storage is covered by `x86_pthread_tls.c` and
+GNU extended inline `asm` by `inline_asm.c`. The array and record size tests
+exercise type handling through `sizeof`. The algorithms use heap storage
+because qcc does not yet lower local aggregate variables.
+
+## Unit probes
+
+`make unit` builds and runs the standalone `tests/test_*.c` probes listed in
+`UNIT_PROBES` in `Makefile`. The x86-64 backend probes cover ABI, encoding,
+object serialization, lowering and inline-asm helper assembly
+(`test_x86_asm`). `test_x86_asm` uses POSIX-only headers (`<unistd.h>`), so
+it is built and run on POSIX hosts only; the Windows unit list in
+`Makefile.windows` omits it until the probe is made portable (the
+`src/x86_asm.c` module itself is still compiled into `qcc.exe` on Windows).

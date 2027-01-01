@@ -27,15 +27,18 @@
 #define ELF_SHF_ALLOC 0x2u
 #define ELF_SHF_EXECINSTR 0x4u
 #define ELF_SHF_INFO_LINK 0x40u
+#define ELF_SHF_TLS 0x400u
 #define ELF_STB_LOCAL 0u
 #define ELF_STB_GLOBAL 1u
 #define ELF_STT_NOTYPE 0u
 #define ELF_STT_OBJECT 1u
 #define ELF_STT_FUNC 2u
 #define ELF_STT_SECTION 3u
+#define ELF_STT_TLS 6u
 #define ELF_R_X86_64_64 1u
 #define ELF_R_X86_64_PC32 2u
 #define ELF_R_X86_64_PLT32 4u
+#define ELF_R_X86_64_TPOFF32 23u
 
 #define COFF_MACHINE_AMD64 0x8664u
 #define COFF_SECTION_HEADER_SIZE 40u
@@ -123,6 +126,14 @@ static int section_valid(X86Section section) {
   return (unsigned)section < (unsigned)X86_SECTION_COUNT;
 }
 
+static int section_is_tls(X86Section section) {
+  return section == X86_SECTION_TDATA || section == X86_SECTION_TBSS;
+}
+
+static int section_is_nobits(X86Section section) {
+  return section == X86_SECTION_BSS || section == X86_SECTION_TBSS;
+}
+
 static int alignment_valid(uint64_t alignment) {
   return alignment != 0 && alignment <= X86_MAX_ALIGNMENT &&
          (alignment & (alignment - 1)) == 0;
@@ -132,11 +143,18 @@ static int flags_valid(X86Section section, X86SectionFlags flags) {
   const X86SectionFlags known = X86_SECTION_FLAG_ALLOC |
                                 X86_SECTION_FLAG_WRITE |
                                 X86_SECTION_FLAG_EXEC |
-                                X86_SECTION_FLAG_CODE;
+                                X86_SECTION_FLAG_CODE |
+                                X86_SECTION_FLAG_TLS;
   if ((flags & ~known) != 0)
     return 0;
-  if (section == X86_SECTION_BSS &&
+  if (section_is_nobits(section) &&
       (flags & (X86_SECTION_FLAG_EXEC | X86_SECTION_FLAG_CODE)) != 0)
+    return 0;
+  if (section_is_tls(section) &&
+      (flags & X86_SECTION_FLAG_TLS) == 0)
+    return 0;
+  if (!section_is_tls(section) &&
+      (flags & X86_SECTION_FLAG_TLS) != 0)
     return 0;
   return 1;
 }
@@ -151,11 +169,17 @@ static int align_up_u64(uint64_t value, uint64_t alignment, uint64_t *out) {
 
 static int reloc_kind_valid(X86RelocKind kind) {
   return kind == X86_RELOC_ABS64 || kind == X86_RELOC_PC32 ||
-         kind == X86_RELOC_PLT32;
+         kind == X86_RELOC_PLT32 || kind == X86_RELOC_TPOFF32;
 }
 
 static uint64_t reloc_width(X86RelocKind kind) {
   return kind == X86_RELOC_ABS64 ? 8u : 4u;
+}
+
+static int reloc_kind_supported(X86ObjectFormat format, X86RelocKind kind) {
+  if (format == X86_OBJECT_COFF64)
+    return kind == X86_RELOC_ABS64 || kind == X86_RELOC_PC32;
+  return 1;
 }
 
 static int coff_addend_valid(X86RelocKind kind, int64_t addend) {
@@ -263,6 +287,10 @@ X86Object *x86_object_new(X86ObjectFormat format) {
       X86_SECTION_FLAG_ALLOC,
       X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE,
       X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE,
+      X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE |
+          X86_SECTION_FLAG_TLS,
+      X86_SECTION_FLAG_ALLOC | X86_SECTION_FLAG_WRITE |
+          X86_SECTION_FLAG_TLS,
   };
   X86Object *obj;
   unsigned i;
@@ -331,7 +359,7 @@ static int reserve_section(X86Object *obj, X86Section section, Section *sec,
   size_t add;
   size_t new_size;
 
-  if (section == X86_SECTION_BSS) {
+  if (section_is_nobits(section)) {
     if (count > UINT64_MAX - sec->size) {
       set_error(obj, "section size overflow");
       return -1;
@@ -369,6 +397,10 @@ int x86_object_section_append(X86Object *obj, X86Section section,
     set_error(obj, "invalid section index %u", (unsigned)section);
     return -1;
   }
+  if (obj->format == X86_OBJECT_COFF64 && section_is_tls(section)) {
+    set_error(obj, "COFF does not support TLS sections");
+    return -1;
+  }
   if (size == 0)
     return 0;
   if (!data) {
@@ -376,11 +408,11 @@ int x86_object_section_append(X86Object *obj, X86Section section,
     return -1;
   }
   sec = &obj->sections[section];
-  if (section == X86_SECTION_BSS) {
+  if (section_is_nobits(section)) {
     size_t i;
     for (i = 0; i < size; i++) {
       if (bytes[i] != 0) {
-        set_error(obj, "cannot append nonzero bytes to .bss");
+        set_error(obj, "cannot append nonzero bytes to .bss or .tbss");
         return -1;
       }
     }
@@ -401,6 +433,10 @@ int x86_object_section_reserve(X86Object *obj, X86Section section,
     set_error(obj, "invalid section index %u", (unsigned)section);
     return -1;
   }
+  if (obj->format == X86_OBJECT_COFF64 && section_is_tls(section)) {
+    set_error(obj, "COFF does not support TLS sections");
+    return -1;
+  }
   return reserve_section(obj, section, &obj->sections[section], size);
 }
 
@@ -413,6 +449,10 @@ int x86_object_section_align(X86Object *obj, X86Section section,
     return -1;
   if (!section_valid(section)) {
     set_error(obj, "invalid section index %u", (unsigned)section);
+    return -1;
+  }
+  if (obj->format == X86_OBJECT_COFF64 && section_is_tls(section)) {
+    set_error(obj, "COFF does not support TLS sections");
     return -1;
   }
   if (!alignment_valid(alignment)) {
@@ -437,6 +477,10 @@ int x86_object_section_set_flags(X86Object *obj, X86Section section,
     return -1;
   if (!section_valid(section)) {
     set_error(obj, "invalid section index %u", (unsigned)section);
+    return -1;
+  }
+  if (obj->format == X86_OBJECT_COFF64 && section_is_tls(section)) {
+    set_error(obj, "COFF does not support TLS sections");
     return -1;
   }
   if (!flags_valid(section, flags)) {
@@ -516,8 +560,19 @@ int x86_object_add_symbol(X86Object *obj, const char *name,
     set_error(obj, "invalid symbol section index %u", (unsigned)section);
     return -1;
   }
-  if (kind != X86_SYMBOL_DATA && kind != X86_SYMBOL_FUNCTION) {
+  if (kind != X86_SYMBOL_DATA && kind != X86_SYMBOL_FUNCTION &&
+      kind != X86_SYMBOL_TLS) {
     set_error(obj, "invalid symbol kind %u", (unsigned)kind);
+    return -1;
+  }
+  if (obj->format == X86_OBJECT_COFF64 && kind == X86_SYMBOL_TLS) {
+    set_error(obj, "COFF does not support TLS symbols");
+    return -1;
+  }
+  if ((kind == X86_SYMBOL_TLS) != section_is_tls(section)) {
+    set_error(obj, kind == X86_SYMBOL_TLS
+                       ? "TLS symbol must be in a TLS section"
+                       : "non-TLS symbol cannot be in a TLS section");
     return -1;
   }
   if (binding != X86_SYMBOL_LOCAL && binding != X86_SYMBOL_GLOBAL) {
@@ -547,8 +602,8 @@ int x86_object_add_symbol(X86Object *obj, const char *name,
   return 0;
 }
 
-int x86_object_add_undefined(X86Object *obj, const char *name,
-                             X86SymbolId *out_id) {
+static int add_undefined_common(X86Object *obj, const char *name,
+                                X86SymbolKind kind, X86SymbolId *out_id) {
   Symbol *sym;
   char *copy;
   uint32_t id;
@@ -557,6 +612,10 @@ int x86_object_add_undefined(X86Object *obj, const char *name,
     return -1;
   if (!name || name[0] == '\0') {
     set_error(obj, "symbol name must be non-empty");
+    return -1;
+  }
+  if (obj->format == X86_OBJECT_COFF64 && kind == X86_SYMBOL_TLS) {
+    set_error(obj, "COFF does not support TLS symbols");
     return -1;
   }
   if (reserve_symbol_slot(obj) != 0)
@@ -570,12 +629,38 @@ int x86_object_add_undefined(X86Object *obj, const char *name,
   sym->section = X86_SECTION_COUNT;
   sym->offset = 0;
   sym->size = 0;
-  sym->kind = X86_SYMBOL_DATA;
+  sym->kind = kind;
   sym->binding = X86_SYMBOL_GLOBAL;
   sym->defined = false;
   if (out_id)
     *out_id = id;
   return 0;
+}
+
+int x86_object_add_undefined(X86Object *obj, const char *name,
+                             X86SymbolId *out_id) {
+  return add_undefined_common(obj, name, X86_SYMBOL_DATA, out_id);
+}
+
+int x86_object_add_undefined_tls(X86Object *obj, const char *name,
+                                 X86SymbolId *out_id) {
+  return add_undefined_common(obj, name, X86_SYMBOL_TLS, out_id);
+}
+
+int x86_object_find_symbol(const X86Object *obj, const char *name,
+                           X86SymbolId *out_id) {
+  size_t i;
+
+  if (!obj || !name || !*name || !out_id)
+    return -1;
+  for (i = 0; i < obj->symbol_count; i++) {
+    if (obj->symbols[i].defined &&
+        strcmp(obj->symbols[i].name, name) == 0) {
+      *out_id = (X86SymbolId)i;
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static int reserve_reloc_slot(X86Object *obj, Section *sec) {
@@ -617,16 +702,19 @@ static int add_reloc_common(X86Object *obj, X86Section section,
     set_error(obj, "invalid section index %u", (unsigned)section);
     return -1;
   }
-  if (section == X86_SECTION_BSS) {
-    set_error(obj, "relocations are not allowed in .bss");
+  if (section_is_nobits(section)) {
+    set_error(obj, "relocations are not allowed in .bss or .tbss");
     return -1;
   }
   if (!reloc_kind_valid(kind)) {
     set_error(obj, "invalid relocation kind %u", (unsigned)kind);
     return -1;
   }
-  if (obj->format == X86_OBJECT_COFF64 && kind == X86_RELOC_PLT32) {
-    set_error(obj, "COFF does not support PLT32 relocations");
+  if (!reloc_kind_supported(obj->format, kind)) {
+    set_error(obj, obj->format == X86_OBJECT_COFF64 &&
+                       kind == X86_RELOC_PLT32
+                   ? "COFF does not support PLT32 relocations"
+                   : "COFF does not support TPOFF32 relocations");
     return -1;
   }
   if (obj->format == X86_OBJECT_COFF64 &&
@@ -644,6 +732,10 @@ static int add_reloc_common(X86Object *obj, X86Section section,
     if (!section_valid(target_section)) {
       set_error(obj, "invalid relocation target section %u",
                 (unsigned)target_section);
+      return -1;
+    }
+    if (obj->format == X86_OBJECT_COFF64 && section_is_tls(target_section)) {
+      set_error(obj, "COFF does not support TLS sections");
       return -1;
     }
   } else if ((size_t)target_symbol >= obj->symbol_count) {
@@ -703,16 +795,20 @@ static int validate_object(X86Object *obj) {
       set_error(obj, "invalid stored flags for section %u", s);
       return -1;
     }
-    if (s == (unsigned)X86_SECTION_BSS && sec->reloc_count != 0) {
-      set_error(obj, "relocations are not allowed in .bss");
+    if (section_is_nobits((X86Section)s) && sec->reloc_count != 0) {
+      set_error(obj, "relocations are not allowed in .bss or .tbss");
+      return -1;
+    }
+    if (obj->format == X86_OBJECT_COFF64 && section_is_tls((X86Section)s) &&
+        (sec->size != 0 || sec->reloc_count != 0)) {
+      set_error(obj, "COFF does not support TLS sections");
       return -1;
     }
     for (i = 0; i < sec->reloc_count; i++) {
       const Reloc *reloc = &sec->relocs[i];
       uint64_t width;
       if (!reloc_kind_valid(reloc->kind) ||
-          (obj->format == X86_OBJECT_COFF64 &&
-           reloc->kind == X86_RELOC_PLT32)) {
+          !reloc_kind_supported(obj->format, reloc->kind)) {
         set_error(obj, "invalid stored relocation kind");
         return -1;
       }
@@ -728,7 +824,9 @@ static int validate_object(X86Object *obj) {
         return -1;
       }
       if (reloc->section_target) {
-        if (!section_valid(reloc->target_section)) {
+        if (!section_valid(reloc->target_section) ||
+            (obj->format == X86_OBJECT_COFF64 &&
+             section_is_tls(reloc->target_section))) {
           set_error(obj, "invalid relocation target section");
           return -1;
         }
@@ -750,7 +848,12 @@ static int validate_object(X86Object *obj) {
           (sym->binding != X86_SYMBOL_LOCAL &&
            sym->binding != X86_SYMBOL_GLOBAL) ||
           (sym->kind != X86_SYMBOL_DATA &&
-           sym->kind != X86_SYMBOL_FUNCTION)) {
+           sym->kind != X86_SYMBOL_FUNCTION &&
+           sym->kind != X86_SYMBOL_TLS) ||
+          ((sym->kind == X86_SYMBOL_TLS) !=
+           section_is_tls(sym->section)) ||
+          (obj->format == X86_OBJECT_COFF64 &&
+           sym->kind == X86_SYMBOL_TLS)) {
         set_error(obj, "invalid defined symbol");
         return -1;
       }
@@ -759,7 +862,9 @@ static int validate_object(X86Object *obj) {
         set_error(obj, "symbol '%s' lies outside its section", sym->name);
         return -1;
       }
-    } else if (sym->binding != X86_SYMBOL_GLOBAL) {
+    } else if (sym->binding != X86_SYMBOL_GLOBAL ||
+               (obj->format == X86_OBJECT_COFF64 &&
+                sym->kind == X86_SYMBOL_TLS)) {
       set_error(obj, "undefined symbol '%s' must be global", sym->name);
       return -1;
     }
@@ -821,13 +926,17 @@ static uint64_t elf_section_flags(X86SectionFlags flags) {
     result |= ELF_SHF_WRITE;
   if (flags & X86_SECTION_FLAG_EXEC)
     result |= ELF_SHF_EXECINSTR;
+  if (flags & X86_SECTION_FLAG_TLS)
+    result |= ELF_SHF_TLS;
   return result;
 }
 
 static uint8_t elf_symbol_info(X86SymbolBinding binding,
                                X86SymbolKind kind) {
   uint8_t bind = binding == X86_SYMBOL_GLOBAL ? ELF_STB_GLOBAL : ELF_STB_LOCAL;
-  uint8_t type = kind == X86_SYMBOL_FUNCTION ? ELF_STT_FUNC : ELF_STT_OBJECT;
+  uint8_t type = kind == X86_SYMBOL_FUNCTION ? ELF_STT_FUNC
+                 : kind == X86_SYMBOL_TLS  ? ELF_STT_TLS
+                                            : ELF_STT_OBJECT;
   return (uint8_t)((bind << 4) | type);
 }
 
@@ -836,6 +945,8 @@ static uint32_t elf_reloc_type(X86RelocKind kind) {
     return ELF_R_X86_64_64;
   if (kind == X86_RELOC_PC32)
     return ELF_R_X86_64_PC32;
+  if (kind == X86_RELOC_TPOFF32)
+    return ELF_R_X86_64_TPOFF32;
   return ELF_R_X86_64_PLT32;
 }
 
@@ -863,15 +974,16 @@ static int layout_advance(X86Object *obj, uint64_t *offset, uint64_t size) {
 
 static int write_elf(X86Object *obj, const char *path) {
   static const char *const section_names[X86_SECTION_COUNT] = {
-      ".text", ".rodata", ".data", ".bss"};
-  static const char *const rela_names[3] = {
-      ".rela.text", ".rela.rodata", ".rela.data"};
+      ".text", ".rodata", ".data", ".bss", ".tdata", ".tbss"};
+  static const char *const rela_names[X86_SECTION_COUNT] = {
+      ".rela.text", ".rela.rodata", ".rela.data", NULL,
+      ".rela.tdata", NULL};
   ElfSecOut sh[16];
   ElfSymOut *syms = NULL;
   uint32_t *sym_map = NULL;
-  uint32_t rela_index[3] = {0, 0, 0};
-  uint32_t sec_sym[4] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
-  bool need_sec_sym[4] = {false, false, false, false};
+  uint32_t rela_index[X86_SECTION_COUNT];
+  uint32_t sec_sym[X86_SECTION_COUNT];
+  bool need_sec_sym[X86_SECTION_COUNT];
   ByteBuf strtab = {0};
   ByteBuf shstrtab = {0};
   ByteBuf file = {0};
@@ -890,9 +1002,14 @@ static int write_elf(X86Object *obj, const char *path) {
   int rc = -1;
 
   memset(sh, 0, sizeof sh);
-  next_index = 5;
-  for (s = 0; s < 3; s++) {
-    if (obj->sections[s].reloc_count != 0)
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
+    rela_index[s] = 0;
+    sec_sym[s] = UINT32_MAX;
+    need_sec_sym[s] = false;
+  }
+  next_index = 1 + (uint32_t)X86_SECTION_COUNT;
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
+    if (rela_names[s] != NULL && obj->sections[s].reloc_count != 0)
       rela_index[s] = next_index++;
   }
   symtab_index = next_index++;
@@ -913,7 +1030,7 @@ static int write_elf(X86Object *obj, const char *path) {
   for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     const Section *sec = &obj->sections[s];
     ElfSecOut *out = &sh[s + 1];
-    out->type = s == (unsigned)X86_SECTION_BSS ? ELF_SHT_NOBITS
+    out->type = section_is_nobits((X86Section)s) ? ELF_SHT_NOBITS
                                                  : ELF_SHT_PROGBITS;
     out->flags = elf_section_flags(sec->flags);
     out->size = sec->size;
@@ -921,7 +1038,7 @@ static int write_elf(X86Object *obj, const char *path) {
     if (name_table_add(obj, &shstrtab, section_names[s], &out->name_off) != 0)
       goto done;
   }
-  for (s = 0; s < 3; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     ElfSecOut *out;
     const Section *sec;
     if (rela_index[s] == 0)
@@ -960,7 +1077,7 @@ static int write_elf(X86Object *obj, const char *path) {
                      &sh[shstrtab_index].name_off) != 0)
     goto done;
 
-  for (s = 0; s < 3; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     const Section *sec = &obj->sections[s];
     for (i = 0; i < sec->reloc_count; i++) {
       if (sec->relocs[i].section_target)
@@ -969,7 +1086,7 @@ static int write_elf(X86Object *obj, const char *path) {
   }
   {
     uint64_t sec_sym_count = 0;
-    for (s = 0; s < 4; s++) {
+    for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
       if (need_sec_sym[s])
         sec_sym_count++;
     }
@@ -994,7 +1111,7 @@ static int write_elf(X86Object *obj, const char *path) {
   }
 
   sym_index = 1;
-  for (s = 0; s < 4; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     if (!need_sec_sym[s])
       continue;
     sec_sym[s] = sym_index;
@@ -1036,6 +1153,8 @@ static int write_elf(X86Object *obj, const char *path) {
       out->size = sym->size;
     } else {
       out->info = (uint8_t)(ELF_STB_GLOBAL << 4);
+      if (sym->kind == X86_SYMBOL_TLS)
+        out->info |= ELF_STT_TLS;
       out->shndx = 0;
       out->value = 0;
       out->size = 0;
@@ -1050,17 +1169,16 @@ static int write_elf(X86Object *obj, const char *path) {
   sh[shstrtab_index].size = (uint64_t)shstrtab.size;
 
   offset = ELF_EHDR_SIZE;
-  for (s = 0; s < 3; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     if (layout_align(obj, &offset, sh[s + 1].addralign) != 0)
       goto done;
     sh[s + 1].offset = offset;
-    if (layout_advance(obj, &offset, sh[s + 1].size) != 0)
-      goto done;
+    if (!section_is_nobits((X86Section)s)) {
+      if (layout_advance(obj, &offset, sh[s + 1].size) != 0)
+        goto done;
+    }
   }
-  if (layout_align(obj, &offset, sh[4].addralign) != 0)
-    goto done;
-  sh[4].offset = offset;
-  for (s = 0; s < 3; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     if (rela_index[s] == 0)
       continue;
     if (layout_align(obj, &offset, 8) != 0)
@@ -1109,9 +1227,12 @@ static int write_elf(X86Object *obj, const char *path) {
   wr16(file.data + 60, (uint16_t)sec_count);
   wr16(file.data + 62, (uint16_t)shstrtab_index);
 
-  for (s = 0; s < 3; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     const Section *sec = &obj->sections[s];
-    size_t base = (size_t)sh[s + 1].offset;
+    size_t base;
+    if (section_is_nobits((X86Section)s))
+      continue;
+    base = (size_t)sh[s + 1].offset;
     if (sec->size != 0)
       memcpy(file.data + base, sec->data, (size_t)sec->size);
     for (i = 0; i < sec->reloc_count; i++) {
@@ -1120,7 +1241,7 @@ static int write_elf(X86Object *obj, const char *path) {
              (size_t)reloc_width(reloc->kind));
     }
   }
-  for (s = 0; s < 3; s++) {
+  for (s = 0; s < (unsigned)X86_SECTION_COUNT; s++) {
     const Section *sec;
     uint8_t *out;
     if (rela_index[s] == 0)

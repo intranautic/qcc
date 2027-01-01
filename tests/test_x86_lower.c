@@ -677,6 +677,62 @@ static IrModule *build_tls_module(void) {
   return m;
 }
 
+static IrModule *build_tls_elf_module(void) {
+  static const unsigned char blob[4] = {1, 2, 3, 4};
+  IrModule *m = ir_module_new();
+  IrFunction *f;
+  IrBlock *b;
+  IrValue addr, val;
+
+  CHECK(m != NULL);
+  CHECK(ir_data_scalar(m, "tls_init", 4, 7) == 0);
+  CHECK(ir_data_export(m, "tls_init") == 0);
+  CHECK(ir_data_thread_local(m, "tls_init") == 0);
+  CHECK(ir_data_blob(m, "tls_blob", 4, (const char *)blob, sizeof blob) == 0);
+  CHECK(ir_data_export(m, "tls_blob") == 0);
+  CHECK(ir_data_thread_local(m, "tls_blob") == 0);
+  CHECK(ir_data_scalar(m, "tls_zero", 8, 0) == 0);
+  CHECK(ir_data_export(m, "tls_zero") == 0);
+  CHECK(ir_data_thread_local(m, "tls_zero") == 0);
+
+  f = ir_function(m, "read_tls_init", IR_W);
+  CHECK(f && ir_set_export(f, 1) == 0);
+  b = ir_block(f, "entry");
+  CHECK(b != NULL);
+  val = ir_temp(f, IR_W);
+  addr = ir_global_tls("tls_init", IR_PTR);
+  CHECK(ir_load(b, val, addr) == 0);
+  CHECK(ir_ret(b, val) == 0);
+
+  f = ir_function(m, "read_tls_blob", IR_W);
+  CHECK(f && ir_set_export(f, 1) == 0);
+  b = ir_block(f, "entry");
+  CHECK(b != NULL);
+  val = ir_temp(f, IR_W);
+  addr = ir_global_tls("tls_blob", IR_PTR);
+  CHECK(ir_load(b, val, addr) == 0);
+  CHECK(ir_ret(b, val) == 0);
+
+  f = ir_function(m, "read_tls_zero", IR_L);
+  CHECK(f && ir_set_export(f, 1) == 0);
+  b = ir_block(f, "entry");
+  CHECK(b != NULL);
+  val = ir_temp(f, IR_L);
+  addr = ir_global_tls("tls_zero", IR_PTR);
+  CHECK(ir_load(b, val, addr) == 0);
+  CHECK(ir_ret(b, val) == 0);
+
+  f = ir_function(m, "read_ext_tls", IR_W);
+  CHECK(f && ir_set_export(f, 1) == 0);
+  b = ir_block(f, "entry");
+  CHECK(b != NULL);
+  val = ir_temp(f, IR_W);
+  addr = ir_global_tls("ext_tls", IR_PTR);
+  CHECK(ir_load(b, val, addr) == 0);
+  CHECK(ir_ret(b, val) == 0);
+  return m;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Object file inspection helpers                                             */
 
@@ -1021,6 +1077,107 @@ static void check_intrinsics_object(const char *path) {
   free(file);
 }
 
+static void check_tls_elf_object(const char *path) {
+  size_t len;
+  unsigned char *file = read_file(path, &len);
+  uint64_t shoff;
+  uint16_t shentsize, shnum, shstrndx;
+  ElfSection *sh;
+  ElfSection tdata, tbss, rela_text, symtab, strtab;
+  const char *shstr;
+  const char *strs;
+  int have_tdata, have_tbss, have_rela_text, have_symtab, have_strtab;
+  uint32_t i;
+  uint32_t nsyms;
+  uint32_t tls_init_idx = UINT32_MAX, tls_blob_idx = UINT32_MAX;
+  uint32_t tls_zero_idx = UINT32_MAX, ext_tls_idx = UINT32_MAX;
+  uint32_t tpoff_count = 0;
+
+  CHECK(len >= 64);
+  shoff = rd64(file + 40);
+  shentsize = rd16(file + 58);
+  shnum = rd16(file + 60);
+  shstrndx = rd16(file + 62);
+  CHECK(shentsize == 64 && shnum > 0 && shoff + (uint64_t)shnum * 64 <= len);
+  sh = calloc(shnum, sizeof *sh);
+  CHECK(sh != NULL);
+  for (i = 0; i < shnum; i++) {
+    const unsigned char *p = file + shoff + (uint64_t)i * 64;
+    sh[i].hdr_off = shoff + (uint64_t)i * 64;
+    sh[i].offset = rd64(p + 24);
+    sh[i].size = rd64(p + 32);
+    sh[i].link = rd32(p + 40);
+    sh[i].type = rd32(p + 4);
+    sh[i].entsize = rd64(p + 56);
+  }
+  shstr = (const char *)file + sh[shstrndx].offset;
+  have_tdata = elf_find_section(file, len, sh, shnum, shstr,
+                                sh[shstrndx].size, ".tdata", &tdata);
+  have_tbss = elf_find_section(file, len, sh, shnum, shstr,
+                               sh[shstrndx].size, ".tbss", &tbss);
+  have_rela_text = elf_find_section(file, len, sh, shnum, shstr,
+                                    sh[shstrndx].size, ".rela.text",
+                                    &rela_text);
+  have_symtab = elf_find_section(file, len, sh, shnum, shstr,
+                                 sh[shstrndx].size, ".symtab", &symtab);
+  have_strtab = elf_find_section(file, len, sh, shnum, shstr,
+                                 sh[shstrndx].size, ".strtab", &strtab);
+  CHECK(have_tdata && have_tbss && have_rela_text && have_symtab &&
+        have_strtab);
+  CHECK(tdata.type == 1 && rd64(file + tdata.hdr_off + 8) == 0x403);
+  CHECK(tdata.size == 8);
+  CHECK(memcmp(file + tdata.offset, "\x07\x00\x00\x00\x01\x02\x03\x04",
+               8) == 0);
+  CHECK(tbss.type == 8 && rd64(file + tbss.hdr_off + 8) == 0x403);
+  CHECK(tbss.size == 8);
+  CHECK(rela_text.type == 4 && rela_text.size % 24 == 0);
+  CHECK(rela_text.link > 0 && rela_text.link < shnum);
+  CHECK(symtab.entsize == 24 && symtab.offset + symtab.size <= len);
+  CHECK(strtab.offset + strtab.size <= len);
+  strs = (const char *)file + strtab.offset;
+  nsyms = (uint32_t)(symtab.size / 24);
+  for (i = 0; i < nsyms; i++) {
+    const unsigned char *sym = file + symtab.offset + (uint64_t)i * 24;
+    uint32_t name_off = rd32(sym);
+    const char *name = name_off < strtab.size ? strs + name_off : "";
+    uint8_t info = sym[4];
+    uint16_t shndx = rd16(sym + 6);
+    uint64_t value = rd64(sym + 8);
+    uint64_t size = rd64(sym + 16);
+    if (strcmp(name, "tls_init") == 0) {
+      tls_init_idx = i;
+      CHECK(info == 0x16 && shndx == 5 && value == 0 && size == 4);
+    } else if (strcmp(name, "tls_blob") == 0) {
+      tls_blob_idx = i;
+      CHECK(info == 0x16 && shndx == 5 && value == 4 && size == 4);
+    } else if (strcmp(name, "tls_zero") == 0) {
+      tls_zero_idx = i;
+      CHECK(info == 0x16 && shndx == 6 && value == 0 && size == 8);
+    } else if (strcmp(name, "ext_tls") == 0) {
+      ext_tls_idx = i;
+      CHECK(info == 0x16 && shndx == 0 && value == 0 && size == 0);
+    }
+  }
+  CHECK(tls_init_idx != UINT32_MAX && tls_blob_idx != UINT32_MAX);
+  CHECK(tls_zero_idx != UINT32_MAX && ext_tls_idx != UINT32_MAX);
+  for (i = 0; i < (uint32_t)(rela_text.size / 24); i++) {
+    const unsigned char *r = file + rela_text.offset + (uint64_t)i * 24;
+    uint64_t info = rd64(r + 8);
+    uint32_t type = (uint32_t)(info & 0xffffffffu);
+    uint32_t sym = (uint32_t)(info >> 32);
+    int64_t addend = (int64_t)rd64(r + 16);
+    if (type != 23)
+      continue;
+    tpoff_count++;
+    CHECK(addend == 0);
+    CHECK(sym == tls_init_idx || sym == tls_blob_idx ||
+          sym == tls_zero_idx || sym == ext_tls_idx);
+  }
+  CHECK(tpoff_count == 4);
+  free(sh);
+  free(file);
+}
+
 static void make_object_path(char *buf, size_t cap, const char *stem) {
   const char *tmp = getenv("TEMP");
   if (!tmp || !*tmp)
@@ -1148,6 +1305,25 @@ int main(void) {
   }
 
   {
+    IrModule *tm = build_tls_elf_module();
+    char tls_path[512];
+    err = NULL;
+    obj = x86_lower_module(tm, target_x86_64_linux(), &err);
+    if (!obj) {
+      fprintf(stderr, "TLS ELF lower failed: %s\n", err ? err : "<no error>");
+      return 1;
+    }
+    CHECK(err == NULL);
+    make_object_path(tls_path, sizeof tls_path, "tls_elf.o");
+    CHECK(x86_object_write(obj, tls_path) == 0);
+    x86_object_free(obj);
+    check_tls_elf_object(tls_path);
+    if (!keep)
+      remove(tls_path);
+    ir_module_destroy(tm);
+  }
+
+  {
     IrModule *bad = build_va_module();
     err = NULL;
     CHECK(x86_lower_module(bad, target_x86_64_linux(), &err) == NULL);
@@ -1155,11 +1331,15 @@ int main(void) {
     ir_module_destroy(bad);
   }
   {
-    IrModule *bad = build_asm_module();
+    IrModule *asm_module = build_asm_module();
+    X86Object *asm_obj = NULL;
+
     err = NULL;
-    CHECK(x86_lower_module(bad, target_x86_64_linux(), &err) == NULL);
-    CHECK(err != NULL && strstr(err, "assembly") != NULL);
-    ir_module_destroy(bad);
+    asm_obj = x86_lower_module(asm_module, target_x86_64_linux(), &err);
+    CHECK(asm_obj != NULL);
+    CHECK(err == NULL);
+    x86_object_free(asm_obj);
+    ir_module_destroy(asm_module);
   }
   {
     IrModule *bad = build_tls_module();

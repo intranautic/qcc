@@ -36,7 +36,9 @@
  * addend.  For X86_RELOC_PCREL32 the addend is the standard RELA addend
  * relative to the relocation field address: user addend - 4 for a trailing
  * rel32 or disp32 field, minus any immediate bytes that follow the disp32
- * field (for example a RIP-relative MOV with an imm32 has addend - 8).
+ * field (for example a RIP-relative MOV with an imm32 has addend - 8).  For
+ * X86_RELOC_TPOFFSET32 (R_X86_64_TPOFF32) the addend is the user's addend and
+ * is not adjusted for instruction length.
  */
 
 typedef enum {
@@ -168,6 +170,8 @@ typedef enum {
   X86_OPK_IMM,    /* signed or unsigned immediate */
   X86_OPK_MEM,    /* base + index*scale + disp */
   X86_OPK_RIP_SYM,/* RIP-relative symbol reference: [rip + symbol + addend] */
+  X86_OPK_TPOFF_SYM, /* [base + symbol@tpoff + addend]; base holds the
+                      * thread pointer (R_X86_64_TPOFF32 in the disp32) */
   X86_OPK_SYMBOL, /* external symbol for direct branch/call or movabs */
   X86_OPK_LABEL   /* local label branch target */
 } X86OpKind;
@@ -177,11 +181,17 @@ typedef struct {
   bool is_signed;
 } X86Imm;
 
+typedef enum {
+  X86_SEG_NONE = 0,
+  X86_SEG_FS = 1
+} X86Seg;
+
 typedef struct {
   X86Reg base;   /* X86_REG_NONE when absent */
   X86Reg index;  /* X86_REG_NONE when absent; X86_REG_RSP is invalid */
   uint8_t scale; /* 0 or 1 when index is absent, otherwise 1, 2, 4 or 8 */
   int32_t disp;
+  X86Seg seg;    /* segment override prefix, FS is 0x64 */
 } X86Mem;
 
 typedef struct X86Op {
@@ -194,6 +204,7 @@ typedef struct X86Op {
     struct {
       const char *name;
       int32_t addend;
+      X86Reg base; /* X86_OPK_TPOFF_SYM base register */
     } sym;
   } u;
 } X86Op;
@@ -221,7 +232,10 @@ X86Op x86_uimm(uint64_t value);
 X86Op x86_mem(X86Width width, X86Reg base, X86Reg index, uint8_t scale,
               int32_t disp);
 X86Op x86_mem_base(X86Width width, X86Reg base, int32_t disp);
+X86Op x86_fs_base(X86Width width, int32_t disp);
 X86Op x86_rip_sym(X86Width width, const char *symbol, int32_t addend);
+X86Op x86_tpoff_sym(X86Width width, X86Reg base, const char *symbol,
+                    int32_t addend);
 X86Op x86_symbol(const char *symbol, int32_t addend);
 X86Op x86_label(const char *name);
 
@@ -234,7 +248,8 @@ X86Inst x86_inst_cc(X86Opcode op, X86CC cc, X86Op dst);
 
 typedef enum {
   X86_RELOC_ABSOLUTE64, /* 8-byte absolute address, R_X86_64_64 style */
-  X86_RELOC_PCREL32     /* 4-byte PC-relative displacement, R_X86_64_PC32 style */
+  X86_RELOC_PCREL32,    /* 4-byte PC-relative displacement, R_X86_64_PC32 style */
+  X86_RELOC_TPOFFSET32  /* 4-byte TLS offset from %fs:0, R_X86_64_TPOFF32 */
 } X86RelocEncoding;
 
 typedef struct {

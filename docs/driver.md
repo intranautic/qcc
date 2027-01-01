@@ -98,7 +98,8 @@ artifact.
 The native end-to-end path currently lowers:
 
 * prototyped functions, direct calls, recursion, function pointers and
-  non-variadic calls;
+  variadic calls (`va_start`/`va_arg`/`va_end` are lowered to register-save
+  area access);
 * scalar integer types including `long long`, (`un`)signed and `_Bool`,
   enums, and `float`/`double` arithmetic and literals (unsigned FP compares
   are not yet lowered);
@@ -111,10 +112,12 @@ The native end-to-end path currently lowers:
 * blocks, `if`, `while`, `for`, `do`, `switch`/`case`/`default`, labels and
   `goto`, `break`, `continue`, `return` and expression statements.
 
-Known native-backend gaps: variadic `va_start`/`va_arg`/`va_end`, TLS objects,
-GNU extended inline `asm` module helpers, unsigned floating-point comparisons
-and PIC/PIE output are rejected or not yet supported. `-latomic` is linked on
-non-Windows targets for frontend atomic lowering; Windows links omit it.
+Known native-backend gaps: TLS on COFF64 targets (ELF64 supports the
+local-exec model only), unsigned floating-point comparisons and PIC/PIE
+output are rejected or not yet supported. GNU extended inline `asm` is
+lowered to module-local helper bodies and assembled into `.text`. `-latomic`
+is linked on non-Windows targets for frontend atomic lowering; Windows links
+omit it.
 Variable-length arrays, `long double` constants/conversions beyond the target
 profile, and other constructs outside the subset produce frontend/lowering
 diagnostics; resolved system headers can still fail in the checker when they

@@ -20,7 +20,7 @@ Each component has its own document; see [readme.md](readme.md) for the index.
 | IR and AST lowering | `llir.c`, `lower.c` |
 | CFG and SSA | `cfg.c`, `ssa.c` |
 | Optimization | `optimize.c`, `loop_opt.c` |
-| Native x86-64 backend | `x86_lower.c`, `x86_abi.c`, `x86_encode.c`, `x86_object.c`, `runtime.c` |
+| Native x86-64 backend | `x86_lower.c`, `x86_abi.c`, `x86_encode.c`, `x86_object.c`, `x86_asm.c`, `runtime.c` |
 | Driver and toolchain | `main.c`, `config.c`, `path.c`, `toolchain.c`, `unit.c` |
 | Diagnostics | `error.c`, `logger.c`, `source.c`, `color.h` |
 

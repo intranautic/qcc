@@ -2,8 +2,10 @@
 
 #include <string.h>
 
-/* Non-zero per-object canary.  The baseline x86-64 backend has no TLS access,
- * so initialize and check hooks return the same constant value. */
+/* Non-zero per-object canary.  Deliberately constant: the canary is a
+ * placeholder until the stack-protector wires up a real random cookie
+ * (TLS/__security_cookie); the backend's ELF64 TLS support already covers
+ * what that needs. */
 #define QCC_STACK_CANARY ((int64_t)0x9e3779b97f4a7c15ULL)
 
 static int module_has_function(const IrModule *module, const char *name) {

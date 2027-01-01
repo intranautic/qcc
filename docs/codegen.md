@@ -8,6 +8,7 @@ external assembler or intermediate IL backend. The relevant modules are:
 | `x86_abi.c` | SysV and Win64 argument/return locations, frame layout and call-clobbered sets |
 | `x86_encode.c` | x86-64 instruction encoding and relocation records |
 | `x86_lower.c` | LLIR-to-machine-code lowering into an in-memory `X86Object` |
+| `x86_asm.c` | AT&T-syntax assembler for frontend-generated inline-asm helper bodies |
 | `x86_object.c` | ELF64 and COFF64 object serialization (`x86_object_write`) |
 | `runtime.c` | Local IR definitions for referenced compiler runtime helpers |
 
@@ -22,16 +23,43 @@ Current lowering supports:
 
 * scalar integer and `float`/`double` arithmetic, comparisons, conversions;
 * loads/stores, `ALLOC`, `COPY`, `PHI`, `SELECT` and control flow;
-* direct and indirect calls, including SysV/Win64 argument classification for
-  supported scalar types;
-* exported/local data objects, blobs and pointer patches;
-* local helper functions emitted as ordinary functions.
+* direct, indirect and variadic calls with SysV/Win64 argument classification
+  for supported scalar types; variadic functions get a register-save-area
+  prologue and lower `VASTART`/`VAEND`/`VAARG`;
+* exported/local data objects, blobs and pointer patches; mutable blobs are
+  emitted into `.data` instead of `.rodata`;
+* ELF64 local-exec TLS objects (see below); COFF64 targets reject TLS;
+* local helper functions emitted as ordinary functions;
+* module inline-asm helpers assembled by `x86_asm.c` and appended to `.text`.
 
-Known lowering gaps (diagnosed as errors or link-time gaps): variadic
-`VASTART`/`VAEND`/`VAARG`, TLS objects, module inline-asm helpers (GNU
-extended `asm`), x86 fence/timestamp builtins (`__rdtsc`, `_mm_*` helpers),
-unsigned floating-point comparisons, and PIC/PIE code. `-S` is therefore
-rejected: the driver emits object files directly (`-c`).
+## Local-exec TLS (ELF64)
+
+`_Thread_local`/`__thread` data objects lower to `.tdata` (initialized or
+patched) and `.tbss` (all-zero) sections with `STT_TLS` symbols, and every
+address materialization uses the local-exec model: `mov dst, fs:0` followed by
+`lea dst, [dst + sym@tpoff]`, producing `R_X86_64_TPOFF32` relocations.
+Limitations: the model is ELF64-only (`amd64_sysv`); COFF64 targets reject
+thread-local data and access with a diagnostic; only 64-bit address loads are
+supported; there is no initial-exec/general-dynamic lowering and no TLS
+relocation forms beyond `TPOFF32`.
+
+## Inline-asm helper assembly
+
+The frontend lowers each GNU extended `asm` statement into a module-local
+helper function body (AT&T template, operands marshalled through stack slots
+and registers). `x86_assemble_helpers_at()` assembles those bodies and appends
+them to `.text` after lowered code. The assembler covers a common instruction
+subset (`mov`/`movzx`/`movsx`, `lea`, integer ALU, `test`, `imul`, `mul`/`div`
+/`not`/`neg`, `inc`/`dec`, shifts, `xchg`, `push`/`pop`, `ret`, `cqo`/`cdq`,
+`nop`, `leave`, conditional and unconditional jumps, `call`, `setcc` and SSE
+ops) plus the `.text`, `.local`, `.globl`/`.global` and `.type` directives;
+anything else is rejected with a located parse or encoding error before the
+object is mutated. Internal labels resolve locally; references to external
+symbols become undefined symbols with PC32/ABS64 relocations.
+
+Known lowering gaps (diagnosed as errors or link-time gaps): TLS on COFF64
+targets, unsigned floating-point comparisons, and PIC/PIE code. `-S` is
+therefore rejected: the driver emits object files directly (`-c`).
 
 ## Runtime helpers
 
@@ -39,9 +67,9 @@ After optimization the driver calls `runtime_add_helpers()`. If the module
 calls any stack-protector hook inserted by lowering, local (non-exported)
 definitions of `__qcc_stack_chk_guard_init`, `__qcc_stack_chk_guard` and
 `__stack_chk_fail` are appended in IR before lowering. The guard hooks use a
-non-zero constant canary because the baseline backend has no TLS access; the
-failure hook calls `abort`. Local symbols let every object in a multi-source
-link carry its own helpers without collisions.
+non-zero constant canary per object; switching to a TLS-backed random cookie
+remains roadmap work. The failure hook calls `abort`. Local symbols let every
+object in a multi-source link carry its own helpers without collisions.
 
 ## Object writing and linking
 
