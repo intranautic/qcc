@@ -20,7 +20,7 @@ static void scope_destroy(Scope *scope) {
     return;
 
   Scope *tmp = 0;
-  while (tmp = list_fpop(&scope->subscope)) {
+  while ((tmp = list_fpop(&scope->subscope))) {
     if (tmp == (Scope *)-1)
       break;
     scope_destroy(tmp);

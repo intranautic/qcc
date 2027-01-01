@@ -49,4 +49,4 @@ $(WIN_OBJDIR)/%.o: src/%.c
 
 clean:
 	@if exist build\win rmdir /S /Q build\win
-	@if exist qcc.exe del /Q qcc.exe
+	@if exist qcc.exe del /Q /F /A qcc.exe
