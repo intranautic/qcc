@@ -770,6 +770,80 @@ class E2E(unittest.TestCase):
                     self.assertNotEqual(p.stdout, "")
                     self.assertEqual(Path(tmp, "input.o").read_bytes(), source)
 
+    @unittest.skipIf(IS_WINDOWS, "symlink/hardlink alias checks are POSIX-only")
+    def test_derived_output_alias_via_link(self):
+        # Regression for the Fix A collision check: the planned derived
+        # output must be compared to every input by st_dev/st_ino, so an
+        # output path that aliases an input through a symlink or hardlink
+        # is rejected even when the path strings differ.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = b"int collide(void) { return 1; }"
+            safe = b"int safe(void) { return 2; }"
+            write_c(Path(tmp, "safe.c"), "int safe(void) { return 2; }\n")
+            write_c(Path(tmp, "collide.c"), "int collide(void) { return 1; }\n")
+            for mode in ("symlink", "hardlink"):
+                with self.subTest(case=mode):
+                    alias = Path(tmp, "safe.o")
+                    if os.path.lexists(alias):
+                        alias.unlink()
+                    if mode == "symlink":
+                        os.symlink("collide.c", alias)
+                    else:
+                        os.link(Path(tmp, "collide.c"), alias)
+                    p = run([QCC, "-c", "safe.c", "collide.c"], cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn("qcc: error: output 'safe.o' is also an "
+                                  "input file", p.stderr)
+                    self.assertEqual(Path(tmp, "collide.c").read_bytes(),
+                                     source)
+                    if mode == "symlink":
+                        self.assertTrue(os.path.islink(alias))
+                    else:
+                        self.assertTrue(alias.is_file())
+                        self.assertFalse(os.path.islink(alias))
+                        self.assertEqual(os.stat(alias).st_ino,
+                                         os.stat(Path(tmp,
+                                                     "collide.c")).st_ino)
+                    self.assertEqual(Path(tmp, "safe.c").read_bytes(), safe)
+                with self.subTest(case="%s-self" % mode):
+                    # A derived output that aliases its own input under a
+                    # different path: tmp/input.o links to sub/input.o, so
+                    # `qcc -c -x c sub/input.o` plans the output "input.o"
+                    # in the current directory with the same inode.
+                    sub = os.path.join(tmp, "sub")
+                    os.makedirs(sub, exist_ok=True)
+                    Path(sub, "input.o").write_bytes(source)
+                    alias = Path(tmp, "input.o")
+                    if mode == "symlink":
+                        os.symlink(os.path.join("sub", "input.o"), alias)
+                    else:
+                        os.link(Path(sub, "input.o"), alias)
+                    p = run([QCC, "-c", "-x", "c", os.path.join("sub",
+                                                               "input.o")],
+                            cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn("qcc: error: output 'input.o' is also an "
+                                  "input file", p.stderr)
+                    self.assertEqual(Path(sub, "input.o").read_bytes(), source)
+                    alias.unlink()
+                    shutil.rmtree(sub, ignore_errors=True)
+                with self.subTest(case="%s-derived-to-own-input" % mode):
+                    # The derived output of one input aliases that same
+                    # input: safe.o is a link to safe.c itself.
+                    alias = Path(tmp, "safe.o")
+                    if os.path.lexists(alias):
+                        alias.unlink()
+                    if mode == "symlink":
+                        os.symlink("safe.c", alias)
+                    else:
+                        os.link(Path(tmp, "safe.c"), alias)
+                    p = run([QCC, "-c", "safe.c"], cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn("qcc: error: output 'safe.o' is also an "
+                                  "input file", p.stderr)
+                    self.assertEqual(Path(tmp, "safe.c").read_bytes(), safe)
+                    alias.unlink()
+
     def test_output_failure_preserves_destination(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp, "main.c")

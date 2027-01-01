@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build qcc with ASan/UBSan and run the unit, frontend, negative and e2e suites."""
+"""Build qcc with ASan/UBSan and run the unit (every tests/test_*.c probe),
+frontend, negative, multi-TU and e2e suites."""
 
 import glob
 import os
@@ -12,12 +13,30 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
 INCLUDE = os.path.join(REPO, "include")
 SOURCES = sorted(str(p) for p in Path(REPO, "src").glob("*.c"))
+# Full standalone-probe inventory: every tests/test_*.c file. (pp_dump.c is
+# not a unit probe; it is compiled separately below as the frontend probe.)
+# Each probe is built against all src/*.c objects except main.o with the same
+# CFLAGS as the sanitized qcc. Probes were verified to build and pass under
+# ASan/UBSan with these exact flags; add a new tests/test_*.c probe here as
+# well as to UNIT_PROBES in Makefile (and WIN_UNIT_NAMES in Makefile.windows
+# only if the probe is portable).
+# Platform notes: this script is POSIX-only -- it needs `cc` with GCC-style
+# -fsanitize flags and POSIX paths -- and has no Windows support; native
+# Windows verification is unavailable, so no Windows parity is claimed.
+# Probes excluded from the Windows unit list in Makefile.windows:
+# test_error (pty/termios capture), test_ast (dup2/tmpfile stdout capture),
+# test_parser, test_source, test_semantics (mkstemp /tmp scratch files),
+# and test_optimize, test_logger (absent from that list without a documented
+# reason). test_x86_asm is portable (no POSIX-only headers) and is on the
+# Windows list.
 UNIT_TESTS = [
-    "test_config", "test_error", "test_hashmap", "test_llir",
+    "test_config", "test_error", "test_hashmap", "test_ir_pool",
+    "test_literal", "test_llir",
     "test_optimize", "test_opt_cse", "test_opt_licm", "test_opt_strength",
     "test_opt_inline", "test_ast", "test_lexer", "test_logger", "test_parser",
-    "test_source", "test_symbol", "test_token",
-    "test_x86_abi", "test_x86_encode", "test_x86_lower", "test_x86_object",
+    "test_semantics", "test_source", "test_symbol", "test_token",
+    "test_x86_abi", "test_x86_asm", "test_x86_encode", "test_x86_lower",
+    "test_x86_object",
 ]
 CFLAGS = [
     "-D_DEFAULT_SOURCE", "-I", INCLUDE, "-std=c99", "-g", "-O1",

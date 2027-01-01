@@ -12,7 +12,7 @@ commands run from the repository root.
 | `make ir-check` / `make multi-check` | Runs only the IR dump/SSA checks or the multi-translation-unit link checks. |
 | `make check` | Runs both `make tests` and `make e2e`. |
 | `make selfhost` | Runs `tools/run_selfhost.py`: stage1 compiles every `src/*.c`, links stage2, stage2 compiles every source again, links stage3, and stage3 compiles and runs a smoke program. |
-| `make sanitize-check` | Compiles the compiler and probes with AddressSanitizer + UndefinedBehaviorSanitizer and runs the unit, frontend, negative and e2e suites under them (`tools/run_sanitize.py`). |
+| `make sanitize-check` | Compiles the compiler and probes with AddressSanitizer + UndefinedBehaviorSanitizer and runs the unit suite (every `tests/test_*.c` probe), the frontend, negative, multi-TU and e2e suites under them (`tools/run_sanitize.py`). |
 | `make check-all` | Runs `check`, `selfhost`, and `sanitize-check`. |
 | `make fuzz` | Runs `tools/run_fuzz.py ./qcc`: uses Csmith to generate random C programs and classifies each qcc compile as a valid binary, a clean compiler error, or a crash. Defaults are bounded; set `FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_JOBS` to control a run. |
 
@@ -69,7 +69,8 @@ with status 2.
 
 * `tests/test_*.c` — standalone C unit probes linked against the compiler
   objects except `main.o`; each returns zero on success. They cover the
-  token/source/lexer/parser/symbol/logger/AST modules, literal decoding and
+  token/source/lexer/parser/symbol/logger/AST modules, the IR allocation
+  pool (`test_ir_pool`), literal decoding and
   constant evaluation (`test_literal`), configuration parsing, diagnostics
   (located helpers, caret rendering and pty color gating in `test_error`),
   semantics conversion annotations (`test_semantics`), LLIR mutation helpers,
@@ -109,13 +110,35 @@ with status 2.
   layout, instruction encoding, ELF64/COFF64 object serialization (including
   ELF `.tdata`/`.tbss` TLS sections and `R_X86_64_TPOFF32` relocations),
   lowering of scalar integer/FP, loads/stores, allocas, phis, calls, data and
-  relocations, and inline-asm helper assembly. `test_x86_asm` uses POSIX-only
-  headers (`<unistd.h>`), so it is built and run by `make unit` on POSIX hosts
-  only; the Windows `Makefile.windows` unit list does not include it (the
-  `x86_asm.c` module itself is still compiled into `qcc.exe` on Windows).
+  relocations, and inline-asm helper assembly. `test_x86_asm` is portable
+  (no POSIX-only headers) and is listed in both the POSIX `UNIT_PROBES`
+  list and the Windows `WIN_UNIT_NAMES` list in `Makefile.windows`; native
+  Windows execution has not been verified on this host.
 * `tests/test_optimize.c` — optimizer registry, scalar/CFG passes, mem2reg,
   SSA construction/verification (including refusal on unreachable CFGs),
   mutation helpers, register-allocation classes/coalescing and copy erasure.
+
+## Platform coverage
+
+All suites are developed and verified on POSIX (Linux) hosts. Native Windows
+verification is unavailable on the development hosts, so nothing here claims
+Windows parity.
+
+* POSIX-only in practice: `tools/run_sanitize.py` (needs `cc` with GCC-style
+  `-fsanitize=address,undefined` flags and POSIX paths),
+  `tools/run_tests.py`, `tools/run_negative.py` and `tools/run_multi.py`.
+* `tools/run_e2e.py` carries `IS_WINDOWS` branches so it can run on Windows
+  hosts, but it is verified on POSIX only. The
+  `test_derived_output_alias_via_link` cases exercise POSIX
+  symlink/hardlink semantics and skip on Windows.
+* Unit probes: POSIX `make unit` builds and runs every `tests/test_*.c`
+  probe. The Windows unit list in `Makefile.windows` (`WIN_UNIT_NAMES`) is a
+  subset: `test_error` (pty/termios capture), `test_ast` (`dup2`/`tmpfile`
+  stdout capture), `test_parser`, `test_source` and `test_semantics`
+  (`mkstemp` scratch files under `/tmp`) are POSIX-only, and
+  `test_optimize` and `test_logger` are excluded there because they use
+  POSIX `open_memstream`, which the `clang-cl` toolchain lacks. Whether the
+  Windows list passes natively is not verified on this host.
 
 ## Adding tests
 
@@ -127,7 +150,10 @@ with status 2.
   shape (located line, single error, clean streams), not by exact prose.
 * Add unit assertions to the matching `tests/test_*.c` probe. Probes are built
   by the `build/%: tests/%.c` pattern rule and linked with all `src/*.c`
-  objects except `main.o`; add new probe names to `UNIT_PROBES` in `Makefile`.
+  objects except `main.o`; add new probe names to `UNIT_PROBES` in `Makefile`
+  and to `UNIT_TESTS` in `tools/run_sanitize.py` so both inventories stay
+  identical (add the name to `WIN_UNIT_NAMES` in `Makefile.windows` only
+  when the probe is portable).
 * Keep output deterministic. A successful probe and `make tests` run must
   leave stdout clean except for expected dump/probe output hidden by the
   Makefile loop.

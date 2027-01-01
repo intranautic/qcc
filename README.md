@@ -166,13 +166,20 @@ Both targets keep the shipped `configure` script and its support files.
 
 Without a configured GNUmakefile, GNU Make uses the standalone Makefile. The
 native backend needs no downloaded dependency; `make` builds `qcc`, `make
-unit` builds and runs the portable unit probes, and `make e2e` runs the
+unit` builds and runs every unit probe in `tests/`, and `make e2e` runs the
 end-to-end suite.
 
 On Windows, the Makefile includes `Makefile.windows` and builds a native
 `qcc.exe` with `clang-cl` (or another MSVC-compatible compiler selected with
 `WIN_CC`). `make -f Makefile.windows unit` builds and runs the portable unit
-probes. Executables linked by `qcc.exe` use `clang` when available, falling
+probes — a subset of the POSIX list: the pty-based `test_error`, the
+`dup2`/`tmpfile`-based `test_ast` and the `mkstemp`-under-`/tmp` probes
+(`test_parser`, `test_source`, `test_semantics`) are POSIX-only and are
+excluded there, as are `test_optimize` and `test_logger` (POSIX
+`open_memstream`, absent in the `clang-cl` toolchain). Native Windows test
+results are not verified on POSIX development hosts, so no Windows parity is
+claimed for any suite.
+Executables linked by `qcc.exe` use `clang` when available, falling
 back to `clang-cl` (override with `QCC_LD` or `QCC_CC`). The default target is
 `amd64_win` (COFF64); when `--target=amd64_sysv` is requested on Windows,
 `qcc.exe` discovers a Linux sysroot from WSL
@@ -235,12 +242,16 @@ The wrapper runs the same targets, so its default prefix also depends on
 whether it is invoked as root or as an ordinary user.
 
 Use `make check` to run the unit probes, frontend and negative diagnostic
-suites, and the end-to-end compile-and-run suite. `make selfhost` performs a
-two-stage self-hosting build, and `make sanitize-check` reruns the unit,
-frontend, negative and end-to-end suites under AddressSanitizer and
-UndefinedBehaviorSanitizer. `make check-all` combines all three, and
-`make fuzz` runs the bounded Csmith-backed compiler fuzzer. See
-[`docs/testing.md`](docs/testing.md) for the test layout and instructions on
+suites, the IR dump/SSA checks, the multi-translation-unit link checks, and
+the end-to-end compile-and-run suite. `make selfhost` performs a
+two-stage self-hosting build, and `make sanitize-check` reruns the unit
+(every `tests/test_*.c` probe), frontend, negative, multi-TU and end-to-end
+suites
+under AddressSanitizer and UndefinedBehaviorSanitizer. `make check-all`
+combines all three, and `make fuzz` runs the bounded Csmith-backed compiler
+fuzzer. See [`docs/testing.md`](docs/testing.md) for the test layout, the
+per-suite platform coverage (POSIX-only versus Windows-applicable, without
+claims of native Windows verification) and instructions on
 adding cases.
 
 ```sh
