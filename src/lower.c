@@ -182,12 +182,24 @@ static void lower_state_clear(Lower *l) {
   l->switch_depth = l->switch_cap = 0;
 }
 
+static int grow_capacity(int cap, int initial, size_t elem_size, int *next) {
+  int grown;
+  if (cap < 0 || elem_size == 0 || cap > INT_MAX / 2)
+    return -1;
+  grown = cap ? cap * 2 : initial;
+  if ((size_t)grown > SIZE_MAX / elem_size)
+    return -1;
+  *next = grown;
+  return 0;
+}
+
 static int push_break(Lower *l, IrBlock *block) {
   if (l->break_depth == l->break_cap) {
-    if (l->break_cap > INT_MAX / 2)
+    int cap;
+    IrBlock **grown;
+    if (grow_capacity(l->break_cap, 128, sizeof *grown, &cap) != 0)
       return -1;
-    int cap = l->break_cap ? l->break_cap * 2 : 128;
-    IrBlock **grown = (IrBlock **)realloc(l->breaks, (size_t)cap * sizeof *grown);
+    grown = (IrBlock **)realloc(l->breaks, (size_t)cap * sizeof *grown);
     if (!grown)
       return -1;
     l->breaks = grown;
@@ -199,10 +211,11 @@ static int push_break(Lower *l, IrBlock *block) {
 
 static int push_continue(Lower *l, IrBlock *block) {
   if (l->continue_depth == l->continue_cap) {
-    if (l->continue_cap > INT_MAX / 2)
+    int cap;
+    IrBlock **grown;
+    if (grow_capacity(l->continue_cap, 128, sizeof *grown, &cap) != 0)
       return -1;
-    int cap = l->continue_cap ? l->continue_cap * 2 : 128;
-    IrBlock **grown = (IrBlock **)realloc(l->continues, (size_t)cap * sizeof *grown);
+    grown = (IrBlock **)realloc(l->continues, (size_t)cap * sizeof *grown);
     if (!grown)
       return -1;
     l->continues = grown;
@@ -214,10 +227,11 @@ static int push_continue(Lower *l, IrBlock *block) {
 
 static int push_switch(Lower *l, SwitchCtx *ctx) {
   if (l->switch_depth == l->switch_cap) {
-    if (l->switch_cap > INT_MAX / 2)
+    int cap;
+    SwitchCtx **grown;
+    if (grow_capacity(l->switch_cap, 64, sizeof *grown, &cap) != 0)
       return -1;
-    int cap = l->switch_cap ? l->switch_cap * 2 : 64;
-    SwitchCtx **grown = (SwitchCtx **)realloc(l->switches, (size_t)cap * sizeof *grown);
+    grown = (SwitchCtx **)realloc(l->switches, (size_t)cap * sizeof *grown);
     if (!grown)
       return -1;
     l->switches = grown;
@@ -4650,44 +4664,65 @@ static int lower_function(Lower *l, Node *node) {
   if (l->failed)
     return -1;
 
-  for (param = node->decl.params; param; param = param->next) {
-    int id;
-    IrValue addr, pv;
-    Node *p = param;
-    pv = ir_none();
-    for (IrParam *ip = fn->params; ip; ip = ip->next) {
-      const char *pn = p->decl.name ? p->decl.name->spelling : "";
-      if (!strcmp(ip->name, pn)) {
-        pv = ip->value;
-        break;
+  {
+    size_t nparams = ir_param_count(fn);
+    const IrParam **lookup = NULL;
+
+    if (nparams > 0) {
+      lookup = malloc(nparams * sizeof *lookup);
+      if (!lookup) {
+        fail_at(l, node, "out of memory while lowering");
+        return -1;
+      }
+      for (size_t pi = 0; pi < nparams; pi++)
+        lookup[pi] = ir_param_at(fn, pi);
+    }
+    for (param = node->decl.params; param; param = param->next) {
+      int id;
+      IrValue addr, pv;
+      Node *p = param;
+      pv = ir_none();
+      for (size_t pi = 0; pi < nparams; pi++) {
+        const IrParam *ip = lookup[pi];
+        const char *pn = p->decl.name ? p->decl.name->spelling : "";
+        if (ip && !strcmp(ip->name, pn)) {
+          pv = ip->value;
+          break;
+        }
+      }
+      id = (param->symbol && param->symbol->id) ? param->symbol->id
+                                                : param->binding_id;
+      if (is_aggregate_type(param->type)) {
+        size_t bytes = static_type_size(param->type, NULL);
+        int alloc = (int)((bytes + 15u) & ~15u);
+        if (alloc <= 0)
+          alloc = 16;
+        addr = ir_temp(fn, IR_PTR);
+        if (ir_alloc(entry, addr, alloc) != 0 || slot_add(l, id, addr) != 0) {
+          fail_at(l, param,
+                  "cannot allocate aggregate parameter in IR lowering");
+          free(lookup);
+          return -1;
+        }
+        if (lower_memcpy(l, addr, pv, bytes, param) != 0) {
+          free(lookup);
+          return -1;
+        }
+      } else {
+        IrType it = ir_type_of(param->type);
+        int size = it == IR_W || it == IR_S ? 4 : 8;
+        addr = ir_temp(fn, IR_PTR);
+        if (ir_alloc(entry, addr, size) != 0 || slot_add(l, id, addr) != 0 ||
+            ir_store_width(entry, pv, addr,
+                           param->type->size > 0 ? param->type->size : size) !=
+                0) {
+          fail_at(l, param, "cannot store parameter in IR lowering");
+          free(lookup);
+          return -1;
+        }
       }
     }
-    id = (param->symbol && param->symbol->id) ? param->symbol->id
-                                              : param->binding_id;
-    if (is_aggregate_type(param->type)) {
-      size_t bytes = static_type_size(param->type, NULL);
-      int alloc = (int)((bytes + 15u) & ~15u);
-      if (alloc <= 0)
-        alloc = 16;
-      addr = ir_temp(fn, IR_PTR);
-      if (ir_alloc(entry, addr, alloc) != 0 || slot_add(l, id, addr) != 0) {
-        fail_at(l, param, "cannot allocate aggregate parameter in IR lowering");
-        return -1;
-      }
-      if (lower_memcpy(l, addr, pv, bytes, param) != 0)
-        return -1;
-    } else {
-      IrType it = ir_type_of(param->type);
-      int size = it == IR_W || it == IR_S ? 4 : 8;
-      addr = ir_temp(fn, IR_PTR);
-      if (ir_alloc(entry, addr, size) != 0 || slot_add(l, id, addr) != 0 ||
-          ir_store_width(entry, pv, addr,
-                         param->type->size > 0 ? param->type->size : size) !=
-              0) {
-        fail_at(l, param, "cannot store parameter in IR lowering");
-        return -1;
-      }
-    }
+    free(lookup);
   }
 
   if (lower_stack_guard_entry(l, entry, node) != 0)
@@ -5456,7 +5491,8 @@ int lower_unit(Unit *unit, IrModule **out) {
   for (n = unit->tree->decl.body; n && !l.failed; n = n->next) {
     switch (n->kind) {
     case NODE_FUNCTION:
-      lower_function(&l, n);
+      if (lower_function(&l, n) != 0 && !l.failed)
+        fail_at(&l, n, "cannot lower function in IR lowering");
       break;
     case NODE_PROTOTYPE:
     case NODE_OBJECT:

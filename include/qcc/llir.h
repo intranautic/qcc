@@ -225,6 +225,10 @@ int ir_data_export(IrModule *m, const char *name);
 int ir_data_thread_local(IrModule *m, const char *name);
 int ir_add_asm_helper(IrModule *m, const char *name, const char *body);
 const char *ir_data_lookup(IrModule *m, const char *name);
+/* Parameters in declaration order. Null-safe: ir_param_count(NULL) is 0 and
+ * ir_param_at returns NULL for a null function or an out-of-range index. */
+size_t ir_param_count(const IrFunction *f);
+const IrParam *ir_param_at(const IrFunction *f, size_t index);
 int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out);
 int ir_append(IrBlock *b, IrOp op, IrValue dest, IrValue a, IrValue rhs);
 int ir_neg(IrBlock *b, IrValue dest, IrValue a);
@@ -251,10 +255,11 @@ int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
 int ir_set_variadic(IrFunction *f, int variadic);
 int ir_set_export(IrFunction *f, int exported);
 /* Bump f's version to mark it changed. The module version is left alone:
- * no module-version readers exist, matching ir_set_ordered_memory. */
+ * no production code reads the module version; tests only observe that it
+ * grows. */
 int ir_mark_changed(IrFunction *f);
 /* The only way to mark a module as containing ordered (volatile/atomic)
- * memory accesses. Zero clears the mark. */
+ * memory accesses. Zero clears the mark. Bumps the module version. */
 int ir_set_ordered_memory(IrModule *m, int ordered);
 int ir_vastart(IrBlock *b, IrValue addr);
 int ir_vaend(IrBlock *b, IrValue addr);

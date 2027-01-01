@@ -2,6 +2,7 @@
 #include "qcc/txn.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 static void test_module_pool_prune(void) {
   enum { N = 192 };
@@ -242,7 +243,6 @@ static void test_pool_erase_iteration(void) {
   {
     IrInstH seen[3];
     int nseen = 0;
-    IrInst *cur, *nxt;
     IR_FOREACH_INST_SAFE(b, cur, nxt) {
       assert(nseen < 3);
       seen[nseen++] = ir_inst_handle(b, cur);
@@ -258,12 +258,48 @@ static void test_pool_erase_iteration(void) {
 
 static void test_module_ordered_memory(void) {
   IrModule *m = ir_module_new();
+  uint64_t ver;
   assert(!m->has_ordered_memory);
   assert(ir_set_ordered_memory(NULL, 1) < 0);
   assert(!m->has_ordered_memory);
+  ver = m->version;
   assert(ir_set_ordered_memory(m, 1) == 0 && m->has_ordered_memory == 1);
+  assert(m->version == ver + 1);
+  ver = m->version;
   assert(ir_set_ordered_memory(m, 0) == 0 && !m->has_ordered_memory);
+  assert(m->version == ver + 1);
+  ver = m->version;
   assert(ir_set_ordered_memory(m, 7) == 0 && m->has_ordered_memory == 1);
+  assert(m->version == ver + 1);
+  ir_module_destroy(m);
+}
+
+static void test_param_accessors(void) {
+  IrModule *m = ir_module_new();
+  IrFunction *f = ir_function(m, "params", IR_W);
+  IrValue a, b, c;
+  const IrParam *p;
+  assert(ir_param_count(NULL) == 0);
+  assert(ir_param_at(NULL, 0) == NULL);
+  assert(ir_param_count(f) == 0);
+  assert(ir_param_at(f, 0) == NULL);
+  assert(ir_param(f, "a", IR_W, &a) == 0);
+  assert(ir_param(f, "b", IR_PTR, &b) == 0);
+  assert(ir_param(f, "c", IR_D, &c) == 0);
+  assert(ir_param_count(f) == 3);
+  p = ir_param_at(f, 0);
+  assert(p && !strcmp(p->name, "a") && p->type == IR_W &&
+         p->value.type == IR_W && p->value.temp == a.temp);
+  p = ir_param_at(f, 1);
+  assert(p && !strcmp(p->name, "b") && p->type == IR_PTR &&
+         p->value.type == IR_PTR && p->value.temp == b.temp);
+  p = ir_param_at(f, 2);
+  assert(p && !strcmp(p->name, "c") && p->type == IR_D &&
+         p->value.type == IR_D && p->value.temp == c.temp);
+  assert(ir_param_at(f, 3) == NULL);
+  assert(ir_param_at(f, (size_t)-1) == NULL);
+  assert(ir_param(f, "a", IR_W, &a) < 0);
+  assert(ir_param_count(f) == 3);
   ir_module_destroy(m);
 }
 
@@ -468,6 +504,7 @@ static void test_module_txn_partial(void) {
 
 int main(void) {
   test_module_ordered_memory();
+  test_param_accessors();
   test_phi_set_args();
   test_redirect_successor();
   test_mark_changed();

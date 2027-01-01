@@ -74,6 +74,7 @@ int ir_set_ordered_memory(IrModule *m, int ordered) {
   if (!m)
     return -1;
   m->has_ordered_memory = ordered ? 1 : 0;
+  m->version++;
   return 0;
 }
 
@@ -141,16 +142,16 @@ IrBlock *ir_block_insert_after(IrFunction *f, IrBlock *after,
   return block_after(f, after, name);
 }
 
-IrValue ir_none(void) { return (IrValue){IR_VOID, NULL, 0, NULL}; }
+IrValue ir_none(void) { return (IrValue){IR_VOID, NULL, 0, NULL, 0}; }
 static IrValue invalid_value(void) {
-  return (IrValue){IR_INVALID, NULL, 0, NULL};
+  return (IrValue){IR_INVALID, NULL, 0, NULL, 0};
 }
 
 IrValue ir_imm(IrType type, int64_t imm) {
   if (type != IR_W && type != IR_L && type != IR_PTR && type != IR_S &&
       type != IR_D)
     return invalid_value();
-  return (IrValue){type, NULL, imm, NULL};
+  return (IrValue){type, NULL, imm, NULL, 0};
 }
 
 IrValue ir_global(const char *name, IrType type) {
@@ -175,7 +176,7 @@ IrValue ir_temp(IrFunction *f, IrType type) {
   *t = (IrTemp){.older = f->newest_temp, .owner = f, .type = type, .id = h - 1};
   f->newest_temp = h;
   f->version++;
-  return (IrValue){type, t, 0, NULL};
+  return (IrValue){type, t, 0, NULL, 0};
 }
 
 IrValue ir_temp_scratch_typed(IrFunction *f, IrType type) {
@@ -425,6 +426,24 @@ const char *ir_data_string(IrModule *m, const char *bytes, size_t length) {
   m->data_count++;
   m->version++;
   return d->name;
+}
+
+size_t ir_param_count(const IrFunction *f) {
+  size_t count = 0;
+  if (!f)
+    return 0;
+  for (const IrParam *p = f->params; p; p = p->next)
+    count++;
+  return count;
+}
+
+const IrParam *ir_param_at(const IrFunction *f, size_t index) {
+  const IrParam *p;
+  if (!f)
+    return NULL;
+  for (p = f->params; p && index > 0; index--)
+    p = p->next;
+  return p;
 }
 
 int ir_param(IrFunction *f, const char *name, IrType type, IrValue *out) {
