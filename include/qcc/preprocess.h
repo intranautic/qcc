@@ -44,8 +44,9 @@ int pp_located_error(Source *source, const Token *at, const char *message);
 
 /*
  * Directive dispatch (src/directive.c): the directive line
- * toks[begin, end) starts with a `#` at `begin`.  #define, #undef and the
- * null directive are handled, anything else is rejected.  Returns 0 on
+ * toks[begin, end) starts with a `#` at `begin`.  Handles conditional
+ * groups, #include/#include_next, macro definition and removal, #line,
+ * #error, #pragma, and the null directive.  Returns 0 on
  * success, a positive status after a located diagnostic, -1 on a
  * programming error.
  */
@@ -89,8 +90,6 @@ int ppexpr_eval(Lexer *lexer, Token **toks, size_t count, long *out);
 /*
  * Run C99 translation phase 4 over the current scan: directives are
  * dispatched line by line and every other logical line is macro-expanded.
- * #define defines object-like and function-like macros (6.10.3), #undef
- * and the null directive are honored, every other directive is rejected.
  * Macro invocations have their arguments prescanned unless they are
  * operands of # or ##, the substituted list is rescanned with the
  * invoking name disabled so recursive references terminate, and tokens are

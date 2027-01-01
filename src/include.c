@@ -17,6 +17,8 @@
 #include "qcc/path.h"
 #include "qcc/preprocess.h"
 
+#include "preprocess_internal.h"
+
 /* Built-in compatibility header used when a program includes
  * <stdatomic.h>; its macros lower directly to qcc atomic builtins. */
 static const char builtin_stdatomic[] =
@@ -142,23 +144,9 @@ static const char builtin_stdatomic[] =
     "\n"
     "#endif\n";
 
-/* The conditional-group state lives in directive.c; this task's file
-   list is closed, so the hooks are declared here, like the driver in
-   preprocess.c declares its own.  The #line adjustment is per-Source
-   state (source->line_delta, 6.10.4p4): a fresh header starts at 0 and
-   the includer keeps its own. */
-extern bool conditional_active(void);
-extern int conditional_balance(Source *source, size_t base);
-extern size_t conditional_depth(void);
-
 /* the include stack of 6.10.2p4 (64 levels, like the cond stack) */
 #define INCLUDE_DEPTH_MAX ((size_t)64)
 
-/*
- * The #line adjustment (6.10.4p4) is applied after expansion has fixed
- * the use-site locations: every token copied since `first` reports its
- * line shifted by `delta`.  Mirrors the driver in preprocess.c.
- */
 static const char builtin_intrinsics[] =
     "#ifndef _QCC_INTRINSICS_H\n"
     "#define _QCC_INTRINSICS_H\n"
@@ -175,15 +163,6 @@ static const char builtin_intrinsics[] =
     "#define __rdtsc() __qcc_rdtsc()\n"
     "#define __rdtscp(a) __qcc_rdtscp(a)\n"
     "#endif\n";
-
-static void apply_line_delta(PpTokenList *out, size_t first, int delta) {
-  if (delta == 0)
-    return;
-  for (size_t k = first; k < out->count; ++k) {
-    out->items[k]->line += delta;
-    out->items[k]->end_line += delta;
-  }
-}
 
 /*
  * Marker-to-record table for one linear splice pass.  Markers are unique
@@ -613,7 +592,7 @@ static int include_process_impl(Lexer *lexer, Source *includer,
                                     "out of memory while preprocessing");
           break;
         }
-        apply_line_delta(&out, first, header->line_delta);
+        pp_apply_line_delta(&out, first, header->line_delta);
         ++i;
         continue;
       }
@@ -643,7 +622,7 @@ static int include_process_impl(Lexer *lexer, Source *includer,
                                       "out of memory while preprocessing");
             break;
           }
-          apply_line_delta(&out, out.count - 1, delta);
+          pp_apply_line_delta(&out, out.count - 1, delta);
         }
         i = end + 1;
       } else if (!conditional_active()) {
@@ -658,7 +637,7 @@ static int include_process_impl(Lexer *lexer, Source *includer,
                                       "out of memory while preprocessing");
             break;
           }
-          apply_line_delta(&out, first, header->line_delta);
+          pp_apply_line_delta(&out, first, header->line_delta);
         }
         i = end + 1;
       } else {
@@ -675,7 +654,7 @@ static int include_process_impl(Lexer *lexer, Source *includer,
           status = expanded;
           break;
         }
-        apply_line_delta(&out, first, header->line_delta);
+        pp_apply_line_delta(&out, first, header->line_delta);
         i = next;
       }
     }

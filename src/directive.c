@@ -16,15 +16,7 @@
 #include "qcc/preprocess.h"
 #include "qcc/source.h"
 
-/* the quoted-include splice driver (include.c); its header list is closed,
-   so the prototypes live here */
-int include_process(Lexer *lexer, Source *includer, const Token *directive,
-                    const char *filename, int angled);
-int include_next_process(Lexer *lexer, Source *includer,
-                         const Token *directive, const char *filename,
-                         int angled);
-int include_exists(Lexer *lexer, Source *includer, const char *filename,
-                   int angled, int next);
+#include "preprocess_internal.h"
 
 /* the replacement lists must agree token for token (6.10.3p2) */
 static bool same_replacement(const Macro *macro, Token **toks, size_t count) {

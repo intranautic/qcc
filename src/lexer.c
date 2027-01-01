@@ -405,11 +405,8 @@ void lexer_pp_take(Lexer *lexer, Token **tokens, size_t count) {
 
 /*
  * Splice the preprocessed header streams recorded by include_process into
- * the installed scan, at the newline their #include line marked.  Lives in
- * include.c; the prototype stays local because no header of this task's
- * file list owns it.
+ * the installed scan, at the newline their #include line marked.
  */
-extern int include_splice(Lexer *lexer);
 
 int lexer_classify(Lexer *lexer) {
   if (!lexer)

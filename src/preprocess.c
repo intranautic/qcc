@@ -12,16 +12,14 @@
 #include "qcc/source.h"
 #include "qcc/token.h"
 
-extern int include_process(Lexer *lexer, Source *includer,
-                           const Token *directive, const char *filename,
-                           int angled);
+#include "preprocess_internal.h"
 
 /*
  * The #line adjustment (6.10.4p4) is applied after expansion has fixed
  * the use-site locations: every token copied since `first` reports its
  * line shifted by `delta`.
  */
-static void apply_line_delta(PpTokenList *out, size_t first, int delta) {
+void pp_apply_line_delta(PpTokenList *out, size_t first, int delta) {
   if (delta == 0)
     return;
   for (size_t k = first; k < out->count; ++k) {
@@ -216,7 +214,7 @@ int preprocess_run(Lexer *lexer) {
             pp_located_error(source, tok, "out of memory while preprocessing");
         break;
       }
-      apply_line_delta(&out, first, source->line_delta);
+      pp_apply_line_delta(&out, first, source->line_delta);
       ++i;
       continue;
     }
@@ -244,7 +242,7 @@ int preprocess_run(Lexer *lexer) {
                                     "out of memory while preprocessing");
           break;
         }
-        apply_line_delta(&out, out.count - 1, delta);
+        pp_apply_line_delta(&out, out.count - 1, delta);
       }
       i = end + 1;
     } else if (!conditional_active()) {
@@ -259,7 +257,7 @@ int preprocess_run(Lexer *lexer) {
                                     "out of memory while preprocessing");
           break;
         }
-        apply_line_delta(&out, first, source->line_delta);
+        pp_apply_line_delta(&out, first, source->line_delta);
       }
       i = end + 1;
     } else {
@@ -276,7 +274,7 @@ int preprocess_run(Lexer *lexer) {
         status = expanded;
         break;
       }
-      apply_line_delta(&out, first, source->line_delta);
+      pp_apply_line_delta(&out, first, source->line_delta);
       i = next;
     }
   }
