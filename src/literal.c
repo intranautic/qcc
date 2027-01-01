@@ -569,27 +569,45 @@ int literal_parse_int(const char *s, LiteralIntInfo *out) {
   }
   if (!seen)
     return literal_int_invalid(s);
-  while (*p == 'u' || *p == 'U') {
-    ucount++;
-    if (ucount > 1)
-      return literal_int_invalid(s);
+  if (*p == 'u' || *p == 'U') {
+    ucount = 1;
     p++;
   }
-  while (*p == 'l' || *p == 'L') {
-    if (lcase == 0)
-      lcase = *p;
-    else if (*p != lcase)
+  if (*p == 'i' || *p == 'I') {
+    int bits = 0;
+    char c1 = p[1], c2 = p[2];
+    if (c1 == '8') {
+      bits = 8;
+      p += 2;
+    } else if (c1 == '1' && c2 == '6') {
+      bits = 16;
+      p += 3;
+    } else if (c1 == '3' && c2 == '2') {
+      bits = 32;
+      p += 3;
+    } else if (c1 == '6' && c2 == '4') {
+      bits = 64;
+      p += 3;
+    } else {
       return literal_int_invalid(s);
-    lcount++;
-    if (lcount > 2)
+    }
+    if (bits == 64)
+      lcount = 2;
+    if (*p == 'u' || *p == 'U')
       return literal_int_invalid(s);
-    p++;
-  }
-  if (ucount == 0) {
-    while (*p == 'u' || *p == 'U') {
-      ucount++;
-      if (ucount > 1)
+  } else {
+    while (*p == 'l' || *p == 'L') {
+      if (lcase == 0)
+        lcase = *p;
+      else if (*p != lcase)
         return literal_int_invalid(s);
+      lcount++;
+      if (lcount > 2)
+        return literal_int_invalid(s);
+      p++;
+    }
+    if (ucount == 0 && (*p == 'u' || *p == 'U')) {
+      ucount = 1;
       p++;
     }
   }

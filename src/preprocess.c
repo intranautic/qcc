@@ -30,6 +30,19 @@ static void apply_line_delta(PpTokenList *out, size_t first, int delta) {
   }
 }
 
+static const char windows_compat_directives[] =
+    "#define __pragma(...)\n"
+    "#define _Pragma(...)\n"
+    "#define __builtin_va_list char *\n"
+    "#define __has_feature(...) 0\n"
+    "#define __has_extension(...) 0\n"
+    "#define __has_builtin(...) 0\n"
+    "#define __has_attribute(...) 0\n"
+    "#define __has_c_attribute(...) 0\n"
+    "#define __has_cpp_attribute(...) 0\n"
+    "#define __has_declspec_attribute(...) 0\n"
+    "#define __building_module(...) 0\n";
+
 static int apply_cli_directives(Lexer *lexer, Source *source) {
   const Config *config = lexer->config;
   size_t total = 0;
@@ -40,18 +53,26 @@ static int apply_cli_directives(Lexer *lexer, Source *source) {
   size_t saved_count, saved_capacity, saved_index;
   Source *saved_source;
   int status = 0;
+  size_t compat =
+      (config && config_windows_target(config))
+          ? sizeof windows_compat_directives - 1
+          : 0;
 
-  if (!config || config->pp_directive_count == 0)
+  if (!config || (config->pp_directive_count == 0 && compat == 0))
     return 0;
   for (size_t i = 0; i < config->pp_directive_count; i++)
     total += strlen(config->pp_directives[i]);
-  text = (char *)malloc(total + 1);
+  text = (char *)malloc(total + compat + 1);
   if (!text)
     return source_error(source, 1, 1, "out of memory while preprocessing");
   for (size_t i = 0; i < config->pp_directive_count; i++) {
     size_t n = strlen(config->pp_directives[i]);
     memcpy(text + used, config->pp_directives[i], n);
     used += n;
+  }
+  if (compat != 0) {
+    memcpy(text + used, windows_compat_directives, compat);
+    used += compat;
   }
   text[used] = '\0';
   cmd = source_create_memory("<command-line>", text, used);

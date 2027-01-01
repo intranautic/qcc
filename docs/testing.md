@@ -16,8 +16,10 @@ commands run from the repository root.
 | `make check-all` | Runs `check`, `selfhost`, and `sanitize-check`. |
 | `make fuzz` | Runs `tools/run_fuzz.py ./qcc`: uses Csmith to generate random C programs and classifies each qcc compile as a valid binary, a clean compiler error, or a crash. Defaults are bounded; set `FUZZ_SEED`, `FUZZ_ITERATIONS`, `FUZZ_TIMEOUT`, and `FUZZ_JOBS` to control a run. |
 
-`make tests` expects QBE and a C compiler on `PATH` (or a configured backend,
-as described in `README.md`).
+`make tests` expects a C compiler and Python 3 on `PATH`; linking `qcc`
+executables on Windows requires `clang` or `clang-cl` (or `QCC_LD`/`QCC_CC`
+pointing at a usable driver). POSIX cross-linking uses `cc` or
+`x86_64-w64-mingw32-gcc` for Windows targets.
 
 ## Fuzz runner
 The fuzzer invokes [Csmith](https://github.com/csmith-project/csmith) to
@@ -70,9 +72,10 @@ with status 2.
   token/source/lexer/parser/symbol/logger/AST modules, literal decoding and
   constant evaluation (`test_literal`), configuration parsing, diagnostics
   (located helpers, caret rendering and pty color gating in `test_error`),
-  semantics conversion annotations (`test_semantics`), the QBE IL builder,
-  LLIR mutation helpers, CFG/dominance, SSA verification and construction,
-  optimizer/register-allocation placement and IR/QBE emission.
+  semantics conversion annotations (`test_semantics`), LLIR mutation helpers,
+  CFG/dominance, SSA verification and construction, optimizer/register
+  placement, and native x86-64 ABI/encoding/object/lowering
+  (`test_x86_abi`, `test_x86_encode`, `test_x86_object`, `test_x86_lower`).
 * `tests/pp_dump.c` — preprocessing/classification probe used by focused
   frontend tests. It dumps one `line:column class spelling` line per token.
 * `tests/e2e/*.c` — end-to-end compile-and-run fixtures. `run_e2e.py`
@@ -100,27 +103,13 @@ with status 2.
 * `tools/run_ir.py` — compiles every e2e fixture with `--dump-ir`, checks
   per-function single-assignment/defined-temp invariants, and verifies that
   x86-64 codegen fixtures lower to the expected LLIR operations.
-* `tests/test_ir_emit.c` — compiles C through the unit pipeline, finalizes
-  register placement, and checks the emitted QBE IL: static linkage, exported
-  data, subword loads/stores, signed and unsigned arithmetic/shifts,
-  `vastart`/`vaarg`, the `...` marker on direct and indirect variadic calls,
-  thread-local data/access, and direct `_Atomic` operations lowered to
-  libatomic calls.
-* `tests/test_codegen.c` — QBE builder tests including `qbe_trunc()` on immediates
-  and temporaries (the QBE 1.2 `movl` truncation workaround), assembled with
-  fatal assembler warnings.
+* `tests/test_x86_abi.c`, `test_x86_encode.c`, `test_x86_object.c`,
+  `test_x86_lower.c` — native x86-64 ABI classification/frame layout,
+  instruction encoding, ELF64/COFF64 object serialization, and lowering of
+  scalar integer/FP, loads/stores, allocas, phis, calls, data and relocations.
 * `tests/test_optimize.c` — optimizer registry, scalar/CFG passes, mem2reg,
   SSA construction/verification (including refusal on unreachable CFGs),
-  mutation helpers, register-allocation classes/coalescing, finalized
-  placement/copy erasure and emitter integration.
-* Atomics and threads — `tests/e2e/x86_atomic_ops.c` covers C11 atomic
-  operations across 1/2/4/8-byte widths, fences, flags, compare-exchange, and
-  direct `_Atomic` compound/inc/dec operations; `x86_pthread_tls.c` and
-  `pthread_cond.c` exercise glibc pthread creation/join, mutexes, condition
-  variables, shared atomic contention, and `_Thread_local`/`__thread` storage;
-  `tests/multi/tls_linkage` checks cross-translation-unit TLS symbols.
-  `-latomic` is added to qcc link commands automatically, and `-pthread` is
-  accepted and forwarded to the host link command.
+  mutation helpers, register-allocation classes/coalescing and copy erasure.
 
 ## Adding tests
 

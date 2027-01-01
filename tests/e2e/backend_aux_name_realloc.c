@@ -1,5 +1,5 @@
-/* Regression: QBE emitter auxiliary-name storage must stay stable across
- * reallocations while a comparison operand is being emitted. */
+/* Regression: many small functions with comparison operands must stay
+ * independent across code generation. */
 int g;
 int f0(long x) { return x != 0; }
 int f1(long x) { return x != 0; }

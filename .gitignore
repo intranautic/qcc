@@ -77,7 +77,5 @@ dkms.conf
 /config.log
 /config.status
 /GNUmakefile
-/.qbe-build/
-/qcc-qbe
 .deps/
 .dirstamp

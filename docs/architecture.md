@@ -1,9 +1,9 @@
 # Compiler architecture
 
 `qcc` compiles one C translation unit at a time through a checked AST, a typed
-low-level IR, CFG/SSA form, machine-independent optimization, virtual-register
-placement and QBE IL emission. Assembly and linking are delegated to `qbe` and
-the host `cc` driver.
+low-level IR, CFG/SSA form, machine-independent optimization and a native
+x86-64 lowering/object writer. Executable linking is delegated to a host link
+driver (`clang`/`clang-cl` on Windows, `cc` on SysV, or a mingw cross driver).
 
 This page describes the current pipeline and the contracts between components.
 Each component has its own document; see [readme.md](readme.md) for the index.
@@ -20,13 +20,14 @@ Each component has its own document; see [readme.md](readme.md) for the index.
 | IR and AST lowering | `llir.c`, `lower.c` |
 | CFG and SSA | `cfg.c`, `ssa.c` |
 | Optimization | `optimize.c`, `loop_opt.c` |
-| Register placement and QBE emission | `regalloc.c`, `ir_emit.c`, `codegen.c` |
+| Native x86-64 backend | `x86_lower.c`, `x86_abi.c`, `x86_encode.c`, `x86_object.c`, `runtime.c` |
 | Driver and toolchain | `main.c`, `config.c`, `path.c`, `toolchain.c`, `unit.c` |
 | Diagnostics | `error.c`, `logger.c`, `source.c`, `color.h` |
 
 `dataflow.c`/`dataflow.h` and `lopt.h` are currently empty placeholders.
-Liveness is implemented inside `regalloc.c`; dominators and dominance frontiers
-are built from `cfg.c` by the SSA and register-allocation passes.
+Liveness/placement helpers live in `regalloc.c`; dominators and dominance
+frontiers are built from `cfg.c` by the SSA passes. The native backend uses
+fixed stack slots per IR temporary.
 
 ## Translation-unit pipeline
 
@@ -67,18 +68,21 @@ are built from `cfg.c` by the SSA and register-allocation passes.
    arguments when needed.
 5. `cfg_sort_blocks()` orders blocks and the CFG/SSA verifier runs again.
 
-`--dump-ir` prints the module at this point; no register placement or QBE
+`--dump-ir` prints the module at this point; no native lowering or object
 emission has happened yet.
 
-### 3. Register placement and QBE emission (`emit_and_toolchain`)
+### 3. Native code generation (`emit_and_toolchain`)
 
-For object/assembly/executable output, the driver:
+For object/executable output, the driver:
 
-1. calls `regalloc_finalize()` to compute a `RegAllocPlacement` for every
-   function and erase coalesced copies;
-2. calls `ir_emit_qbe(module, placement, stream)` to translate the IR into QBE
-   IL using the placement's virtual names;
-3. runs `qbe -t amd64_sysv` and then `cc` to assemble and link.
+1. adds local runtime helper definitions (stack-protector guard hooks and
+   failure path) to the IR when referenced;
+2. calls `x86_lower_module(module, target, &error)` to lower the module into
+   an in-memory `X86Object` (ELF64 for `amd64_sysv`, COFF64 for `amd64_win`);
+3. writes the object atomically with `x86_object_write()`; `-c` stops here,
+   while link mode collects objects and invokes the selected linker driver.
+
+`-S` (assembly text) is rejected because the backend emits objects directly.
 
 Every stage returns `0` on success or a positive diagnostic status; internal
 failures are normalized to a non-zero status. A failed stage destroys its
@@ -105,8 +109,8 @@ clear previous results so the same unit can be re-run safely.
 ## Component contracts
 
 * **Target profile** — all sizes, alignments, ranks, signedness, ranges and
-  byte order come from `target_x86_64_linux()`; no host type property leaks
-  into the frontend.
+  byte order come from `target_x86_64_linux()` or `target_x86_64_windows()`;
+  no host type property leaks into the frontend.
 * **Literals and constants** — `literal.c` is the single implementation of
   C literal decoding, integer/float spelling classification, phase-7 string
   conversion and typed scalar constant folding. Callers pass a `ConstResolver`
@@ -122,12 +126,11 @@ clear previous results so the same unit can be re-run safely.
   termination and dominance (including phi arguments on incoming edges).
   `mem2reg` may only create phis for allocator slots after the CFG is fully
   reachable; otherwise the function is left unchanged.
-* **Placement and emission** — `RegAllocResult` colors virtual temporaries per
-  type class and records coalescing roots. `regalloc_finalize()` computes
-  placements for the module and erases copies whose endpoints share a root,
-  so `ir_emit_qbe()` consumes the exact IR the placement was computed for.
-  The emitter uses the placement's names (`rwN`/`rlN`/`rsN`/`rdN`) for colored
-  temps and `t<N>` for uncolored temps.
+* **Native lowering and objects** — `x86_lower_module()` lowers scalar IR,
+  loads/stores, allocas, phis, arithmetic, direct/indirect calls and data
+  objects for the selected x86-64 ABI; `x86_object_write()` serializes ELF64
+  or COFF64 relocatables. Runtime helpers are local to each object so
+  multi-source links do not collide.
 * **Diagnostics** — frontend and lowering report located diagnostics through
   `error.c` (`qcc_error_*`/`source_error`), which share one output path,
   `#line`-aware logical/physical position mapping, optional source-line/caret
@@ -145,8 +148,7 @@ clear previous results so the same unit can be re-run safely.
 * SSA construction is a real dominance-frontier/phi/rename implementation
   (`ssa_construct_function`) with a verifier used before and after the
   optimizer.
-* The optimizer registry was simplified (plain pass callbacks, no
-  `OptContext` API) and no longer contains a register-allocation pass.
-  Register placement moved to a finalization step consumed by the emitter.
+* Code generation is a native x86-64 lowering and object writer.
+  `regalloc.c` remains as an IR copy-coalescing helper covered by unit tests.
 * Loop vectorization/unrolling and the Csmith-backed fuzz runner are part of
   the default test surface.

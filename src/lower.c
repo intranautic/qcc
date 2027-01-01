@@ -1322,8 +1322,8 @@ static int lower_stack_guard_entry(Lower *l, IrBlock *entry, Node *at) {
     fail_at(l, at, "cannot allocate stack canary slot");
     return -1;
   }
-  /* Pass the slot address to the helper so the slot escapes and QBE keeps
-   * the canary in stack memory instead of forwarding it into a register. */
+  /* Pass the slot address to the helper so the slot escapes and the canary
+   * stays in stack memory instead of being forwarded into a register. */
   args[0] = slot;
   if (ir_call(entry, ir_none(), "__qcc_stack_chk_guard_init", 1, args) != 0) {
     fail_at(l, at, "cannot initialize stack canary");
@@ -2927,6 +2927,21 @@ static IrValue lower_atomic_builtin(Lower *l, Node *node, const char *op) {
   return ir_none();
 }
 
+/* va_list is an array on SysV, so lower_expr already yields its address.
+   Windows headers typedef va_list as char*; builtins still need the address
+   of the va_list object, not the pointer value it holds. */
+static IrValue lower_va_list_addr(Lower *l, Node *node) {
+  if (node && node->type && (node->type->kind & TYPE_POINTER)) {
+    int lvalue = node->kind == NODE_IDENT || node->kind == NODE_SUBSCRIPT ||
+                 node->kind == NODE_ACCESS ||
+                 (node->kind == NODE_UNARY && node->sem_op &&
+                  !strcmp(node->sem_op, "deref"));
+    if (lvalue)
+      return lower_lvalue_addr(l, node, NULL, NULL);
+  }
+  return lower_expr(l, node);
+}
+
 static IrValue lower_call(Lower *l, Node *node) {
   Node *arg;
   size_t nargs = 0, k = 0;
@@ -2987,7 +3002,7 @@ static IrValue lower_call(Lower *l, Node *node) {
       fail_at(l, node, "unsupported va_arg type in IR lowering");
       return ir_none();
     }
-    addr = lower_expr(l, node->f.args);
+    addr = lower_va_list_addr(l, node->f.args);
     if (l->failed)
       return ir_none();
     dest = ir_temp(l->fn, it);
@@ -2997,13 +3012,15 @@ static IrValue lower_call(Lower *l, Node *node) {
     }
     return dest;
   }
-  if (builtin && !strcmp(builtin, "__builtin_va_start")) {
+  if (builtin &&
+      (!strcmp(builtin, "__builtin_va_start") ||
+       !strcmp(builtin, "__va_start"))) {
     if (!node->f.args) {
       fail_at(l, node, "missing va_list argument in IR lowering");
       return ir_none();
     }
     {
-      IrValue addr = lower_expr(l, node->f.args);
+      IrValue addr = lower_va_list_addr(l, node->f.args);
       if (l->failed)
         return ir_none();
       if (ir_vastart(l->cur, addr) != 0) {
@@ -3026,11 +3043,11 @@ static IrValue lower_call(Lower *l, Node *node) {
       return ir_none();
     }
     {
-      IrValue dst = lower_expr(l, a);
+      IrValue dst = lower_va_list_addr(l, a);
       IrValue src;
       if (l->failed)
         return ir_none();
-      src = lower_expr(l, b);
+      src = lower_va_list_addr(l, b);
       if (l->failed)
         return ir_none();
       if (lower_memcpy(l, dst, src, pred_va_list->size, node) != 0)

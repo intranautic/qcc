@@ -16,34 +16,46 @@ in mind that this project is likely riddled with bugs en masse.
 
 ## Status
 
-Current status of the project. Update once we have a fully working skeleton
-implemented and update this to keep track of progress + todo.
+The implementation progress, gaps, and ordered feature plan are tracked in the
+[project roadmap](docs/roadmap.md). The architecture and component index live in
+[docs/readme.md](docs/readme.md).
 
 * The native pipeline currently runs lexing/preprocessing, parsing, target
   type checking, literal/constant handling, AST lowering into typed LLIR,
   CFG/SSA construction and verification, machine-independent optimization
-  (including loop vectorization/unrolling), virtual-register placement and
-  QBE IL emission. A Csmith-backed fuzz suite and self-host/sanitizer targets
-  exercise the compiler. See [docs/readme.md](docs/readme.md) for the component
+  (including loop vectorization/unrolling), and direct lowering to native
+  x86-64 ELF64 or COFF64 object files with local stack-protector helpers.
+  A Csmith-backed fuzz suite and self-host/sanitizer targets exercise the
+  compiler. See [docs/readme.md](docs/readme.md) for the component
   documentation index.
 
 ## Driver
 
-Code generation requires QBE (installed or built below) and the system
-`cc` assembler and linker driver. The current target is x86-64 System V.
+Code generation is performed in-process by the native x86-64 backend
+(`--target=amd64_sysv` → ELF64, the default on POSIX hosts;
+`--target=amd64_win` → COFF64, the default on Windows hosts). Linking uses an
+external driver: `clang` (preferred, falling back to `clang-cl`) on Windows,
+`cc` on Linux/SysV hosts, or `x86_64-w64-mingw32-gcc` when cross-linking a
+Windows target from POSIX. Set `QCC_LD` (or `QCC_CC`) to override the link
+driver.
 
 ```sh
 ./qcc test.c                 # build a.out
 ./a.out
 ./qcc -Iinclude -c util.c    # build util.o
 ./qcc main.c util.o -o app   # link sources, objects and static archives
-./qcc -S test.c              # write test.s
+./qcc -O2 -c test.c          # optimized object (test.o)
 ./qcc -E test.c              # print preprocessed source
 ./qcc -fsyntax-only test.c   # check syntax and types
 ./qcc --dump-ast test.c      # print the syntax tree
 ./qcc --dump-ir test.c       # print intermediate representation
 ./qcc --trace-passes --dump-ir test.c  # print IR to stdout and pass traces to stderr
 ```
+
+`-S` (assembly text) is rejected because the native backend emits object files
+directly; use `-c`. Variadic `va_*` lowering, TLS objects, inline-asm helpers
+and unsigned floating-point comparison are not yet supported by the native
+backend.
 
 Use `-v` to trace external commands and `-save-temps` or `--keep-temps`
 to retain intermediates in the reported temporary directories. Both
@@ -54,9 +66,9 @@ Run `./qcc -h` for a short summary, `./qcc --help` for all options, or
 
 ### GCC-compatible options
 
-QCC uses its own frontend and QBE for ordinary C99 builds. Use `-std=c99`
-or `-x c` to request C99 or force C input, and `-x none` to resume extension
-detection. The native driver supports these controls:
+QCC uses its own frontend and native x86-64 backend for ordinary C99 builds.
+Use `-std=c99` or `-x c` to request C99 or force C input, and `-x none` to
+resume extension detection. The native driver supports these controls:
 
 | Options | Behavior |
 | --- | --- |
@@ -70,9 +82,10 @@ detection. The native driver supports these controls:
 | `-static`, `-rdynamic`, `-nostdlib`, `-nostartfiles`, `-nodefaultlibs` | Pass common linker controls through to cc |
 | `-Wl,...`, `-Xlinker ARG` | Pass arguments to the linker in input order |
 | `-pie`, `-shared` | Select the executable or shared library link mode |
-| `-B DIR`, `-no-canonical-prefixes` | Search DIR for QBE and pass toolchain prefix controls to cc |
+| `-B DIR`, `-no-canonical-prefixes` | Pass toolchain prefix controls to the link driver |
+| `-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Ofast` | Accepted by the native pipeline (default optimizer pass list) |
 | `-j N`, `--jobs N` | Compile up to N translation units in parallel worker processes |
-| `-fstack-protector`, `-fstack-protector-strong`, `-fstack-protector-all`, `-fno-stack-protector` | Control Linux `%fs:0x28` stack-canary checks (default strong) |
+| `-fstack-protector`, `-fstack-protector-strong`, `-fstack-protector-all`, `-fno-stack-protector` | Control local stack-canary checks (default strong) |
 | `-dumpversion`, `--version` | Report the QCC version |
 | `-P`, `-w` | Suppress `-E` line markers / suppress warnings |
 | `-fdiagnostics-show-caret`, `-fno-diagnostics-show-caret` | Enable or disable source-line and caret context after each diagnostic |
@@ -83,15 +96,14 @@ detection. The native driver supports these controls:
 applies to C++ and assembly inputs, other language standards, `-Wp,...`,
 `-Xpreprocessor`, `-pipe`, `-save-temps=cwd`, `-save-temps=obj`, `-specs=`,
 `--sysroot=`, `-foffload=`, `--param`, and otherwise unhandled `-g`, `-f`,
-`-m`, `-O` and `-W` families. Use `-v` to see the selected compiler.
+`-m` and `-W` families. Use `-v` to see the selected compiler.
 These invocations require GCC and the relevant language or target components.
 QCC AST and IR dumps are available only in native mode.
 
 `-dumpmachine`, `-dumpspecs`, `-print-*`, `--target-help` and filtered
-`--help=` queries report the installed GCC toolchain's configuration.
-`-print-prog-name=qbe` uses QCC's own program search. Use `-v --help`
-for subprocess help. Available sysroot suffixes and offload targets depend
-on the host GCC build.
+`--help=` queries report the installed GCC toolchain's configuration. Use
+`-v --help` for subprocess help. Available sysroot suffixes and offload
+targets depend on the host GCC build.
 
 ## Loop optimizations
 
@@ -100,7 +112,7 @@ SSA promotion and scalar cleanup. Both recognize straight-line, unit-step
 `for` loops with a constant nonnegative start, a signed `<` bound and a
 positive even trip count. Inspect the result with `./qcc --dump-ir file.c`.
 
-* `loop-vectorize` packs two adjacent 32-bit words into one 64-bit QBE
+* `loop-vectorize` packs two adjacent 32-bit words into one 64-bit
   operation for constant fills and in-place AND, OR and XOR with a constant.
   It skips units containing volatile or atomic qualifiers because the IR
   does not retain those qualifiers on individual accesses.
@@ -125,21 +137,16 @@ make check
 make install
 ```
 
-The default `--with-qbe=auto` uses `qbe` from PATH when it is QBE 1.3 or
-newer (detected via the `amd64_win` target in `qbe -h`, since QBE prints
-no version number). If PATH has no QBE or an outdated one, the first
-build downloads QBE 1.3 from c9x.me over HTTPS, verifies its pinned
-SHA-256 and builds `qcc-qbe` alongside `qcc`. This
-requires curl or wget, sha256sum or shasum, tar and xz. The verified
-archive is cached in the build directory until `make clean`.
-Use `--with-qbe=system` to forbid downloads or `--with-qbe=bundled` to
-force the private backend. The private backend uses Linux
-`/proc/self/exe` to locate its sibling executable. Keep both files together.
+The build needs a C99 compiler and GNU Make; linking produced executables
+needs the host link driver described under [Driver](#driver) (`clang` or
+`clang-cl` on Windows, `cc` on Linux, or `x86_64-w64-mingw32-gcc` for
+cross-Windows links).
 
-`make check` needs Python 3, GCC with C++ support and binutils.
-Use `make install DESTDIR=/path/to/stage` for packaging and
-`make uninstall` to remove installed files. Configure in a separate
-directory to keep the generated GNUmakefile separate from the plain build.
+`make check` needs Python 3, GCC with C++ support and binutils for the
+existing POSIX test suites. Use `make install DESTDIR=/path/to/stage` for
+packaging and `make uninstall` to remove installed files. Configure in a
+separate directory to keep the generated GNUmakefile separate from the plain
+build.
 
 After editing `configure.ac` or `GNUmakefile.am`, run `autoreconf -fi` with
 Autoconf and Automake installed. Include the regenerated files with your
@@ -149,35 +156,31 @@ development.
 ### Cleaning
 
 `make clean` removes compiler and test binaries, object files, dependency
-metadata, Autotools caches and backups, and the private QBE build and
-download. The next bundled build needs network access. The active
-`GNUmakefile` and `config.status` remain available for rebuilding.
-Use `make distclean` to remove the configuration too. Run cleanup in each
-separate build directory. Both targets keep the shipped `configure` script
-and its support files.
+metadata, and Autotools caches and backups. The active `GNUmakefile` and
+`config.status` remain available for rebuilding. Use `make distclean` to
+remove the configuration too. Run cleanup in each separate build directory.
+Both targets keep the shipped `configure` script and its support files.
 
 ### Plain Makefile
 
-Without a configured GNUmakefile, GNU Make uses the standalone Makefile.
-It shares the verified QBE download script with Autotools. The default
-`QBE=auto` uses the system backend when PATH has QBE 1.3 or newer and
-otherwise bundles QBE 1.3. Use `make QBE=system`
-to require it or `make QBE=bundled` to build a private copy. Pass the same
-selection to `make install` if overriding the default. Development and
-release builds share the backend cache in `build/plain/.qbe-build`.
+Without a configured GNUmakefile, GNU Make uses the standalone Makefile. The
+native backend needs no downloaded dependency; `make` builds `qcc`, `make
+unit` builds and runs the portable unit probes, and `make e2e` runs the
+end-to-end suite.
 
 On Windows, the Makefile includes `Makefile.windows` and builds a native
-`qcc.exe` plus a native `qcc-qbe.exe` with `clang-cl` (or another
-MSVC-compatible compiler selected with `WIN_CC`). The pinned QBE 1.3 source is
-verified, compiled with the same compiler, and bundled beside the driver. For
-the default Linux target, `qcc.exe`
-discovers a Linux sysroot from WSL (`wsl.exe -e wslpath -w /`), or from
-`QCC_SYSROOT` when set, so system headers such as `<stdio.h>` resolve without
-extra flags. Pass `-isystem` / `-I` to use another header tree.
-`make install` builds the release `qcc.exe` and `qcc-qbe.exe` and installs both
-under `$(PREFIX)\bin`, defaulting to `%USERPROFILE%\.local\bin`. `DESTDIR` is
-supported for staged packaging, and `make uninstall` removes the installed
-binaries.
+`qcc.exe` with `clang-cl` (or another MSVC-compatible compiler selected with
+`WIN_CC`). `make -f Makefile.windows unit` builds and runs the portable unit
+probes. Executables linked by `qcc.exe` use `clang` when available, falling
+back to `clang-cl` (override with `QCC_LD` or `QCC_CC`). The default target is
+`amd64_win` (COFF64); when `--target=amd64_sysv` is requested on Windows,
+`qcc.exe` discovers a Linux sysroot from WSL
+(`wsl.exe -e wslpath -w /`), or from `QCC_SYSROOT` when set, so system headers
+such as `<stdio.h>` resolve without extra flags. Pass `-isystem` / `-I` to use
+another header tree. `make install` builds the release `qcc.exe` and installs
+it under `$(PREFIX)\bin`, defaulting to `%USERPROFILE%\.local\bin`. `DESTDIR`
+is supported for staged packaging, and `make uninstall` removes the installed
+binary.
 
 The `scripts/install.ps1` PowerShell wrapper runs the same targets and accepts
 `--prefix DIR`, `--destdir DIR` and `--uninstall`. `scripts\install.bat` is a

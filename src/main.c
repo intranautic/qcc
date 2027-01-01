@@ -21,20 +21,18 @@
 #include <time.h>
 
 #include "qcc/error.h"
-#include "qcc/ir_emit.h"
 #include "qcc/path.h"
 #include "qcc/qcc.h"
-#include "qcc/regalloc.h"
+#include "qcc/runtime.h"
+#include "qcc/target.h"
 #include "qcc/toolchain.h"
 #include "qcc/win_compat.h"
+#include "qcc/x86_lower.h"
+#include "qcc/x86_object.h"
 
 #ifdef _WIN32
-#ifndef X_OK
-#define X_OK 0
-#endif
 #define unlink _unlink
 #define chmod _chmod
-#define access _access
 #endif
 
 static char *append_suffix(const char *base, const char *suffix) {
@@ -544,116 +542,16 @@ static int run_tool(const Config *config, char **args) {
   return config->pass_exit_codes ? code : code != 0;
 }
 
-/* QBE is a QCC component, so GCC cannot locate it for us. */
-static char *find_program(const char *name, const char *paths) {
-  if (!paths || strchr(name, '/')
-#ifdef _WIN32
-      || strchr(name, '\\')
-#endif
-  )
-    return NULL;
-  const char *dir = paths;
-  for (;;) {
-#ifdef _WIN32
-    const char *seps = ";";
-#else
-    const char *seps = ":";
-#endif
-    size_t len = strcspn(dir, seps);
-    size_t need = len + strlen(name) + 3;
-    char *path = malloc(need);
-    if (!path)
-      return NULL;
-    snprintf(path, need, "%.*s/%s", len ? (int)len : 1, len ? dir : ".", name);
-#ifdef _WIN32
-    {
-      char *exe = malloc(need + 4);
-      if (exe) {
-        snprintf(exe, need + 4, "%s", path);
-        strcat(exe, ".exe");
-        if (!access(exe, X_OK)) {
-          free(path);
-          return exe;
-        }
-        free(exe);
-      }
-    }
-#endif
-    if (!access(path, X_OK))
-      return path;
-    free(path);
-    if (!dir[len])
-      return NULL;
-    dir += len + 1;
-  }
-}
-
-/* Keep -B overrides first. A private backend moves with the driver, including
- * when a staged installation is relocated from DESTDIR. */
-static char *qbe_program(const Config *config) {
-  char *path = find_program("qbe", config->prefix);
-  if (path)
-    return path;
-  /* Prefer a private backend beside the driver, even when no compile-time
-   * bundled-backend flag was requested; the lookup is harmless if absent. */
-#ifdef _WIN32
-  {
-    char exe[4096];
-    DWORD n = GetModuleFileNameA(NULL, exe, sizeof exe);
-    if (n > 0 && (size_t)n < sizeof exe) {
-      char *base = (char *)last_dir_sep(exe);
-      if (base && sizeof exe - (size_t)(base - exe) >= sizeof "/qcc-qbe") {
-        strcpy(base, "/qcc-qbe.exe");
-        if (access(exe, X_OK) == 0)
-          return strdup(exe);
-        strcpy(base, "/qcc-qbe");
-        if (access(exe, X_OK) == 0)
-          return strdup(exe);
-      }
-    }
-  }
-#else
-  char exe[4096];
-  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe);
-  if (n > 0 && (size_t)n < sizeof exe) {
-    exe[n] = '\0';
-    char *base = strrchr(exe, '/');
-    if (base && sizeof exe - (size_t)(base - exe) >= sizeof "/qcc-qbe") {
-      strcpy(base, "/qcc-qbe");
-      if (access(exe, X_OK) == 0)
-        return strdup(exe);
-    }
-  }
-#endif
-  return strdup("qbe");
-}
-
-/* Native assembler/linker driver for the selected backend target. Windows
- * assembly is COFF and must go through the mingw driver; SysV uses cc. */
-static const char *host_cc(const Config *config) {
-  return config_windows_target(config) ? "x86_64-w64-mingw32-gcc" : "cc";
-}
-
-/* GCC owns its own option ordering, phase selection, dry run and timing. */
+/* Host-specific options and queries are handed to the system GCC. */
 static int host_driver(const Config *config, char **argv) {
   if (config->mode == CONFIG_MODE_DUMP_AST ||
       config->mode == CONFIG_MODE_DUMP_IR) {
     fputs("qcc: error: QCC dumps require the native C99 frontend\n", stderr);
     return 2;
   }
-  if (config->qbe_target) {
+  if (config->target_name) {
     fputs("qcc: error: --target requires the native C99 frontend\n", stderr);
     return 2;
-  }
-  if (config->program_query && !strcmp(config->program_query, "qbe")) {
-    char *path = qbe_program(config);
-    if (path && !strcmp(path, "qbe")) {
-      free(path);
-      path = find_program("qbe", getenv("PATH"));
-    }
-    puts(path ? path : "qbe");
-    free(path);
-    return 0;
   }
   argv[0] = "gcc";
   if (config->verbose)
@@ -674,288 +572,55 @@ static int host_driver(const Config *config, char **argv) {
 #endif
 }
 
-static int append_stack_chk_helper(const char *asmpath,
-                                   const Config *config) {
-  static const char intrinsics[] =
-      "\n\t.text\n"
-      "\t.local __qcc_mm_lfence\n"
-      "\t.type __qcc_mm_lfence, @function\n"
-      "__qcc_mm_lfence:\n"
-      "\tlfence\n"
-      "\tret\n"
-      "\t.local __qcc_mm_mfence\n"
-      "\t.type __qcc_mm_mfence, @function\n"
-      "__qcc_mm_mfence:\n"
-      "\tmfence\n"
-      "\tret\n"
-      "\t.local __qcc_mm_sfence\n"
-      "\t.type __qcc_mm_sfence, @function\n"
-      "__qcc_mm_sfence:\n"
-      "\tsfence\n"
-      "\tret\n"
-      "\t.local __qcc_mm_pause\n"
-      "\t.type __qcc_mm_pause, @function\n"
-      "__qcc_mm_pause:\n"
-      "\tpause\n"
-      "\tret\n"
-      "\t.local __qcc_rdtsc\n"
-      "\t.type __qcc_rdtsc, @function\n"
-      "__qcc_rdtsc:\n"
-      "\trdtsc\n"
-      "\tshlq $32, %rdx\n"
-      "\torq %rdx, %rax\n"
-      "\tret\n"
-      "\t.local __qcc_rdtscp\n"
-      "\t.type __qcc_rdtscp, @function\n"
-      "__qcc_rdtscp:\n"
-      "\trdtscp\n"
-      "\tshlq $32, %rdx\n"
-      "\torq %rdx, %rax\n"
-      "\tmovl %ecx, (%rdi)\n"
-      "\tret\n";
-  static const char guard_helper[] =
-      "\t.local __qcc_stack_chk_guard\n"
-      "\t.type __qcc_stack_chk_guard, @function\n"
-      "__qcc_stack_chk_guard:\n"
-      "\tmovq %fs:0x28, %rax\n"
-      "\tret\n"
-      "\t.local __qcc_stack_chk_guard_init\n"
-      "\t.type __qcc_stack_chk_guard_init, @function\n"
-      "__qcc_stack_chk_guard_init:\n"
-      "\tmovq %fs:0x28, %rax\n"
-      "\tmovq %rax, (%rdi)\n"
-      "\tret\n";
-  static const char intrinsics_win[] =
-      "\n\t.text\n"
-      "__qcc_mm_lfence:\n"
-      "\tlfence\n"
-      "\tret\n"
-      "__qcc_mm_mfence:\n"
-      "\tmfence\n"
-      "\tret\n"
-      "__qcc_mm_sfence:\n"
-      "\tsfence\n"
-      "\tret\n"
-      "__qcc_mm_pause:\n"
-      "\tpause\n"
-      "\tret\n"
-      "__qcc_rdtsc:\n"
-      "\trdtsc\n"
-      "\tshlq $32, %rdx\n"
-      "\torq %rdx, %rax\n"
-      "\tret\n"
-      "__qcc_rdtscp:\n"
-      "\trdtscp\n"
-      "\tshlq $32, %rdx\n"
-      "\torq %rdx, %rax\n"
-      "\tmovl %ecx, (%rcx)\n"
-      "\tret\n";
-  static const char guard_helper_win[] =
-      "__qcc_stack_chk_guard:\n"
-      "\tmovq __security_cookie(%rip), %rax\n"
-      "\tret\n"
-      "__qcc_stack_chk_guard_init:\n"
-      "\tmovq __security_cookie(%rip), %rax\n"
-      "\tmovq %rax, (%rcx)\n"
-      "\tret\n";
-  const char *intr = intrinsics;
-  const char *guard = guard_helper;
-  FILE *f;
-  if (config_windows_target(config)) {
-    intr = intrinsics_win;
-    guard = guard_helper_win;
-  }
-  f = fopen(asmpath, "a");
-  if (!f) {
-    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  if (fputs(intr, f) == EOF) {
-    fclose(f);
-    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  if (config && config->stack_protector != CONFIG_SSP_NONE &&
-      fputs(guard, f) == EOF) {
-    fclose(f);
-    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  if (fclose(f) != 0) {
-    fprintf(stderr, "qcc: error: cannot append runtime helpers: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  return 0;
-}
-
-static int append_module_asm_helpers(const IrModule *module,
-                                     const char *asmpath) {
-  FILE *f;
-  if (!module || !module->asm_first)
-    return 0;
-  f = fopen(asmpath, "a");
-  if (!f) {
-    fprintf(stderr, "qcc: error: cannot append inline asm helpers: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  for (const IrAsmHelper *h = module->asm_first; h; h = h->next) {
-    if (fputc('\n', f) == EOF || fputs(h->body, f) == EOF) {
-      fclose(f);
-      fprintf(stderr, "qcc: error: cannot append inline asm helpers: %s\n",
-              strerror(errno));
-      return -1;
-    }
-  }
-  if (fclose(f) != 0) {
-    fprintf(stderr, "qcc: error: cannot append inline asm helpers: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  return 0;
+static const Target *config_target(const Config *config) {
+  return config_windows_target(config) ? target_x86_64_windows()
+                                      : target_x86_64_linux();
 }
 
 static int emit_and_toolchain(const Config *config, Unit *unit,
                               const char *file) {
-  char *tmpdir = NULL;
-  char *base = NULL, *ilpath = NULL, *asmpath = NULL, *target_tmp = NULL;
-  char *stem = NULL, *target = NULL;
-  FILE *il = NULL;
-  const char *suffix = NULL;
-  RegAllocPlacement *placement = NULL;
-  char *qbe_argv[8];
-  char **cc_argv = NULL;
+  char *target = output_path_for(config, file, ".o");
+  if (!target) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    return 1;
+  }
+  if (!unit || !unit->ir) {
+    fprintf(stderr, "qcc: error: %s: no IR to compile\n", file);
+    free(target);
+    return 1;
+  }
+  if (runtime_add_helpers(unit->ir) != 0) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    free(target);
+    return 1;
+  }
+  const char *error = NULL;
+  X86Object *object = x86_lower_module(unit->ir, config_target(config), &error);
+  if (!object) {
+    fprintf(stderr, "qcc: error: %s: %s\n", file,
+            error && *error ? error : "x86-64 lowering failed");
+    free(target);
+    return 1;
+  }
+  char *tmp = NULL;
   int status = 1;
-  int keep = config->keep_temps;
-
-  stem = stem_name(file);
-  suffix = config->mode == CONFIG_MODE_ASSEMBLY ? ".s" : ".o";
-  target = output_path_for(config, file, suffix);
-  if (!stem || !target) {
-    fprintf(stderr, "qcc: error: out of memory\n");
+  if (create_tool_temp(target, &tmp) != 0)
+    goto done;
+  if (x86_object_write(object, tmp) != 0) {
+    const char *msg = x86_object_error(object);
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", target,
+            msg && *msg ? msg : "object write failed");
+    unlink(tmp);
     goto done;
   }
-  if (config->dry_run) {
-    tmpdir = strdup("<tmp>");
-    if (!tmpdir) {
-      fprintf(stderr, "qcc: error: out of memory\n");
-      goto done;
-    }
-  } else {
-    tmpdir = make_temp_dir();
-    if (!tmpdir)
-      goto done;
-  }
-  base = path_join(tmpdir, stem);
-  if (base) {
-    ilpath = append_suffix(base, ".ssa");
-    asmpath = append_suffix(base, ".s");
-  }
-  if (!base || !ilpath || !asmpath) {
-    fprintf(stderr, "qcc: error: out of memory\n");
+  if (commit_tool_temp(tmp, target, 0666) != 0) {
+    unlink(tmp);
     goto done;
   }
-
-  if (config->dry_run)
-    goto commands;
-  il = fopen(ilpath, "wb");
-  if (!il) {
-    fprintf(stderr, "qcc: error: cannot write temporary file: %s\n",
-            strerror(errno));
-    goto done;
-  }
-  if (regalloc_finalize(unit->ir, &placement) != 0) {
-    fprintf(stderr, "qcc: error: cannot place registers\n");
-    goto done;
-  }
-  if (ir_emit_qbe(unit->ir, placement, il) != 0) {
-    fprintf(stderr, "qcc: error: cannot emit QBE IL\n");
-    goto done;
-  }
-  if (fclose(il) != 0) {
-    il = NULL;
-    fprintf(stderr, "qcc: error: cannot write temporary file: %s\n",
-            strerror(errno));
-    goto done;
-  }
-  il = NULL;
-
-commands:
-  qbe_argv[0] = qbe_program(config);
-  if (!qbe_argv[0])
-    goto done;
-  qbe_argv[1] = (char *)"-t";
-  qbe_argv[2] =
-      (char *)(config->qbe_target ? config->qbe_target : "amd64_sysv");
-  qbe_argv[3] = (char *)"-o";
-  qbe_argv[4] = asmpath;
-  qbe_argv[5] = ilpath;
-  qbe_argv[6] = NULL;
-  status = run_tool(config, qbe_argv);
-  free(qbe_argv[0]);
-  if (status != 0 || (config->dry_run && config->mode == CONFIG_MODE_ASSEMBLY))
-    goto done;
-
-  if (!config->dry_run && append_stack_chk_helper(asmpath, config) != 0) {
-    status = 1;
-    goto done;
-  }
-  if (!config->dry_run && unit && append_module_asm_helpers(unit->ir, asmpath) != 0) {
-    status = 1;
-    goto done;
-  }
-
-  if (config->mode == CONFIG_MODE_ASSEMBLY) {
-    status = copy_file(asmpath, target);
-    goto done;
-  }
-
-  if (!config->dry_run && create_tool_temp(target, &target_tmp) != 0) {
-    status = 1;
-    goto done;
-  }
-  cc_argv = calloc(config->as_count + 6, sizeof *cc_argv);
-  if (!cc_argv) {
-    status = 1;
-    goto done;
-  }
-  size_t n = 0;
-  cc_argv[n++] = (char *)host_cc(config);
-  cc_argv[n++] = "-c";
-  for (size_t i = 0; i < config->as_count; i++)
-    cc_argv[n++] = config->as_args[i];
-  cc_argv[n++] = asmpath;
-  cc_argv[n++] = "-o";
-  cc_argv[n++] = config->dry_run ? target : target_tmp;
-  status = run_tool(config, cc_argv);
-  if (config->dry_run)
-    goto done;
-  if (status != 0) {
-    unlink(target_tmp);
-    goto done;
-  }
-  status = commit_tool_temp(target_tmp, target, 0666) != 0 ? 1 : 0;
+  status = 0;
 done:
-  regalloc_placement_free(placement);
-  if (il)
-    fclose(il);
-  if (target_tmp && status != 0)
-    unlink(target_tmp);
-  free(cc_argv);
-  if (tmpdir && !config->dry_run && keep)
-    fprintf(stderr, "qcc: temporary files in %s\n", tmpdir);
-  if (tmpdir && !config->dry_run && !keep)
-    remove_dir_contents(tmpdir);
-  free(base);
-  free(ilpath);
-  free(asmpath);
-  free(target_tmp);
-  free(tmpdir);
-  free(stem);
+  x86_object_free(object);
+  free(tmp);
   free(target);
   return status;
 }
@@ -1023,6 +688,17 @@ static int compile_file(const Config *config, const char *file) {
   int status;
 
   if (config->dry_run) {
+    if (config->mode == CONFIG_MODE_OBJECT) {
+      char *target = output_path_for(config, file, ".o");
+      if (!target) {
+        fprintf(stderr, "qcc: error: out of memory\n");
+        return 1;
+      }
+      char *object[] = {"qcc", "-c", (char *)file, "-o", target, NULL};
+      print_command(object, 1);
+      free(target);
+      return 0;
+    }
     const char *mode = "--dump-ir";
     switch (config->mode) {
     case CONFIG_MODE_DUMP_AST:
@@ -1039,9 +715,6 @@ static int compile_file(const Config *config, const char *file) {
     }
     char *frontend[] = {"qcc", (char *)mode, (char *)file, NULL};
     print_command(frontend, 1);
-    if (config->mode == CONFIG_MODE_OBJECT ||
-        config->mode == CONFIG_MODE_ASSEMBLY)
-      return emit_and_toolchain(config, NULL, file);
     return 0;
   }
 
@@ -1224,13 +897,52 @@ static int compile_input_task(const Config *config, size_t index, void *ctx) {
   return compile_file(config, config->inputs[index]);
 }
 
+static int ascii_equal_ci(const char *a, const char *b) {
+  while (*a && *b) {
+    char ca = *a, cb = *b;
+    if (ca >= 'A' && ca <= 'Z')
+      ca = (char)(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z')
+      cb = (char)(cb - 'A' + 'a');
+    if (ca != cb)
+      return 0;
+    a++;
+    b++;
+  }
+  return *a == '\0' && *b == '\0';
+}
+
+static int link_driver_is_clang_cl(const char *driver) {
+  const char *sep = last_dir_sep(driver);
+  const char *base = sep ? sep + 1 : driver;
+  return ascii_equal_ci(base, "clang-cl") || ascii_equal_ci(base, "clang-cl.exe");
+}
+
+static int link_has_flag(const Config *config, const char *flag) {
+  for (size_t i = 0; i < config->ld_count; i++) {
+    if (!strcmp(config->ld_args[i].value, flag))
+      return 1;
+  }
+  return 0;
+}
+
+static int link_requests_pic(const Config *config) {
+  for (size_t i = 0; i < config->ld_count; i++) {
+    const char *arg = config->ld_args[i].value;
+    if (!strcmp(arg, "-shared") || !strcmp(arg, "-pie") ||
+        !strcmp(arg, "-static-pie"))
+      return 1;
+  }
+  return 0;
+}
+
 static int link_inputs(const Config *config) {
   Config object = *config;
   const char *target = config->output ? config->output : "a.out";
   size_t n = config->input_count;
   char *dir = NULL;
   char **objects = calloc(n, sizeof *objects);
-  char **args = calloc(n + config->ld_count + 6, sizeof *args);
+  char **args = calloc(n + config->ld_count + 16, sizeof *args);
   unsigned char *needs = calloc(n, sizeof *needs);
   int *codes = calloc(n, sizeof *codes);
   char *tmp = NULL;
@@ -1253,7 +965,7 @@ static int link_inputs(const Config *config) {
   }
 
   object.mode = CONFIG_MODE_OBJECT;
-  args[0] = (char *)host_cc(config);
+  args[0] = (char *)tool_link_driver(config);
   for (size_t i = 0; i < n; i++) {
     const char *input = config->inputs[i];
     const char *ext = strrchr(input, '.');
@@ -1320,15 +1032,31 @@ static int link_inputs(const Config *config) {
   }
   /* Preserve the position of order-sensitive linker options around archives. */
   size_t pos = 1, flag = 0;
+  /* The baseline x86-64 backend emits absolute data relocations, which a PIE
+   * linker rejects; ask for a non-PIE executable unless the user chose a PIC
+   * link mode. */
+  if (!config_windows_target(config) && !link_requests_pic(config))
+    args[pos++] = "-no-pie";
   for (size_t i = 0; i <= n; i++) {
     while (flag < config->ld_count && config->ld_args[flag].before_input == i)
       args[pos++] = config->ld_args[flag++].value;
     if (i < n)
       args[pos++] = objects[i];
   }
-  args[pos++] = "-latomic";
+  if (!config_windows_target(config))
+    args[pos++] = "-latomic";
   args[pos++] = "-o";
-  args[pos] = config->dry_run ? (char *)target : tmp;
+  args[pos++] = config->dry_run ? (char *)target : tmp;
+  /* clang-cl relies on .drectve records for default libs; qcc's COFF objects
+   * are directive-free, so name the C runtime explicitly for that driver. */
+  if (link_driver_is_clang_cl(args[0]) && config_windows_target(config) &&
+      !link_has_flag(config, "-nostdlib") &&
+      !link_has_flag(config, "-nodefaultlibs")) {
+    args[pos++] = "/link";
+    args[pos++] = "/defaultlib:libcmt.lib";
+    args[pos++] = "/defaultlib:oldnames.lib";
+  }
+  args[pos] = NULL;
   status = run_tool(config, args);
   if (config->dry_run)
     goto cleanup;
@@ -1443,7 +1171,7 @@ int main(int argc, char **argv) {
     status = 2;
     break;
   case CONFIG_UNIMPLEMENTED:
-    fprintf(stderr, "qcc: error: option not implemented yet: %s\n",
+    fprintf(stderr, "qcc: error: option not supported: %s\n",
             config->error_opt);
     status = 2;
     break;
@@ -1477,7 +1205,6 @@ int main(int argc, char **argv) {
     }
     if (config->jobs > 1 && config->input_count > 1 && !config->dry_run &&
         (config->mode == CONFIG_MODE_OBJECT ||
-         config->mode == CONFIG_MODE_ASSEMBLY ||
          config->mode == CONFIG_MODE_SYNTAX)) {
       size_t n = config->input_count;
       unsigned char *selected = calloc(n, sizeof *selected);

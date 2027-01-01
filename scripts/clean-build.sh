@@ -2,8 +2,8 @@
 # Run from the build directory, never recursively across the checkout.
 set -eu
 
-rm -rf build dist qcc qcc-qbe libqcc.a config.log config.cache configure~ aclocal.m4~ GNUmakefile.in~ platform.info report.log qcc.pdb
-rm -rf autom4te.cache .qbe-build
+rm -rf build dist qcc libqcc.a config.log config.cache configure~ aclocal.m4~ GNUmakefile.in~ platform.info report.log qcc.pdb qcc.exe a.out
+rm -rf autom4te.cache
 
 # Automake recreates dependency files and directory stamps on the next build.
 for dir in src tests; do
@@ -27,11 +27,10 @@ if test ! -L build; then
     rm -f "build/$probe" "build/$probe.d" "build/$probe.o"
   done
   if test ! -L build/plain; then
-    rm -f build/plain/*.o build/plain/*.d build/plain/flags build/plain/flags.tmp build/plain/qcc-qbe
-    rm -rf build/plain/.qbe-build
+    rm -f build/plain/*.o build/plain/*.d build/plain/flags build/plain/flags.tmp
   fi
   if test ! -L build/release; then
-    rm -f build/release/qcc build/release/qcc-qbe
+    rm -f build/release/qcc
     rm -rf build/release/obj
   fi
   rmdir build/plain build/release build 2>/dev/null || :

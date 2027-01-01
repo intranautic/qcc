@@ -126,7 +126,7 @@ static IrInst *word_address(IrInst *base, IrValue index) {
   return addr;
 }
 
-/* QBE has no vector type. Pack two adjacent words in one long; bitwise
+/* The backend has no vector type. Pack two adjacent words in one long; bitwise
  * operations have independent lanes, unlike integer addition with carry. */
 static int vectorize(Loop *loop) {
   IrBlock *b = loop->body;

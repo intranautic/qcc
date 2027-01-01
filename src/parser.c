@@ -274,6 +274,15 @@ static int tok_in_keywords(const Token *token, const char *const *table) {
   return 0;
 }
 
+static int tok_is_msvc_int(const Token *token) {
+  if (!tok_is_ident(token) || !token->spelling)
+    return 0;
+  return !strcmp(token->spelling, "__int8") ||
+         !strcmp(token->spelling, "__int16") ||
+         !strcmp(token->spelling, "__int32") ||
+         !strcmp(token->spelling, "__int64");
+}
+
 static int tok_starts_declaration(Parser *parser, const Token *token) {
   if (!token)
     return 0;
@@ -281,6 +290,7 @@ static int tok_starts_declaration(Parser *parser, const Token *token) {
     return 1;
   if (tok_in_keywords(token, decl_specifiers) ||
       tok_in_keywords(token, declaration_leads) ||
+      tok_is_msvc_int(token) ||
       tok_is_keyword(token, "struct") || tok_is_keyword(token, "union") ||
       tok_is_keyword(token, "enum"))
     return 1;
@@ -340,6 +350,28 @@ static const Token *parse_decl_spec(Parser *parser, Type **out_type,
     const Token *token = parser_peek(parser);
     if (tok_is_attribute(token)) {
       parser_skip_attributes(parser);
+      continue;
+    }
+    if (tok_is_msvc_int(token)) {
+      int msvc_int = !strcmp(token->spelling, "__int8")
+                         ? SPEC_CHAR
+                         : !strcmp(token->spelling, "__int16")
+                               ? SPEC_SHORT
+                               : !strcmp(token->spelling, "__int32")
+                                     ? SPEC_INT
+                                     : SPEC_LONG;
+      unsigned sign_bits = (1u << SPEC_SIGNED) | (1u << SPEC_UNSIGNED);
+      if (aggregate_type || typedef_type || (seen & ~sign_bits)) {
+        parser_fail(parser, token,
+                    "two or more data types in declaration specifiers");
+        return NULL;
+      }
+      if (msvc_int == SPEC_LONG)
+        longs = 2;
+      seen |= 1u << msvc_int;
+      parser_take(parser);
+      if (!first)
+        first = token;
       continue;
     }
     if (!seen && !aggregate_type && !typedef_type && tok_is_ident(token) &&
@@ -462,6 +494,8 @@ static const Token *parse_decl_spec(Parser *parser, Type **out_type,
       continue;
     }
     if (tok_is_keyword(token, "inline")) {
+      if (!storage_tok)
+        storage_tok = token;
       parser_take(parser);
       if (!first)
         first = token;
@@ -1625,6 +1659,8 @@ static int parse_declaration(Parser *parser, const Token *spec, Type *spec_type,
       storage = 2;
     else if (!strcmp(storage_tok->spelling, "typedef"))
       storage = 3;
+    else if (!strcmp(storage_tok->spelling, "inline"))
+      storage = 1;
   }
   int first_declarator = 1;
   if ((spec_type->kind & (TYPE_STRUCT | TYPE_UNION | TYPE_ENUM)) &&

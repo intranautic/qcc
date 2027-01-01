@@ -99,7 +99,7 @@ form: a canonical header (`i_phi`, signed `<` constant bound, loop test), a
 single-body block and a single latch incrementing by one, with a constant
 nonnegative start, positive even trip count and no extra branches.
 
-* **`loop-vectorize`** — packs two adjacent 32-bit words into one 64-bit QBE
+* **`loop-vectorize`** — packs two adjacent 32-bit words into one 64-bit
   operation for constant fills and in-place AND/OR/XOR with constants. It
   requires a stable, unescaped pointer slot and word-addressed access pattern.
   Units containing volatile or atomic qualifiers are skipped because IR does

@@ -1,71 +1,55 @@
-# Code generation and QBE emission
+# Native x86-64 code generation
 
-Final code generation has two layers:
+`qcc` lowers LLIR directly to relocatable x86-64 object files; there is no
+external assembler or intermediate IL backend. The relevant modules are:
 
-1. `ir_emit.c` translates the validated/optimized LLIR module into a QBE IL
-   module using the finalized register placement.
-2. `codegen.c` / `codegen.h` is a builder and printer for QBE IL text. The
-   driver writes that text to `<tmp>/<stem>.ssa` and runs
-   `qbe -t amd64_sysv`.
+| Module | Responsibility |
+| --- | --- |
+| `x86_abi.c` | SysV and Win64 argument/return locations, frame layout and call-clobbered sets |
+| `x86_encode.c` | x86-64 instruction encoding and relocation records |
+| `x86_lower.c` | LLIR-to-machine-code lowering into an in-memory `X86Object` |
+| `x86_object.c` | ELF64 and COFF64 object serialization (`x86_object_write`) |
+| `runtime.c` | Local IR definitions for referenced compiler runtime helpers |
 
-## QBE IL builder (`codegen.c`)
+## Lowering (`x86_lower_module`)
 
-The builder owns `QbeModule`, `QbeFunc`, `QbeBlock`, `QbeData`, typed values
-and instructions. It provides constructors for:
+`x86_lower_module(module, target, &error)` selects ELF64/SysV for
+`target_x86_64_linux()` and COFF64/Win64 for `target_x86_64_windows()`. Every
+IR temporary gets a fixed stack slot; there is no register allocator or
+unwind/PIC machinery yet.
 
-* functions (exported, variadic, parameters, locals), blocks, labels;
-* base types (`W`, `L`, `S`, `D`) and aggregate/data types;
-* arithmetic, comparisons, copies, negations, extensions/truncations,
-  conversions, loads/stores, allocs, calls (direct/indirect, variadic),
-  `vastart`/`vaarg`, phis, jumps, conditional jumps, returns and halt;
-* data objects: words, longs, bytes, strings, zero fill, symbolic relocations,
-  export and thread-local flags;
-* textual printing (`qbe_print`).
+Current lowering supports:
 
-A QBE 1.2 workaround is encoded in `qbe_trunc()`: when truncating an
-immediate, it emits a normalized 32-bit `w copy` with an explicit `i32`
-value; when truncating a temporary, it emits `w and %x, -1` instead of
-`w copy %x`. QBE 1.2 otherwise prints a wide constant in `w copy` as a 64-bit
-`movl` immediate, which triggers assembler truncation warnings.
+* scalar integer and `float`/`double` arithmetic, comparisons, conversions;
+* loads/stores, `ALLOC`, `COPY`, `PHI`, `SELECT` and control flow;
+* direct and indirect calls, including SysV/Win64 argument classification for
+  supported scalar types;
+* exported/local data objects, blobs and pointer patches;
+* local helper functions emitted as ordinary functions.
 
-## LLIR to QBE translation (`ir_emit.c`)
+Known lowering gaps (diagnosed as errors or link-time gaps): variadic
+`VASTART`/`VAEND`/`VAARG`, TLS objects, module inline-asm helpers (GNU
+extended `asm`), x86 fence/timestamp builtins (`__rdtsc`, `_mm_*` helpers),
+unsigned floating-point comparisons, and PIC/PIE code. `-S` is therefore
+rejected: the driver emits object files directly (`-c`).
 
-```c
-int ir_emit_qbe(const IrModule *module, const RegAllocPlacement *placement,
-                FILE *out);
-```
+## Runtime helpers
 
-The emitter:
+After optimization the driver calls `runtime_add_helpers()`. If the module
+calls any stack-protector hook inserted by lowering, local (non-exported)
+definitions of `__qcc_stack_chk_guard_init`, `__qcc_stack_chk_guard` and
+`__stack_chk_fail` are appended in IR before lowering. The guard hooks use a
+non-zero constant canary because the baseline backend has no TLS access; the
+failure hook calls `abort`. Local symbols let every object in a multi-source
+link carry its own helpers without collisions.
 
-* maps IR types to QBE base types (`IR_W`→`W`, `IR_L`/`IR_PTR`→`L`,
-  `IR_S`→`S`, `IR_D`→`D`);
-* uses the placement result to name temporaries: colored temps become
-  `rwN`/`rlN`/`rsN`/`rdN`; uncolored temps become `tN`. It also suppresses a
-  copy instruction when source and destination resolve to the same name.
-* emits globals as QBE data with alignment, export/TLS flags, zero-run and
-  byte data, and symbol patches; global operands used where QBE requires a
-  temporary are copied into auxiliary `gN` temps;
-* emits each function with parameters, variadic marker, blocks, all IR
-  instructions, phis with incoming block labels, and terminators;
-* translates floating comparisons to `feq/fne/flt/fle/fgt/fge` and integer
-  comparisons to signed/unsigned QBE comparisons;
-* translates calls including variadic direct/indirect calls, `vastart`,
-  `vaarg` (and ignores `vaend` as a no-op), TLS global values and
-  allocas;
-* handles special QBE operand constraints with auxiliary temporaries (for
-  example negated immediates or global addresses).
+## Object writing and linking
 
-On builder/translation failure it frees the QBE module and returns `-1`; the
-driver reports `qcc: error: cannot emit QBE IL` and does not run the backend.
-
-## Backend and assembler
-
-The driver runs `qbe -t amd64_sysv -o <asm> <il>`, then:
-
-* `-S` copies the assembly to the requested output;
-* `-c` runs `cc -c <asm> -o <tmp-objs>`;
-* linking runs `cc <asm> ...` or compiles each translation unit separately
-  and links the objects with forwarded linker arguments.
-
-See [driver.md](driver.md) for the full toolchain contract and temporary-file
-handling.
+`x86_object_write()` validates the object and writes an ELF64 relocatable or a
+COFF64 object. The driver writes to an adjacent temporary path and commits
+atomically. Linking is performed by an external driver (`src/toolchain.c`):
+`clang` (with `clang-cl` fallback) on Windows, `cc` on SysV hosts, or
+`x86_64-w64-mingw32-gcc` for cross-Windows links from POSIX. `QCC_LD` (then
+`QCC_CC`) overrides the selected driver. Executables link object files plus
+`ld_args` in order; non-Windows links add `-latomic` and `-no-pie` (unless a
+PIC link mode was requested). Windows links do not add `-latomic`.

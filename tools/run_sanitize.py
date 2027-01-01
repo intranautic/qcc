@@ -3,7 +3,6 @@
 
 import glob
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,11 +13,11 @@ BUILD = os.environ.get("QCC_BUILD_DIR", REPO)
 INCLUDE = os.path.join(REPO, "include")
 SOURCES = sorted(str(p) for p in Path(REPO, "src").glob("*.c"))
 UNIT_TESTS = [
-    "test_config", "test_codegen", "test_error", "test_hashmap",
-    "test_ir_emit", "test_llir",
+    "test_config", "test_error", "test_hashmap", "test_llir",
     "test_optimize", "test_opt_cse", "test_opt_licm", "test_opt_strength",
     "test_opt_inline", "test_ast", "test_lexer", "test_logger", "test_parser",
     "test_source", "test_symbol", "test_token",
+    "test_x86_abi", "test_x86_encode", "test_x86_lower", "test_x86_object",
 ]
 CFLAGS = [
     "-D_DEFAULT_SOURCE", "-I", INCLUDE, "-std=c99", "-g", "-O1",
@@ -47,9 +46,6 @@ def main():
     with tempfile.TemporaryDirectory(prefix="qcc-sanitize-") as root:
         asan_log = os.path.join(root, "asan")
         san_env["ASAN_OPTIONS"] += ":log_path=" + asan_log
-        bundled_qbe = os.path.join(BUILD, "qcc-qbe")
-        use_bundled = (os.path.isfile(bundled_qbe) and
-                       os.access(bundled_qbe, os.X_OK))
         flags = list(CFLAGS)
         objdir = os.path.join(root, "obj")
         os.makedirs(objdir)
@@ -64,15 +60,7 @@ def main():
 
         qcc = os.path.join(root, "qcc")
         run(["cc"] + flags + objects + ["-o", qcc])
-        if use_bundled:
-            qbe_link = os.path.join(root, "qcc-qbe")
-            try:
-                os.symlink(os.path.abspath(bundled_qbe), qbe_link)
-            except OSError:
-                shutil.copy2(bundled_qbe, qbe_link)
         probe_env = san_env.copy()
-        if use_bundled:
-            probe_env["QCC_QBE"] = os.path.join(root, "qcc-qbe")
         unitdir = os.path.join(root, "build")
         os.makedirs(unitdir)
         pp_dump = os.path.join(unitdir, "pp_dump")
@@ -109,9 +97,6 @@ def main():
 
         build_env = san_env.copy()
         build_env["QCC_BUILD_DIR"] = root
-        if use_bundled:
-            build_env["QCC_BUNDLED"] = "yes"
-            build_env["QCC_QBE"] = os.path.join(root, "qcc-qbe")
         print("sanitize: frontend diagnostics")
         run([sys.executable, "tools/run_tests.py"], env=build_env)
         print("sanitize: negative fixtures")

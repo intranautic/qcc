@@ -35,7 +35,7 @@ Type *pred_double = &(Type){.kind = TYPE_DOUBLE};
 Type *pred_ldouble = &(Type){.kind = TYPE_LDOUBLE};
 
 /* va_list: array[1] of an element sized by the target profile (SysV struct
-   on Linux, a single pointer cell on Windows; the QBE backend owns the
+   on Linux, a single pointer cell on Windows; the backend owns the
    register save area layout).  Declared as an array so ordinary
    expression/parameter rules decay it to a pointer, matching GCC's
    __builtin_va_list. */

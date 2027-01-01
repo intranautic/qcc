@@ -96,7 +96,7 @@ data model and the Windows `va_list` representation:
 
 Everything else — `char` signedness, `long long`, pointer width, floating
 types (including `long double`), ranks and byte order — is identical. The
-`--target` value also selects the QBE backend target (`amd64_sysv` or
-`amd64_win`); on Windows the appended stack-protector helpers read the
-`__security_cookie` global instead of the Linux `%fs:0x28` canary, and
-assembly/linking go through `x86_64-w64-mingw32-gcc`.
+`--target` value also selects the native backend target (`amd64_sysv` →
+ELF64, `amd64_win` → COFF64). On a Windows host the default target is
+`amd64_win`; linking a Windows target uses `clang` (or `clang-cl`) on Windows
+hosts and `x86_64-w64-mingw32-gcc` on POSIX hosts.

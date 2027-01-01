@@ -3,7 +3,6 @@
 #include "qcc/alloc.h"
 #include "qcc/cfg.h"
 #include "qcc/regalloc.h"
-#include "qcc/ir_emit.h"
 #include "qcc/ssa.h"
 #include "qcc/analysis.h"
 
@@ -837,7 +836,7 @@ static void test_regalloc_classes_and_interference(void) {
   ir_module_destroy(m);
 }
 
-static void test_regalloc_pass_and_emitter(void) {
+static void test_regalloc_pass_and_placement(void) {
   IrModule *m = ir_module_new();
   IrFunction *f = ir_function(m, "ra_pass", IR_W);
   IrBlock *entry = ir_block(f, "entry");
@@ -845,8 +844,6 @@ static void test_regalloc_pass_and_emitter(void) {
   RegAllocResult *ra = NULL;
   RegAllocPlacement *placement = NULL;
   char *buf = NULL;
-  size_t len = 0;
-  FILE *out;
   assert(ir_param(f, "p", IR_W, &p) == 0);
   t1 = ir_temp(f, IR_W);
   copyv = ir_temp(f, IR_W);
@@ -866,14 +863,6 @@ static void test_regalloc_pass_and_emitter(void) {
   assert(ssa_verify(m) == 0);
   buf = dump_module(m);
   assert(strstr(buf, "copy") == NULL);
-  free(buf);
-
-  out = open_memstream(&buf, &len);
-  assert(out != NULL);
-  assert(ir_emit_qbe(m, placement, out) == 0);
-  assert(fclose(out) == 0);
-  /* The emitter uses class-tagged virtual register names. */
-  assert(strstr(buf, "rw0") != NULL || strstr(buf, "rw1") != NULL);
   free(buf);
   regalloc_placement_free(placement);
   ir_module_destroy(m);
@@ -1265,6 +1254,6 @@ int main(void) {
   test_checked_allocations();
   test_large_cfg_and_sparse_frontiers();
   test_regalloc_classes_and_interference();
-  test_regalloc_pass_and_emitter();
+  test_regalloc_pass_and_placement();
   return 0;
 }

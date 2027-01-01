@@ -48,22 +48,28 @@ int main(void) {
     assert(config->error_opt == NULL);
     assert(config->include_paths == NULL);
     assert(config->include_count == 0);
+#ifdef _WIN32
+    /* Native Windows seeding adds SDK paths when installed; never POSIX. */
+    for (size_t i = 0; i < config->system_include_count; i++)
+      assert(config->system_include_paths[i][0] != '/');
+#else
     assert(config->system_include_paths != NULL);
     assert(config->system_include_count >= 1);
+#endif
     assert(config->output == NULL);
     assert(config->dump_ir == 0);
     assert(config->keep_temps == 0);
     config_release(config);
   }
 
-  /* --target selects the QBE backend target (borrowed argv text) */
+  /* --target selects the native backend target (borrowed argv text) */
   {
     char* argv[] = {(char*)"qcc", "--target=amd64_win", (char*)"a.c"};
     Config* config = parse(argv, 3);
 
     assert(config->status == CONFIG_OK);
     assert(config_windows_target(config) == 1);
-    assert(strcmp(config->qbe_target, "amd64_win") == 0);
+    assert(strcmp(config->target_name, "amd64_win") == 0);
     config_release(config);
   }
   {
@@ -72,7 +78,7 @@ int main(void) {
 
     assert(config->status == CONFIG_OK);
     assert(config_windows_target(config) == 0);
-    assert(strcmp(config->qbe_target, "amd64_sysv") == 0);
+    assert(strcmp(config->target_name, "amd64_sysv") == 0);
     config_release(config);
   }
   {
@@ -345,8 +351,16 @@ int main(void) {
   {
     char* argv[] = {(char*)"qcc", (char*)"-S", (char*)"a.c"};
     Config* config = parse(argv, 3);
+    assert(config->status == CONFIG_UNIMPLEMENTED);
+    assert(config->error_opt != NULL);
+    assert(strstr(config->error_opt, "-S") != NULL);
+    config_release(config);
+  }
+  {
+    char* argv[] = {(char*)"qcc", (char*)"-O2", (char*)"a.c"};
+    Config* config = parse(argv, 3);
     assert(config->status == CONFIG_OK);
-    assert(config->mode == CONFIG_MODE_ASSEMBLY);
+    assert(config->host == 0);
     config_release(config);
   }
   {

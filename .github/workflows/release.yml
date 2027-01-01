@@ -31,13 +31,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential ca-certificates python3 tar
 
-      - name: Cache QBE source archive
-        uses: actions/cache@v4
-        with:
-          path: build/release/.qbe-build
-          key: qbe-1.3-${{ runner.os }}
-          restore-keys: qbe-1.3-
-
       - name: Build release
         run: make release
 
@@ -50,9 +43,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p staging
-          cp build/release/qcc     staging/qcc
-          cp build/release/qcc-qbe staging/qcc-qbe
-          tar -C staging -czf qcc-linux-x86_64.tar.gz qcc qcc-qbe
+          cp build/release/qcc staging/qcc
+          tar -C staging -czf qcc-linux-x86_64.tar.gz qcc
           rm -rf staging
 
       - name: Upload release artifact

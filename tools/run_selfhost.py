@@ -9,7 +9,6 @@ not forward host-specific -D flags to its frontend.
 """
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -66,20 +65,6 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="qcc-selfhost-") as root:
         env = os.environ.copy()
-        if os.environ.get("QCC_BUNDLED") == "yes":
-            bundled_qbe = os.path.join(BUILD, "qcc-qbe")
-            if not os.path.isfile(bundled_qbe):
-                print("selfhost: missing bundled backend: %s" % bundled_qbe,
-                      file=sys.stderr)
-                return 1
-            bindir = os.path.join(root, "bin")
-            os.makedirs(bindir)
-            qbe_link = os.path.join(bindir, "qbe")
-            try:
-                os.symlink(os.path.abspath(bundled_qbe), qbe_link)
-            except OSError:
-                shutil.copy2(bundled_qbe, qbe_link)
-            env["PATH"] = bindir + os.pathsep + env.get("PATH", "")
         print("selfhost: stage1 -> stage2 (%d sources)" % len(SOURCES))
         stage2 = compile_stage(QCC, root, "stage2", env=env)
         print("selfhost: stage2 -> stage3 (%d sources)" % len(SOURCES))

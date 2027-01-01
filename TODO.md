@@ -313,7 +313,7 @@ concentrate complexity or just move it?).
 ## A2. One seam for "which operands does this instruction have" — STRONG
 
 - Files: `src/ssa.c:112-160`, `src/optimize.c:724-736, 1090-1150, 1282-1296`,
-  `src/ir_emit.c:87-118`, `src/regalloc.c:157-168, 346-399`, `src/loop_opt.c:88-110`,
+  `src/regalloc.c:157-168, 346-399`, `src/loop_opt.c:88-110`,
   `src/llir.c:1128-1156`, `src/txn.c:149-186`.
 - Problem: operand enumeration is re-derived from the `IrInst` layout in ~12 places across 6
   files, and the copies disagree — `scan_slot` treats a load's address as a use,
@@ -324,7 +324,7 @@ concentrate complexity or just move it?).
   `callee_val`, `args`, phi values; callers state a policy instead of re-walking fields.
 - [ ] Add the iterator + a unit test in `tests/test_llir.c` covering every operand slot
       (a, b, callee_val, args, phi) and the empty case.
-- [ ] Convert `ssa.c`, `optimize.c`, `ir_emit.c`, `regalloc.c`, `loop_opt.c`, `llir.c`,
+- [ ] Convert `ssa.c`, `optimize.c`, `regalloc.c`, `loop_opt.c`, `llir.c`,
       `txn.c` to it, keeping each site's existing policy explicit.
 - [ ] `make check` green.
 
@@ -395,7 +395,7 @@ concentrate complexity or just move it?).
 
 - Files: `include/qcc/unit.h:44`, `src/unit.c:89-98`, `src/source.c:120`
   (`source_create_memory` already exists), `src/error.c:60, 272-274`,
-  `tests/test_parser.c:9-53`, `tests/test_semantics.c:9-51`, `tests/test_ir_emit.c:11-48`,
+  `tests/test_parser.c:9-53`, `tests/test_semantics.c:9-51`,
   `tests/test_error.c:42-145`.
 - Problem: `Unit` accepts only a file path and writes diagnostics to stderr unconditionally, so
   each probe re-implements mkstemp/write/unlink plus fd redirection, and `test_error.c` allocates
@@ -406,7 +406,7 @@ concentrate complexity or just move it?).
   sink; state the config lifetime in the interface; make colour an injectable seam.
 - [ ] Add `unit_register_text` and a diagnostic sink; document config lifetime.
 - [ ] Make `render_color`'s tty check injectable; drop the pty from `test_error.c`.
-- [ ] Convert `test_parser.c`, `test_semantics.c`, `test_ir_emit.c` to the new interface.
+- [ ] Convert `test_parser.c`, `test_semantics.c` to the new interface.
 - [ ] `make check` green.
 
 ## A8. Eight harnesses, no shared seam — STRONG
@@ -434,7 +434,7 @@ concentrate complexity or just move it?).
   `main.c` walks `module->asm_first` and carries a 40-line x86-64 asm string; mode semantics
   live in five places.
 - Change: one atomic-output module, a deepened path module with the interface the driver
-  actually needs, asm helpers moved behind the codegen seam, mode semantics gathered.
+  actually needs, backend helpers behind the x86 lowering seam, mode semantics gathered.
 - [ ] Add an atomic-output module; convert all five variants.
 - [ ] Deepen `path.c` (stem, with_suffix, adjacent template, temp dir); delete main.c's copies.
 - [ ] Move asm-helper emission out of `main.c`.
@@ -445,7 +445,7 @@ concentrate complexity or just move it?).
 - `src/loop_opt.c:229-262` — `unroll` builds a stack-local `IrBlock` with no handle and no pool
   membership; it satisfies the block interface by accident. Loop passes have no behavioural
   test, only a function-pointer identity assert.
-- `src/regalloc.c:652-737`, `src/ir_emit.c:230-235`, `src/regalloc.c:435` — copy elision decided
+- `src/regalloc.c:652-737`, `src/regalloc.c:435` — copy elision decided
   three ways (shared union-find root, equal emitted names, equal type class);
   `regalloc_finalize` looks like a query but rewrites the caller's module, and the placement
   ignores `IrFunction.version`.

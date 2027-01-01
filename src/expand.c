@@ -125,7 +125,21 @@ static int predefined_push(Lexer *lexer, PpTokenList *out, const Token *at,
   char text[32];
   Token *tok = NULL;
 
-  if (!strcmp(name, "__LINE__")) {
+  if (windows &&
+      (!strcmp(name, "__cdecl") || !strcmp(name, "__stdcall") ||
+       !strcmp(name, "__fastcall") || !strcmp(name, "__thiscall") ||
+       !strcmp(name, "__vectorcall") || !strcmp(name, "__clrcall") ||
+       !strcmp(name, "__w64"))) {
+    /* x64 has a single calling convention; treat MSVC markers as no-ops */
+    return 1;
+  } else if (windows &&
+             (!strcmp(name, "__forceinline") ||
+              !strcmp(name, "__inline") || !strcmp(name, "__inline__"))) {
+    tok = token_create_pp(TOKEN_PP_IDENTIFIER, "inline", 6);
+  } else if (windows &&
+             (!strcmp(name, "__restrict") || !strcmp(name, "__restrict__"))) {
+    tok = token_create_pp(TOKEN_PP_IDENTIFIER, "restrict", 8);
+  } else if (!strcmp(name, "__LINE__")) {
     /* the spelling reports the presumed line (6.10.4): the #line delta
        of the file applies to __LINE__ itself, while the driver adjusts
        the result token's line fields separately.  Inside a macro
@@ -241,7 +255,8 @@ static int predefined_push(Lexer *lexer, PpTokenList *out, const Token *at,
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (windows &&
              (!strcmp(name, "__WIN32__") || !strcmp(name, "__WIN64__") ||
-              !strcmp(name, "_WIN64") || !strcmp(name, "__MINGW32__") ||
+              !strcmp(name, "_WIN32") || !strcmp(name, "_WIN64") ||
+              !strcmp(name, "_M_X64") || !strcmp(name, "__MINGW32__") ||
               !strcmp(name, "__MINGW64__"))) {
     tok = token_create_pp(TOKEN_PP_NUMBER, "1", 1);
   } else if (!windows &&

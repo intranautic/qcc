@@ -1,5 +1,5 @@
 /* Regression: taking the address of a local and carrying it through a loop
- * phi used to trigger QBE 1.2's coalesce assertion on the dead stack slot. */
+ * phi used to stress coalescing on the dead stack slot. */
 static int carry_local_address(int n, int *fallback) {
   int x = 5;
   int *p = fallback;

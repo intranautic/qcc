@@ -1,6 +1,6 @@
 /* Regression: dead loop-carried SSA phi cycles must be eliminated before
- * QBE register allocation, otherwise a loop header can exceed QBE's
- * 64-move parallel-move limit and trigger rega's dying assertion. */
+ * lowering, otherwise a loop header can exceed the backend's parallel-move
+ * handling limit. */
 int main(void) {
   int live = 0;
   int a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0;

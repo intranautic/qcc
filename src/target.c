@@ -64,8 +64,8 @@ const Target *target_x86_64_linux(void) { return &x86_64_linux; }
 
 /*
  * x86-64 Windows, LLP64: identical to Linux except long/unsigned long are
- * 32-bit and va_list is a single pointer-sized cell (the QBE amd64_win
- * backend owns the register save area layout).
+ * 32-bit and va_list is a single pointer-sized cell (the Win64 backend owns
+ * the register save area layout).
  */
 static const Target x86_64_windows = {
     .name = "x86-64 Windows (LLP64)",

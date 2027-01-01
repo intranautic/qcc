@@ -432,6 +432,37 @@ static Source *open_in_dirs(char *const *dirs, size_t count,
   return header;
 }
 
+static int same_header_path(const char *a, const char *b) {
+  for (;; a++, b++) {
+    unsigned char ca = (unsigned char)*a;
+    unsigned char cb = (unsigned char)*b;
+    if (ca == '\0' || cb == '\0')
+      return ca == cb;
+#ifdef _WIN32
+    if (ca == '/')
+      ca = '\\';
+    if (cb == '/')
+      cb = '\\';
+    if (ca >= 'A' && ca <= 'Z')
+      ca = (unsigned char)(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z')
+      cb = (unsigned char)(cb - 'A' + 'a');
+#endif
+    if (ca != cb)
+      return 0;
+  }
+}
+
+static int already_included_once(const Lexer *lexer, const char *path) {
+  for (const List *it = lexer->owned_sources; it; it = it->next) {
+    const Source *src = (const Source *)it->value;
+    if (src && src->pragma_once && src->path &&
+        same_header_path(src->path, path))
+      return 1;
+  }
+  return 0;
+}
+
 static int include_process_impl(Lexer *lexer, Source *includer,
                                 const Token *directive, const char *filename,
                                 int angled, int next) {
@@ -528,6 +559,19 @@ static int include_process_impl(Lexer *lexer, Source *includer,
     source_destroy(header);
     return pp_located_error(includer, directive,
                             "out of memory while including");
+  }
+
+  if (!next && already_included_once(lexer, path)) {
+    struct include_pending *record = malloc(sizeof *record);
+    if (!record)
+      return pp_located_error(includer, directive,
+                              "out of memory while including");
+    record->marker = header;
+    record->items = NULL;
+    record->count = 0;
+    record->next = lexer->pending;
+    lexer->pending = record;
+    return 0;
   }
 
   ++lexer->include_depth;

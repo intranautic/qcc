@@ -30,6 +30,7 @@ struct source {
      `path` stays the borrowed opening name and is never renamed */
   int line_delta;
   char *line_name;
+  int pragma_once;
 
   /* phase 1+2 translation of `contents` (C99 5.1.1.2), see source_translate */
   char *logical;         /* NUL terminated logical character sequence */

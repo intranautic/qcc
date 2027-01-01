@@ -17,7 +17,10 @@ a target profile and a typed low-level IR. Each component has its own page:
   rendering, color modes and driver options.
 * [Testing](testing.md) — unit probes, frontend/diagnostic suites, end-to-end,
   self-hosting, sanitizers and the Csmith-backed fuzz suite.
-* [Todo](todo.md) — open compiler-wide work.
+* [Todo](todo.md) - open compiler-wide work.
+* [Roadmap](roadmap.md) - ordered milestones from the native x86-64 backend to a
+  complete toolchain, including ABI, linker, runtime, conformance, and self-host
+  gates.
 
 ## Components in compile order
 
@@ -40,10 +43,11 @@ a target profile and a typed low-level IR. Each component has its own page:
 8. [Machine-independent optimization](optimization.md) — pass registry,
    default pipeline, scalar/CFG passes, mem2reg delegation to SSA,
    loop vectorization/unrolling and global DCE.
-9. [Virtual-register placement](regalloc.md) — type-class coloring, copy
-   coalescing, finalized placement and copy erasure.
-10. [Code generation](codegen.md) — QBE IL builder, LLIR-to-QBE emission,
-    placement-based naming and assembler/linker handoff.
+9. [Virtual-register placement](regalloc.md) — type-class coloring and copy
+   coalescing helper (covered by unit tests; the baseline native backend uses
+   fixed stack slots).
+10. [Native code generation](codegen.md) — x86-64 lowering, ELF64/COFF64
+    object writing, runtime helpers and linker driver handoff.
 
 Lexical analysis, preprocessing and classification run together in one pass
 over the token stream because directives change lexer state and expansion is

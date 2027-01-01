@@ -786,7 +786,8 @@ bool pp_is_predefined_name(const Lexer *lexer, const char *name) {
       "__ELF__",   "__LP64__", "_LP64",
   };
   static const char *const win_names[] = {
-      "__WIN32__", "__WIN64__", "_WIN64", "__MINGW32__", "__MINGW64__",
+      "__WIN32__", "__WIN64__", "_WIN32", "_WIN64", "_M_X64",
+      "__MINGW32__", "__MINGW64__",
   };
   const char *const *flavor = NULL;
   size_t flavor_count = 0;
@@ -878,8 +879,12 @@ int directive_handle(Lexer *lexer, Source *source, Token **toks, size_t begin,
 
   if (!name)
     return pp_located_error(source, directive, "unsupported directive");
-  if (!strcmp(name, "pragma"))
-    return 0; /* accepted and ignored (6.10.6) */
+  if (!strcmp(name, "pragma")) {
+    if (i + 1 < end && toks[i + 1]->kind == TOKEN_PP_IDENTIFIER &&
+        !strcmp(toks[i + 1]->spelling, "once"))
+      source->pragma_once = 1;
+    return 0;
+  }
   if (!strcmp(name, "error"))
     return handle_error(source, toks, end, i + 1);
   if (!strcmp(name, "line"))

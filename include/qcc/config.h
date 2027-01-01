@@ -22,7 +22,6 @@ typedef enum config_mode {
   CONFIG_MODE_LINK = 0,   /* executable, defaults to a.out */
   CONFIG_MODE_DUMP_AST,   /* --dump-ast */
   CONFIG_MODE_SYNTAX,     /* -fsyntax-only */
-  CONFIG_MODE_ASSEMBLY,   /* -S */
   CONFIG_MODE_OBJECT,     /* -c */
   CONFIG_MODE_PREPROCESS, /* -E */
   CONFIG_MODE_DUMP_IR     /* --dump-ir */
@@ -93,8 +92,8 @@ struct config {
   int host, host_query;
   const char *program_query;
   const char *prefix;
-  /* --target value, borrowed from argv; NULL = host default amd64_sysv */
-  const char *qbe_target;
+  /* --target value, borrowed from argv; NULL = host default */
+  const char *target_name;
   /* Borrowed argv entries, kept in command-line order for each phase. */
   char **as_args;
   struct link_arg {
