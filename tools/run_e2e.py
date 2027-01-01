@@ -307,11 +307,12 @@ class E2E(unittest.TestCase):
                 static int value = 42;
                 static int helper(void) { return value; }
                 int api(void) { return helper(); }
+                int (*keep)(void) = helper;
             """)
             result = run([QCC, "-S", "unit.c"], cwd=tmp)
             self.assertEqual(result.returncode, 0, result.stderr)
             asm = Path(tmp, "unit.s").read_text()
-            for name in ("api", "helper", "value"):
+            for name in ("api", "helper", "value", "keep"):
                 self.assertIn(name + ":", asm)
             self.assertNotIn("unused_fn", asm)
             self.assertNotIn("unused_data", asm)

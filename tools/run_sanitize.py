@@ -16,7 +16,8 @@ SOURCES = sorted(str(p) for p in Path(REPO, "src").glob("*.c"))
 UNIT_TESTS = [
     "test_config", "test_codegen", "test_error", "test_hashmap",
     "test_ir_emit", "test_llir",
-    "test_optimize", "test_ast", "test_lexer", "test_logger", "test_parser",
+    "test_optimize", "test_opt_cse", "test_opt_licm", "test_opt_strength",
+    "test_opt_inline", "test_ast", "test_lexer", "test_logger", "test_parser",
     "test_source", "test_symbol", "test_token",
 ]
 CFLAGS = [

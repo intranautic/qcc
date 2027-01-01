@@ -79,8 +79,9 @@ int main(void) {
 
   /* x86-64 codegen lowering details visible in QBE IL. */
   assert(strstr(il, "export data $table =") != NULL);
-  assert(strstr(il, "function w $helper(") != NULL);
-  assert(strstr(il, "export function w $helper(") == NULL);
+  /* The static single-use helper is inlined into main and pruned. */
+  assert(strstr(il, "function w $helper(") == NULL);
+  assert(strstr(il, "function w $main(") != NULL);
   assert(strstr(il, "export function w $byte_round(") != NULL);
   assert(strstr(il, "storeh ") != NULL);
   assert(strstr(il, "storeb 250, ") != NULL);

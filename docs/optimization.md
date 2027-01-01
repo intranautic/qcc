@@ -36,17 +36,21 @@ optimization pass — see [regalloc.md](regalloc.md).
 `opt_run_default()` runs this named sequence:
 
 ```
-cfg-simplify
-constfold, instcombine, copyprop
-cfg-simplify, mem2reg, constfold, instcombine, copyprop
-cfg-simplify, constfold, instcombine, copyprop
-dce, loop-vectorize, loop-unroll, dce, global-dce
+inline
+cfg-simplify, constfold, instcombine, copyprop, mem2reg, dce, inline
+loop-vectorize, loop-unroll
+cse, strength-reduce, licm, dce, global-dce
 ```
 
 The early scalar passes expose constants and copies, `cfg-simplify` removes
-unreachable/trivial CFG structure so `mem2reg` can promote slots, and the final
-DCE/global-DCE cleanup removes unused values and unreachable private
-definitions.
+unreachable/trivial CFG structure so `mem2reg` can promote slots, and the
+final DCE/global-DCE cleanup removes unused values and unreachable private
+definitions. Inlining runs once before scalar cleanup (catching already small
+callees) and again after `mem2reg`/`dce` (so callees whose size dropped below
+the cap become inlineable). The loop passes run before
+CSE/strength-reduction/LICM because the vectorizer and unroller match the
+canonical lowered loop shape; running those cleanup passes afterwards avoids
+rewriting address arithmetic in the middle of the structural patterns.
 
 ## Passes (`optimize.c`)
 
@@ -71,6 +75,22 @@ definitions.
   functions/data. Private definitions unreachable from any export (including
   cycles of private definitions) are pruned via `ir_module_prune()`; data
   patches and function references form the dependency graph.
+* **`cse`** — local common-subexpression elimination within each basic block
+  over pure arithmetic, bitwise, shift, comparison and conversion operations.
+  Duplicate results are replaced by the earlier canonical temp and erased;
+  loads, stores, calls, phis, allocs and varargs are never merged.
+* **`strength-reduce`** — rewrites integer `IR_W`/`IR_L` multiply by a positive
+  power-of-two constant to a left shift, unsigned division to a logical right
+  shift, and unsigned remainder to a mask. Signed division/remainder and
+  constants `<= 1` are left to other passes.
+* **`licm`** — hoists pure loop-invariant instructions out of natural loops
+  with a unique outside-loop jump preheader, in dependency order, preserving
+  SSA. Functions that fail SSA verification are skipped.
+* **`inline`** (module pass) — inlines direct calls to small, non-variadic
+  module functions (up to 40 body instructions, 200 added instructions per
+  caller, 8 sweeps), including multi-block callees with branches, phis and
+  multiple returns (stack-protector epilogues included). Calls that are
+  recursive, indirect, variadic or reference inline asm are skipped.
 
 ## Loop optimizations (`loop_opt.c`)
 

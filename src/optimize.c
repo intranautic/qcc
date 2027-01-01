@@ -195,6 +195,11 @@ int opt_register_defaults(Optreg *r) {
       opt_registry_add_func(r, "copyprop", opt_pass_copyprop_func) != 0 ||
       opt_registry_add_func(r, "loop-vectorize", opt_pass_loop_vectorize_func) != 0 ||
       opt_registry_add_func(r, "loop-unroll", opt_pass_loop_unroll_func) != 0 ||
+      opt_registry_add_func(r, "strength-reduce",
+                            opt_pass_strength_reduce_func) != 0 ||
+      opt_registry_add_func(r, "cse", opt_pass_cse_func) != 0 ||
+      opt_registry_add_func(r, "licm", opt_pass_licm_func) != 0 ||
+      opt_registry_add(r, "inline", opt_pass_inline) != 0 ||
       opt_registry_add_func(r, "dce", opt_pass_dce_func) != 0 ||
       opt_registry_add(r, "global-dce", opt_pass_global_dce) != 0)
     return -1;
@@ -206,17 +211,27 @@ int opt_run_default(IrModule *m) {
 }
 
 int opt_run_default_with_trace(IrModule *m, int trace_passes) {
-  static const OptPass core[] = {
+  static const OptPass early[] = {
+      {"inline", NULL, opt_pass_inline},
       {"cfg-simplify", opt_pass_cfg_simplify_func, NULL},
       {"constfold", opt_pass_constfold_func, NULL},
       {"instcombine", opt_pass_instcombine_func, NULL},
       {"copyprop", opt_pass_copyprop_func, NULL},
       {"mem2reg", opt_pass_mem2reg_func, NULL},
       {"dce", opt_pass_dce_func, NULL},
+      {"inline", NULL, opt_pass_inline},
   };
-  static const OptPass tail[] = {
+  static const OptPass loops[] = {
       {"loop-vectorize", NULL, opt_pass_loop_vectorize},
       {"loop-unroll", NULL, opt_pass_loop_unroll},
+  };
+  static const OptPass late[] = {
+      {"cse", opt_pass_cse_func, NULL},
+      {"strength-reduce", opt_pass_strength_reduce_func, NULL},
+      {"licm", opt_pass_licm_func, NULL},
+      {"dce", opt_pass_dce_func, NULL},
+  };
+  static const OptPass tail[] = {
       {"global-dce", NULL, opt_pass_global_dce},
   };
   if (!m)
@@ -226,17 +241,32 @@ int opt_run_default_with_trace(IrModule *m, int trace_passes) {
     return -1;
   pass_context_set_trace(ctx, trace_passes);
   int status = -1;
-  /* Preserve each module wrapper's fixed point and the loop pass guards. */
-  for (size_t i = 0; i < sizeof(core) / sizeof(*core); i++) {
-    IR_TRACE(ctx, "pass: %s", core[i].name);
+  /* Scalar cleanup reaches its own fixed point before the structural loop
+   * passes run; post-loop cleanup must not disturb vectorizer patterns. */
+  for (size_t i = 0; i < sizeof(early) / sizeof(*early); i++) {
+    IR_TRACE(ctx, "pass: %s", early[i].name);
     int r;
     do {
-      r = run_pass_entry(&core[i], m, ctx);
+      r = run_pass_entry(&early[i], m, ctx);
     } while (r > 0);
     if (r < 0)
       goto done;
   }
   pass_context_set_function(ctx, NULL);
+  for (size_t i = 0; i < sizeof(loops) / sizeof(*loops); i++) {
+    IR_TRACE(ctx, "pass: %s", loops[i].name);
+    if (run_pass_entry(&loops[i], m, ctx) < 0)
+      goto done;
+  }
+  for (size_t i = 0; i < sizeof(late) / sizeof(*late); i++) {
+    IR_TRACE(ctx, "pass: %s", late[i].name);
+    int r;
+    do {
+      r = run_pass_entry(&late[i], m, ctx);
+    } while (r > 0);
+    if (r < 0)
+      goto done;
+  }
   for (size_t i = 0; i < sizeof(tail) / sizeof(*tail); i++) {
     IR_TRACE(ctx, "pass: %s", tail[i].name);
     if (run_pass_entry(&tail[i], m, ctx) < 0)
