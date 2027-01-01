@@ -42,6 +42,8 @@ def check_ssa(name, text):
         match = FUNC.match(line)
         if match:
             if current is not None:
+                assert blocks > 0, (
+                    "%s: function %s has no blocks" % (name, current))
                 assert refs <= defs, (
                     "%s: function %s references undefined temps %s"
                     % (name, current, sorted(refs - defs)))
@@ -79,6 +81,23 @@ def check_ssa(name, text):
 
 
 class IR(unittest.TestCase):
+    def test_rejects_block_empty_function(self):
+        text = (
+            "function w $a() {\n"
+            "}\n"
+            "function w $f(w x) {\n"
+            "@entry\n"
+            "\tret %t0\n"
+            "}\n"
+        )
+        with self.assertRaises(AssertionError) as ctx:
+            check_ssa("empty_function.ir", text)
+        self.assertIn("function a has no blocks", str(ctx.exception))
+        check_ssa("valid_function.ir", "function w $f(w x) {\n"
+                                       "@entry\n"
+                                       "\tret %t0\n"
+                                       "}\n")
+
     def test_fixture_ir(self):
         fixtures = sorted(glob.glob(os.path.join(FIXTURES, "*.c")))
         self.assertGreater(len(fixtures), 0)
