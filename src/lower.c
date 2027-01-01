@@ -157,6 +157,21 @@ static int slot_add(Lower *l, int id, IrValue addr) {
   return 0;
 }
 
+/* Single teardown owner for per-function lowering state. Safe on an
+ * already-cleared Lower: every field is reset after its release. */
+static void lower_state_clear(Lower *l) {
+  free(l->slots);
+  l->slots = NULL;
+  l->slot_count = l->slot_cap = 0;
+  free(l->slot_index);
+  l->slot_index = NULL;
+  l->slot_index_cap = 0;
+  for (size_t k = 0; k < l->label_count; k++)
+    free(l->labels[k].name);
+  free(l->labels);
+  l->labels = NULL;
+  l->label_count = l->label_cap = 0;
+}
 static IrBlock *new_block(Lower *l) {
   char name[32];
   snprintf(name, sizeof name, "b%d", l->next_block++);
@@ -4628,17 +4643,7 @@ static int lower_function(Lower *l, Node *node) {
     }
   }
 
-  free(l->slots);
-  l->slots = NULL;
-  l->slot_count = l->slot_cap = 0;
-  free(l->slot_index);
-  l->slot_index = NULL;
-  l->slot_index_cap = 0;
-  for (size_t k = 0; k < l->label_count; k++)
-    free(l->labels[k].name);
-  free(l->labels);
-  l->labels = NULL;
-  l->label_count = l->label_cap = 0;
+  lower_state_clear(l);
   return 0;
 }
 
@@ -4760,6 +4765,17 @@ static void static_write_le(StaticInitCtx *ctx, size_t offset, int width,
   }
   for (int i = 0; i < width; i++) {
     ctx->bytes[offset + (size_t)i] = (unsigned char)((u >> (8 * i)) & 0xffu);
+  }
+}
+
+/* Single release point for a static-initializer context's patch list. */
+static void static_init_clear(StaticInitCtx *ctx) {
+  DataPatchLocal *patch;
+  while (ctx && ctx->patches) {
+    patch = ctx->patches;
+    ctx->patches = patch->next;
+    free(patch->symbol);
+    free(patch);
   }
 }
 
@@ -5196,7 +5212,6 @@ static int emit_static_data_object(StaticInitCtx *parent, const char *name,
   StaticInitCtx ctx;
   size_t size;
   int align;
-  DataPatchLocal *patch;
   if (!parent || !parent->module || !name || !type)
     return -1;
   size = static_type_size(type, init);
@@ -5210,12 +5225,7 @@ static int emit_static_data_object(StaticInitCtx *parent, const char *name,
   if (!ctx.bytes)
     return -1;
   if (static_write_value(&ctx, type, init, 0) != 0 || ctx.failed) {
-    while (ctx.patches) {
-      patch = ctx.patches;
-      ctx.patches = patch->next;
-      free(patch->symbol);
-      free(patch);
-    }
+    static_init_clear(&ctx);
     free(ctx.bytes);
     return -1;
   }
@@ -5224,26 +5234,16 @@ static int emit_static_data_object(StaticInitCtx *parent, const char *name,
     align = 16;
   if (ir_data_blob(ctx.module, name, align, (const char *)ctx.bytes, size) !=
       0) {
-    while (ctx.patches) {
-      patch = ctx.patches;
-      ctx.patches = patch->next;
-      free(patch->symbol);
-      free(patch);
-    }
+    static_init_clear(&ctx);
     free(ctx.bytes);
     return -1;
   }
-  for (patch = ctx.patches; patch; patch = patch->next) {
+  for (DataPatchLocal *patch = ctx.patches; patch; patch = patch->next) {
     if (ir_data_patch(ctx.module, name, patch->offset, patch->symbol,
                       patch->addend) != 0)
       ctx.failed = 1;
   }
-  while (ctx.patches) {
-    patch = ctx.patches;
-    ctx.patches = patch->next;
-    free(patch->symbol);
-    free(patch);
-  }
+  static_init_clear(&ctx);
   free(ctx.bytes);
   return ctx.failed ? -1 : 0;
 }
@@ -5304,7 +5304,7 @@ int lower_unit(Unit *unit, IrModule **out) {
       const char *s = unit->lexer->pp_tokens[i]->spelling;
       if (s && (!strcmp(s, "volatile") || !strcmp(s, "_Atomic") ||
                 !strncmp(s, "__qcc_atomic_", 13))) {
-        l.module->has_ordered_memory = 1;
+        ir_set_ordered_memory(l.module, 1);
         break;
       }
     }
@@ -5392,11 +5392,7 @@ int lower_unit(Unit *unit, IrModule **out) {
     }
   }
   if (l.failed) {
-    free(l.slots);
-    free(l.slot_index);
-    for (size_t i = 0; i < l.label_count; i++)
-      free(l.labels[i].name);
-    free(l.labels);
+    lower_state_clear(&l);
     ir_module_destroy(l.module);
     return 1;
   }

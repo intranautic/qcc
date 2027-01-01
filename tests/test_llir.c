@@ -256,6 +256,16 @@ static void test_pool_erase_iteration(void) {
   ir_module_destroy(m);
 }
 
+static void test_module_ordered_memory(void) {
+  IrModule *m = ir_module_new();
+  assert(!m->has_ordered_memory);
+  assert(ir_set_ordered_memory(NULL, 1) < 0);
+  assert(!m->has_ordered_memory);
+  assert(ir_set_ordered_memory(m, 1) == 0 && m->has_ordered_memory == 1);
+  assert(ir_set_ordered_memory(m, 0) == 0 && !m->has_ordered_memory);
+  assert(ir_set_ordered_memory(m, 7) == 0 && m->has_ordered_memory == 1);
+  ir_module_destroy(m);
+}
 static void test_module_txn_rollback(void) {
   IrModule *m = ir_module_new();
   IrFunction *a = ir_function(m, "a", IR_W);
@@ -372,6 +382,7 @@ static void test_module_txn_partial(void) {
 }
 
 int main(void) {
+  test_module_ordered_memory();
   test_module_txn_rollback();
   test_module_txn_commit();
   test_module_txn_partial();

@@ -64,6 +64,12 @@ int ir_set_export(IrFunction *f, int exported) {
   f->version++;
   return 0;
 }
+int ir_set_ordered_memory(IrModule *m, int ordered) {
+  if (!m)
+    return -1;
+  m->has_ordered_memory = ordered ? 1 : 0;
+  return 0;
+}
 
 static IrBlock *block_after(IrFunction *f, IrBlock *after, const char *name) {
   IrBlock *b;

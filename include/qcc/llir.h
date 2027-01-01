@@ -250,6 +250,9 @@ int ir_call_indirect_variadic(IrBlock *b, IrValue dest, IrValue callee,
                               size_t named, size_t nargs, const IrValue *args);
 int ir_set_variadic(IrFunction *f, int variadic);
 int ir_set_export(IrFunction *f, int exported);
+/* The only way to mark a module as containing ordered (volatile/atomic)
+ * memory accesses. Zero clears the mark. */
+int ir_set_ordered_memory(IrModule *m, int ordered);
 int ir_vastart(IrBlock *b, IrValue addr);
 int ir_vaend(IrBlock *b, IrValue addr);
 int ir_vaarg(IrBlock *b, IrValue dest, IrValue addr);
