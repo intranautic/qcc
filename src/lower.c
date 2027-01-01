@@ -338,21 +338,12 @@ static IrValue convert_value(Lower *l, IrValue v, const Type *target,
       }
       return dest;
     }
-    if (v.type != IR_W) {
-      if (v.type == IR_L || v.type == IR_PTR) {
-        IrValue d = ir_temp(l->fn, IR_W);
-        if (ir_trunc(l->cur, d, v) != 0) {
-          fail_at(l, where, "cannot narrow boolean conversion");
-          return ir_none();
-        }
-        v = d;
-      } else {
-        fail_at(l, where, "unsupported boolean conversion");
-        return ir_none();
-      }
+    if (v.type != IR_W && v.type != IR_L && v.type != IR_PTR) {
+      fail_at(l, where, "unsupported boolean conversion");
+      return ir_none();
     }
     dest = ir_temp(l->fn, IR_W);
-    if (ir_append(l->cur, IR_NE, dest, v, ir_imm(IR_W, 0)) != 0) {
+    if (ir_append(l->cur, IR_NE, dest, v, ir_imm(v.type, 0)) != 0) {
       fail_at(l, where, "cannot lower boolean conversion");
       return ir_none();
     }

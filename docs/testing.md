@@ -69,17 +69,25 @@ with status 2.
 
 `tools/run_sanitize.py` sets `detect_leaks=0`, so LeakSanitizer exit leaks are
 not gated by the sanitized suite. Running the compiler with leak detection on
-reports parser-owned `Type` leaks at `type_ptrto` (`src/type.c:213`) and
-`type_array` (`src/type.c:243`), and at `type_func` (`src/type.c:265`) on
-parse-error paths. These are real leaks, not program-lifetime singletons:
-`parse_parameter_list` (`src/parser.c:1568-1575`) converts an array or
-function parameter by wrapping its element type in a fresh pointer and
-discarding the derived type just built by `parse_declarator`, so
-`adopt_decl_type` never sees it and `unit_destroy` never frees it. Volume
-scales with declaration count (each array parameter leaks one 72-byte `Type`;
-100 such declarations leak 7200 bytes). Disposition: report and fix in a future
-wave (free discarded declarator types in the parser); sanitizer runs that
-require a clean leak check will keep reporting these until then.
+reports parser-owned `Type` allocations at `type_ptrto` (`src/type.c:213`),
+`type_array` (`src/type.c:243`) and `type_func` (`src/type.c:265`). These are
+real leaks, not program-lifetime singletons. One mechanism is a successful
+parse: `parse_parameter_list` (`src/parser.c:1568-1575`) rewrites an array
+parameter as a pointer to its element type (`ptype = type_ptrto(atype)`),
+discarding the array type just built by `parse_declarator`, so
+`adopt_decl_type` never sees it and `unit_destroy` never frees it. (A
+function parameter wraps the derived function type itself as the pointee, so
+the function type is retained and is not leaked there.) The other is parse
+errors: derived types (including `type_ptrto` and `type_func`) allocated
+before a syntax error are never adopted because semantics never runs, and
+the `sizeof` abstract-declarator path (`src/parser.c:2796`) leaks the same
+way on errors such as a missing `)`. Volume scales with declaration count
+(each array parameter leaks one 72-byte `Type`; 100 such declarations leak
+7200 bytes; `#include <stdio.h>` alone leaks 216 bytes), and a `sizeof`
+parse error leaks 144 bytes across `type_ptrto` and `type_array`.
+Disposition: report and fix in a future wave (release derived declarator
+types on the parser's replace/error paths); sanitizer runs that require a
+clean leak check will keep reporting these until then.
 
 ## Layout
 
