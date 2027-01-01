@@ -22,9 +22,9 @@ LOCATED = re.compile(r"(^\S+:\d+:\d+: error: |^qcc: error: )")
 REJECT = {"reject_global_init.c"}
 
 
-def run(cmd, cwd=None, env=None, timeout=20):
+def run(cmd, cwd=None, env=None, timeout=20, preexec_fn=None):
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True,
-                          text=True, timeout=timeout)
+                          text=True, timeout=timeout, preexec_fn=preexec_fn)
 
 
 def write_c(path, text):
@@ -646,6 +646,202 @@ class E2E(unittest.TestCase):
             leftovers = [n for n in os.listdir(tmp)
                          if ".qcc." in n or n.endswith(".tmp")]
             self.assertEqual(leftovers, [])
+
+    @unittest.skipUnless(not IS_WINDOWS, "POSIX mode and umask semantics")
+    def test_output_exact_modes_and_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "mode.c")
+            write_c(src, "int main(void) { return 0; }\n")
+            cases = [
+                ("link", [QCC, str(src), "-o", "link.out"], 0o777),
+                ("object", [QCC, "-c", str(src), "-o", "out.o"], 0o666),
+                ("preprocess", [QCC, "-E", str(src), "-o", "out.i"], 0o666),
+                ("dump-ir", [QCC, "--dump-ir", str(src), "-o", "out.ir"], 0o666),
+            ]
+            old_umask = os.umask(0o022)
+            try:
+                for name, cmd, base in cases:
+                    with self.subTest(mode=name):
+                        out = os.path.join(tmp, cmd[-1])
+                        Path(out).write_bytes(b"old contents")
+                        os.chmod(out, 0o600)
+                        p = run(cmd, cwd=tmp)
+                        self.assertEqual(p.returncode, 0, p.stderr)
+                        self.assertEqual(p.stderr, "")
+                        self.assertEqual(os.stat(out).st_mode & 0o777,
+                                         base & ~0o022)
+                        self.assertGreater(os.path.getsize(out), 0)
+                        leftovers = [n for n in os.listdir(tmp)
+                                     if ".qcc." in n or n.endswith(".tmp")]
+                        self.assertEqual(leftovers, [])
+            finally:
+                os.umask(old_umask)
+
+    @unittest.skipUnless(not IS_WINDOWS, "POSIX mode and umask semantics")
+    def test_output_derived_paths_and_stdout_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = Path(tmp, "sub")
+            sub.mkdir()
+            src = sub / "derived.c"
+            write_c(src, "int main(void) { return 0; }\n")
+            before = set(os.listdir(tmp))
+            for flag in ("-E", "--dump-ir"):
+                with self.subTest(stdout=flag):
+                    p = run([QCC, flag, "sub/derived.c"], cwd=tmp)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    self.assertEqual(p.stderr, "")
+                    self.assertNotEqual(p.stdout, "")
+                    self.assertEqual(set(os.listdir(tmp)), before)
+            old_umask = os.umask(0o077)
+            try:
+                p = run([QCC, "-c", "sub/derived.c"], cwd=tmp)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                derived = os.path.join(tmp, "derived.o")
+                self.assertTrue(os.path.isfile(derived))
+                self.assertFalse(os.path.exists(
+                    os.path.join(tmp, "sub", "derived.o")))
+                self.assertEqual(os.stat(derived).st_mode & 0o777, 0o600)
+            finally:
+                os.umask(old_umask)
+            work = Path(tmp, "work")
+            work.mkdir()
+            old_umask = os.umask(0o027)
+            try:
+                p = run([QCC, str(src)], cwd=str(work))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                a_out = os.path.join(str(work), "a.out")
+                self.assertTrue(os.path.isfile(a_out))
+                self.assertEqual(os.stat(a_out).st_mode & 0o777, 0o750)
+                p = run([QCC, "-E", str(src), "-o", "out.i"],
+                        cwd=str(work))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(
+                    os.stat(os.path.join(str(work), "out.i")).st_mode & 0o777,
+                    0o640)
+            finally:
+                os.umask(old_umask)
+
+    def test_output_failure_preserves_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp, "main.c")
+            write_c(src, "int main(void) { return 0; }\n")
+            bad = Path(tmp, "bad.c")
+            write_c(bad, "int main(void) { return ; }\n")
+            dst = os.path.join(tmp, "preserved.out")
+            new_bytes = b"existing destination"
+
+            def reset_dst():
+                Path(dst).write_bytes(new_bytes)
+                if not IS_WINDOWS:
+                    os.chmod(dst, 0o640)
+
+            def check_dst(case):
+                self.assertEqual(Path(dst).read_bytes(), new_bytes, case)
+                if not IS_WINDOWS:
+                    self.assertEqual(os.stat(dst).st_mode & 0o777, 0o640, case)
+                leftovers = [n for n in os.listdir(tmp)
+                             if ".qcc." in n or n.endswith(".tmp")]
+                self.assertEqual(leftovers, [], case)
+
+            cases = [
+                ("reject-object", [QCC, "-c", str(bad), "-o", dst]),
+                ("reject-preprocess", [QCC, "-E", str(Path(tmp, "missing.c")),
+                                       "-o", dst]),
+                ("reject-dump-ir", [QCC, "--dump-ir", str(bad), "-o", dst]),
+                ("reject-link", [QCC, str(bad), "-o", dst]),
+            ]
+            for name, cmd in cases:
+                with self.subTest(case=name):
+                    reset_dst()
+                    p = run(cmd, cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    check_dst(name)
+            with self.subTest(case="failed-tool"):
+                reset_dst()
+                env = dict(os.environ)
+                env["PATH"] = "/nonexistent"
+                p = run([QCC, str(src), "-o", dst], cwd=tmp, env=env)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("cannot run", p.stderr)
+                check_dst("failed-tool")
+            if not IS_WINDOWS:
+                import resource
+                import signal
+
+                def limit_output():
+                    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+
+                for name, flag in (("write-preprocess", "-E"),
+                                   ("write-object", "-c"),
+                                   ("write-dump-ir", "--dump-ir")):
+                    with self.subTest(case=name):
+                        reset_dst()
+                        p = run([QCC, flag, str(src), "-o", dst], cwd=tmp,
+                                preexec_fn=limit_output)
+                        self.assertNotEqual(p.returncode, 0)
+                        self.assertNotEqual(p.stderr, "")
+                        check_dst(name)
+            for name, args in (
+                    ("rename-link", [QCC, str(src)]),
+                    ("rename-object", [QCC, "-c", str(src)]),
+                    ("rename-preprocess", [QCC, "-E", str(src)]),
+                    ("rename-dump-ir", [QCC, "--dump-ir", str(src)])):
+                with self.subTest(case=name):
+                    outdir = "outdir-" + name
+                    os.mkdir(os.path.join(tmp, outdir))
+                    sentinel = Path(tmp, outdir, "keep.txt")
+                    sentinel.write_text("keep")
+                    p = run(args + ["-o", outdir], cwd=tmp)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn("cannot write '" + outdir + "'", p.stderr)
+                    self.assertTrue(os.path.isdir(os.path.join(tmp, outdir)))
+                    self.assertEqual(sentinel.read_text(), "keep")
+                    leftovers = [n for n in os.listdir(tmp)
+                                 if n.startswith(outdir + ".qcc.")]
+                    self.assertEqual(leftovers, [], name)
+
+    @unittest.skipUnless(not IS_WINDOWS, "TMPDIR retention semantics")
+    def test_keep_temps_cleans_failed_output_target(self):
+        src = os.path.join(FIXTURES, "basic.c")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpbase = tempfile.mkdtemp(dir=tmpdir)
+            with tempfile.TemporaryDirectory() as work:
+                outdir = os.path.join(work, "outdir")
+                os.mkdir(outdir)
+                env = dict(os.environ)
+                env["TMPDIR"] = tmpbase
+                p = run([QCC, "--keep-temps", src, "-o", outdir], cwd=work,
+                        env=env)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertTrue(os.path.isdir(outdir))
+                self.assertEqual(
+                    [n for n in os.listdir(work)
+                     if n.startswith("outdir.qcc.")], [])
+                self.assertIn("temporary files in", p.stderr)
+                kept = [n for n in os.listdir(tmpbase)
+                        if os.path.isdir(os.path.join(tmpbase, n))]
+                self.assertGreaterEqual(len(kept), 1)
+                for d in kept:
+                    shutil.rmtree(os.path.join(tmpbase, d))
+            with tempfile.TemporaryDirectory() as work:
+                out = os.path.join(work, "out")
+                env = dict(os.environ)
+                env["TMPDIR"] = tmpbase
+                env["PATH"] = "/nonexistent"
+                p = run([QCC, "--keep-temps", src, "-o", out], cwd=work,
+                        env=env)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertFalse(os.path.exists(out))
+                self.assertEqual(
+                    [n for n in os.listdir(work) if n.startswith("out.qcc.")],
+                    [])
+                self.assertIn("temporary files in", p.stderr)
+                kept = [n for n in os.listdir(tmpbase)
+                        if os.path.isdir(os.path.join(tmpbase, n))]
+                self.assertGreaterEqual(len(kept), 1)
+                for d in kept:
+                    shutil.rmtree(os.path.join(tmpbase, d))
 
     def test_toolchain_failure(self):
         src = os.path.join(FIXTURES, "basic.c")

@@ -156,52 +156,40 @@ static int make_adjacent_template(const char *dst, char **path_out) {
   return 0;
 }
 
-/* Create the output temp with mkstemp and an fopen-compatible mode. */
-static int open_output_temp(const char *dst, char **tmp_out, FILE **out_out) {
-  char *tmp = NULL;
-  int fd;
-  FILE *out;
+typedef struct {
+  char *tmp;
+  const char *dst;
+  FILE *stream;
+  int active;
+} TempOutput;
 
-  if (make_adjacent_template(dst, &tmp) != 0)
-    return -1;
-  fd = create_temp_fd(tmp);
-  if (fd < 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-            strerror(errno));
-    free(tmp);
-    return -1;
+static void temp_output_abort(TempOutput *temp) {
+  if (temp->stream) {
+    fclose(temp->stream);
+    temp->stream = NULL;
   }
-#ifndef _WIN32
-  if (fchmod(fd, output_creation_mode(0666)) != 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-            strerror(errno));
-    close(fd);
-    unlink(tmp);
-    free(tmp);
-    return -1;
+  if (temp->active) {
+    if (temp->tmp)
+      unlink(temp->tmp);
+    temp->active = 0;
   }
-#endif
-  out = fdopen(fd, "wb");
-  if (!out) {
-    int saved = errno;
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-            strerror(saved));
-    close(fd);
-    unlink(tmp);
-    free(tmp);
-    return -1;
-  }
-  *tmp_out = tmp;
-  *out_out = out;
-  return 0;
+  free(temp->tmp);
+  temp->tmp = NULL;
 }
 
-/* Reserve a unique adjacent path for a tool that will write the output. */
-static int create_tool_temp(const char *dst, char **tmp_out) {
+/* Begin an adjacent temporary output, optionally opened as a stream. */
+static int temp_output_begin(TempOutput *temp, const char *dst,
+                             FILE **stream_out) {
   char *tmp = NULL;
   int fd;
   int saved = 0;
 
+  temp->tmp = NULL;
+  temp->dst = dst;
+  temp->stream = NULL;
+  temp->active = 0;
+  if (stream_out)
+    *stream_out = NULL;
   if (make_adjacent_template(dst, &tmp) != 0)
     return -1;
   fd = create_temp_fd(tmp);
@@ -215,47 +203,85 @@ static int create_tool_temp(const char *dst, char **tmp_out) {
   if (fchmod(fd, output_creation_mode(0666)) != 0)
     saved = errno;
 #endif
-  if (close(fd) != 0 && saved == 0)
-    saved = errno;
-  if (saved != 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-            strerror(saved));
-    unlink(tmp);
-    free(tmp);
-    return -1;
+  if (stream_out) {
+    FILE *out;
+    if (saved != 0) {
+      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+              strerror(saved));
+      close(fd);
+      unlink(tmp);
+      free(tmp);
+      return -1;
+    }
+    out = fdopen(fd, "wb");
+    if (!out) {
+      saved = errno;
+      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+              strerror(saved));
+      close(fd);
+      unlink(tmp);
+      free(tmp);
+      return -1;
+    }
+    temp->stream = out;
+    *stream_out = out;
+  } else {
+    if (close(fd) != 0 && saved == 0)
+      saved = errno;
+    if (saved != 0) {
+      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+              strerror(saved));
+      unlink(tmp);
+      free(tmp);
+      return -1;
+    }
   }
-  *tmp_out = tmp;
+  temp->tmp = tmp;
+  temp->active = 1;
   return 0;
 }
 
-static int commit_tool_temp(const char *tmp, const char *dst, mode_t base) {
+static int temp_output_commit(TempOutput *temp, mode_t base) {
+  if (temp->stream) {
+    FILE *stream = temp->stream;
+    temp->stream = NULL;
+    if (fclose(stream) != 0) {
+      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", temp->dst,
+              strerror(errno));
+      temp_output_abort(temp);
+      return -1;
+    }
+  }
 #ifndef _WIN32
-  if (chmod(tmp, output_creation_mode(base)) != 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+  if (base != 0 && chmod(temp->tmp, output_creation_mode(base)) != 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", temp->dst,
             strerror(errno));
-    unlink(tmp);
+    temp_output_abort(temp);
     return -1;
   }
 #else
   (void)base;
 #endif
-  if (replace_file(tmp, dst) != 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
+  if (replace_file(temp->tmp, temp->dst) != 0) {
+    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", temp->dst,
             strerror(errno));
-    unlink(tmp);
+    temp_output_abort(temp);
     return -1;
   }
+  temp->active = 0;
+  free(temp->tmp);
+  temp->tmp = NULL;
   return 0;
 }
 
 static int copy_file(const char *src, const char *dst) {
-  FILE *in = NULL, *out = NULL;
+  FILE *in = NULL;
   char buf[8192];
   size_t n;
-  char *tmp = NULL;
+  TempOutput temp = {0};
   int status = 1;
 
-  if (open_output_temp(dst, &tmp, &out) != 0)
+  if (temp_output_begin(&temp, dst, &temp.stream) != 0)
     return 1;
   in = fopen(src, "rb");
   if (!in) {
@@ -263,7 +289,7 @@ static int copy_file(const char *src, const char *dst) {
     goto done;
   }
   while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
-    if (fwrite(buf, 1, n, out) != n) {
+    if (fwrite(buf, 1, n, temp.stream) != n) {
       fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
               strerror(errno));
       goto done;
@@ -273,27 +299,13 @@ static int copy_file(const char *src, const char *dst) {
     fprintf(stderr, "qcc: error: cannot read '%s': %s\n", src, strerror(errno));
     goto done;
   }
-  if (fclose(out) != 0) {
-    out = NULL;
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-            strerror(errno));
+  if (temp_output_commit(&temp, 0) != 0)
     goto done;
-  }
-  out = NULL;
-  if (replace_file(tmp, dst) != 0) {
-    fprintf(stderr, "qcc: error: cannot write '%s': %s\n", dst,
-            strerror(errno));
-    goto done;
-  }
   status = 0;
 done:
   if (in)
     fclose(in);
-  if (out)
-    fclose(out);
-  if (status != 0)
-    unlink(tmp);
-  free(tmp);
+  temp_output_abort(&temp);
   return status;
 }
 
@@ -343,23 +355,27 @@ static void remove_dir_contents(const char *dir) {
 #endif
 }
 
-static char *output_path_for(const Config *config, const char *input,
-                             const char *suffix) {
-  const char *base = last_dir_sep(input);
+static char *planned_output_path(const Config *config, const char *input,
+                                 const char *derived_suffix,
+                                 const char *default_path) {
+  const char *base;
   const char *dot;
   size_t stem_len;
   char *out;
 
   if (config->output)
     return strdup(config->output);
+  if (!derived_suffix)
+    return default_path ? strdup(default_path) : NULL;
+  base = last_dir_sep(input);
   base = base ? base + 1 : input;
   dot = strrchr(base, '.');
   stem_len = (dot && dot != base) ? (size_t)(dot - base) : strlen(base);
-  out = (char *)malloc(stem_len + strlen(suffix) + 1);
+  out = (char *)malloc(stem_len + strlen(derived_suffix) + 1);
   if (!out)
     return NULL;
   memcpy(out, base, stem_len);
-  strcpy(out + stem_len, suffix);
+  strcpy(out + stem_len, derived_suffix);
   return out;
 }
 
@@ -466,45 +482,30 @@ static int compile_to_ir(Unit *unit) {
 
 static int dump_ir(const Config *config, Unit *unit, const char *file) {
   char *outpath = NULL;
-  char *tmp = NULL;
+  TempOutput temp = {0};
   FILE *out = stdout;
   int status = 1;
 
   (void)file;
   if (config->output) {
-    outpath = strdup(config->output);
+    outpath = planned_output_path(config, NULL, NULL, NULL);
     if (!outpath) {
       fprintf(stderr, "qcc: error: out of memory\n");
       return 1;
     }
-    if (open_output_temp(outpath, &tmp, &out) != 0)
+    if (temp_output_begin(&temp, outpath, &out) != 0)
       goto done;
   }
   if (ir_dump(unit->ir, out) != 0) {
     fprintf(stderr, "qcc: error: cannot emit IR\n");
     goto done;
   }
-  if (out != stdout) {
-    if (fclose(out) != 0) {
-      out = NULL;
-      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-              strerror(errno));
-      goto done;
-    }
-    out = NULL;
-    if (replace_file(tmp, outpath) != 0) {
-      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-              strerror(errno));
-      goto done;
-    }
-  }
+  if (outpath && temp_output_commit(&temp, 0) != 0)
+    goto done;
   status = 0;
 done:
-  if (out && out != stdout)
-    fclose(out);
-  if (status != 0 && tmp)
-    unlink(tmp);
-  free(tmp);
+  if (outpath)
+    temp_output_abort(&temp);
   free(outpath);
   return status;
 }
@@ -579,7 +580,7 @@ static const Target *config_target(const Config *config) {
 
 static int emit_and_toolchain(const Config *config, Unit *unit,
                               const char *file) {
-  char *target = output_path_for(config, file, ".o");
+  char *target = planned_output_path(config, file, ".o", NULL);
   if (!target) {
     fprintf(stderr, "qcc: error: out of memory\n");
     return 1;
@@ -602,25 +603,23 @@ static int emit_and_toolchain(const Config *config, Unit *unit,
     free(target);
     return 1;
   }
-  char *tmp = NULL;
+  TempOutput temp = {0};
   int status = 1;
-  if (create_tool_temp(target, &tmp) != 0)
+  if (temp_output_begin(&temp, target, NULL) != 0)
     goto done;
-  if (x86_object_write(object, tmp) != 0) {
+  if (x86_object_write(object, temp.tmp) != 0) {
     const char *msg = x86_object_error(object);
     fprintf(stderr, "qcc: error: cannot write '%s': %s\n", target,
             msg && *msg ? msg : "object write failed");
-    unlink(tmp);
+    temp_output_abort(&temp);
     goto done;
   }
-  if (commit_tool_temp(tmp, target, 0666) != 0) {
-    unlink(tmp);
+  if (temp_output_commit(&temp, 0666) != 0)
     goto done;
-  }
   status = 0;
 done:
   x86_object_free(object);
-  free(tmp);
+  temp_output_abort(&temp);
   free(target);
   return status;
 }
@@ -630,7 +629,8 @@ static int preprocess_file(const Config *config, const char *file) {
   Unit *unit;
   int status = 1;
   FILE *out = stdout;
-  char *outpath = NULL, *tmp = NULL;
+  char *outpath = NULL;
+  TempOutput temp = {0};
 
   unit = unit_create();
   if (unit)
@@ -645,39 +645,24 @@ static int preprocess_file(const Config *config, const char *file) {
     return 1;
   }
   if (config->output) {
-    outpath = strdup(config->output);
+    outpath = planned_output_path(config, NULL, NULL, NULL);
     if (!outpath) {
       fprintf(stderr, "qcc: error: out of memory\n");
       goto done;
     }
-    if (open_output_temp(outpath, &tmp, &out) != 0)
+    if (temp_output_begin(&temp, outpath, &out) != 0)
       goto done;
   }
   if (unit_dump_pp(unit, out) != 0) {
     fprintf(stderr, "qcc: error: cannot emit preprocessed stream\n");
     goto done;
   }
-  if (out != stdout) {
-    if (fclose(out) != 0) {
-      out = NULL;
-      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-              strerror(errno));
-      goto done;
-    }
-    out = NULL;
-    if (replace_file(tmp, outpath) != 0) {
-      fprintf(stderr, "qcc: error: cannot write '%s': %s\n", outpath,
-              strerror(errno));
-      goto done;
-    }
-  }
+  if (outpath && temp_output_commit(&temp, 0) != 0)
+    goto done;
   status = 0;
 done:
-  if (out && out != stdout)
-    fclose(out);
-  if (status != 0 && tmp)
-    unlink(tmp);
-  free(tmp);
+  if (outpath)
+    temp_output_abort(&temp);
   free(outpath);
   unit_destroy(unit);
   return status;
@@ -689,7 +674,7 @@ static int compile_file(const Config *config, const char *file) {
 
   if (config->dry_run) {
     if (config->mode == CONFIG_MODE_OBJECT) {
-      char *target = output_path_for(config, file, ".o");
+      char *target = planned_output_path(config, file, ".o", NULL);
       if (!target) {
         fprintf(stderr, "qcc: error: out of memory\n");
         return 1;
@@ -938,16 +923,21 @@ static int link_requests_pic(const Config *config) {
 
 static int link_inputs(const Config *config) {
   Config object = *config;
-  const char *target = config->output ? config->output : "a.out";
+  char *target = NULL;
   size_t n = config->input_count;
   char *dir = NULL;
   char **objects = calloc(n, sizeof *objects);
   char **args = calloc(n + config->ld_count + 16, sizeof *args);
   unsigned char *needs = calloc(n, sizeof *needs);
   int *codes = calloc(n, sizeof *codes);
-  char *tmp = NULL;
+  TempOutput temp = {0};
   int status = 1, highest = 0;
 
+  target = planned_output_path(config, NULL, NULL, "a.out");
+  if (!target) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    goto done;
+  }
   if (!objects || !args || !needs || !codes) {
     fprintf(stderr, "qcc: error: out of memory\n");
     goto done;
@@ -1026,7 +1016,7 @@ static int link_inputs(const Config *config) {
     status = highest;
     goto cleanup;
   }
-  if (!config->dry_run && create_tool_temp(target, &tmp) != 0) {
+  if (!config->dry_run && temp_output_begin(&temp, target, NULL) != 0) {
     status = 1;
     goto cleanup;
   }
@@ -1046,7 +1036,7 @@ static int link_inputs(const Config *config) {
   if (!config_windows_target(config))
     args[pos++] = "-latomic";
   args[pos++] = "-o";
-  args[pos++] = config->dry_run ? (char *)target : tmp;
+  args[pos++] = config->dry_run ? target : temp.tmp;
   /* clang-cl relies on .drectve records for default libs; qcc's COFF objects
    * are directive-free, so name the C runtime explicitly for that driver. */
   if (link_driver_is_clang_cl(args[0]) && config_windows_target(config) &&
@@ -1061,8 +1051,8 @@ static int link_inputs(const Config *config) {
   if (config->dry_run)
     goto cleanup;
   if (status != 0) {
-    unlink(tmp);
-  } else if (commit_tool_temp(tmp, target, 0777) != 0) {
+    temp_output_abort(&temp);
+  } else if (temp_output_commit(&temp, 0777) != 0) {
     status = 1;
   } else {
     status = 0;
@@ -1077,9 +1067,8 @@ cleanup:
       remove_dir_contents(dir);
   }
 done:
-  if (tmp && status != 0)
-    unlink(tmp);
-  free(tmp);
+  temp_output_abort(&temp);
+  free(target);
   free(dir);
   free(objects);
   free(args);
@@ -1089,17 +1078,33 @@ done:
 }
 
 static int output_is_input(const Config *config) {
-  const char *target = config->output;
+  const char *default_path =
+      config->mode == CONFIG_MODE_LINK ? "a.out" : NULL;
+  char *target;
 #ifdef _WIN32
   char *out_path;
   size_t i;
-  if (!target && config->mode == CONFIG_MODE_LINK)
-    target = "a.out";
-  if (!target || GetFileAttributesA(target) == INVALID_FILE_ATTRIBUTES)
+#else
+  struct stat out, in;
+#endif
+
+  if (!config->output && !default_path)
     return 0;
+  target = planned_output_path(config, NULL, NULL, default_path);
+  if (!target) {
+    fprintf(stderr, "qcc: error: out of memory\n");
+    return 1;
+  }
+#ifdef _WIN32
+  if (GetFileAttributesA(target) == INVALID_FILE_ATTRIBUTES) {
+    free(target);
+    return 0;
+  }
   out_path = _fullpath(NULL, target, 0);
-  if (!out_path)
+  if (!out_path) {
+    free(target);
     return 0;
+  }
   for (i = 0; i < config->input_count; i++) {
     char *in_path = _fullpath(NULL, config->inputs[i], 0);
     int same = in_path && _stricmp(in_path, out_path) == 0;
@@ -1108,26 +1113,28 @@ static int output_is_input(const Config *config) {
       fprintf(stderr, "qcc: error: output '%s' is also an input file\n",
               target);
       free(out_path);
+      free(target);
       return 1;
     }
   }
   free(out_path);
+  free(target);
   return 0;
 #else
-  struct stat out, in;
-
-  if (!target && config->mode == CONFIG_MODE_LINK)
-    target = "a.out";
-  if (!target || stat(target, &out) != 0)
+  if (stat(target, &out) != 0) {
+    free(target);
     return 0;
+  }
   for (size_t i = 0; i < config->input_count; i++) {
     if (stat(config->inputs[i], &in) == 0 && in.st_dev == out.st_dev &&
         in.st_ino == out.st_ino) {
       fprintf(stderr, "qcc: error: output '%s' is also an input file\n",
               target);
+      free(target);
       return 1;
     }
   }
+  free(target);
   return 0;
 #endif
 }
