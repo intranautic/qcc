@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "qcc/x86.h"
+#include "qcc/x86_encode.h"
 
 #define ASM_ALIGN 16u
 #define ASM_ERROR_SIZE 512
@@ -856,24 +857,27 @@ static int helper_add_reloc(Helper *h, size_t offset, X86RelocEncoding kind,
   return 0;
 }
 
-static int emit_encoder_inst(Helper *h, const X86Inst *inst, int line) {
+static X86Encoder *emit_encoder_begin(Helper *h, int line) {
   X86Encoder *enc = x86_encoder_new();
+  if (enc == NULL)
+    asm_fail(h, line, "out of memory creating encoder");
+  return enc;
+}
+
+static int emit_encoder_fail(Helper *h, X86Encoder *enc, int line) {
+  const char *msg = x86_encoder_error(enc);
+  asm_fail(h, line, "%s", msg && *msg ? msg : "invalid instruction operands");
+  x86_encoder_free(enc);
+  return -1;
+}
+
+static int emit_encoder_run(Helper *h, X86Encoder *enc, int line) {
   const uint8_t *code;
   size_t code_len;
   size_t reloc_count;
   size_t r;
   size_t base;
 
-  if (!enc) {
-    asm_fail(h, line, "out of memory creating encoder");
-    return -1;
-  }
-  if (x86_emit(enc, inst) != 0) {
-    const char *msg = x86_encoder_error(enc);
-    asm_fail(h, line, "%s", msg && *msg ? msg : "invalid instruction operands");
-    x86_encoder_free(enc);
-    return -1;
-  }
   if (x86_encoder_finish(enc) != 0) {
     const char *msg = x86_encoder_error(enc);
     asm_fail(h, line, "encoder: %s", msg && *msg ? msg : "encoding failed");
@@ -905,13 +909,37 @@ static int emit_encoder_inst(Helper *h, const X86Inst *inst, int line) {
   return 0;
 }
 
+static int emit_encoder_inst(Helper *h, const X86Inst *inst, int line) {
+  X86Encoder *enc = emit_encoder_begin(h, line);
+
+  if (enc == NULL) return -1;
+  if (x86_emit(enc, inst) != 0)
+    return emit_encoder_fail(h, enc, line);
+  return emit_encoder_run(h, enc, line);
+}
+
+static int emit_encoder_nop(Helper *h, int line) {
+  X86Encoder *enc = emit_encoder_begin(h, line);
+
+  if (enc == NULL) return -1;
+  if (x86_emit_nop(enc) != 0)
+    return emit_encoder_fail(h, enc, line);
+  return emit_encoder_run(h, enc, line);
+}
+
+static int emit_encoder_leave(Helper *h, int line) {
+  X86Encoder *enc = emit_encoder_begin(h, line);
+
+  if (enc == NULL) return -1;
+  if (x86_emit_leave(enc) != 0)
+    return emit_encoder_fail(h, enc, line);
+  return emit_encoder_run(h, enc, line);
+}
+
 static int emit_inc_dec(Helper *h, const Oper *op, X86Width width, int ext,
                         int line) {
-  X86Inst inst;
   X86Op xop;
-  size_t base = h->code_len;
-  size_t i;
-  size_t end;
+  X86Encoder *enc;
 
   if (op->kind != OPER_REG && op->kind != OPER_MEM && op->kind != OPER_RIP) {
     asm_fail(h, line, "inc/dec requires a register or memory operand");
@@ -928,29 +956,11 @@ static int emit_inc_dec(Helper *h, const Oper *op, X86Width width, int ext,
   } else {
     xop = x86_rip_sym(width, op->sym, op->addend);
   }
-  inst = x86_inst1(X86_NEG, xop);
-  if (emit_encoder_inst(h, &inst, line) != 0)
-    return -1;
-
-  end = h->code_len;
-  i = base;
-  if (i < end && h->code[i] == 0x66)
-    i++;
-  if (i < end && h->code[i] >= 0x40 && h->code[i] <= 0x4F)
-    i++;
-  if (i + 1 >= end ||
-      (h->code[i] != 0xF6 && h->code[i] != 0xF7)) {
-    asm_fail(h, line, "internal error rewriting inc/dec encoding");
-    return -1;
-  }
-  if (h->code[i] == 0xF6)
-    h->code[i] = 0xFE;
-  else
-    h->code[i] = 0xFF;
-  h->code[i + 1] =
-      (uint8_t)((h->code[i + 1] & (uint8_t)~0x38u) |
-                (uint8_t)((unsigned)ext << 3));
-  return 0;
+  enc = emit_encoder_begin(h, line);
+  if (enc == NULL) return -1;
+  if (x86_emit_inc_dec(enc, xop, ext) != 0)
+    return emit_encoder_fail(h, enc, line);
+  return emit_encoder_run(h, enc, line);
 }
 
 static X86Width width_from_suffix(char c, int *ok) {
@@ -1281,20 +1291,18 @@ static int dispatch_instruction(Helper *h, const MnInfo *mi, Oper *ops,
 
   switch (mi->kind) {
   case MN_NOP: {
-    uint8_t b = 0x90;
     if (nops != 0) {
       asm_fail(h, line, "nop takes no operands");
       return -1;
     }
-    return helper_emit_bytes(h, &b, 1, line);
+    return emit_encoder_nop(h, line);
   }
   case MN_LEAVE: {
-    uint8_t b = 0xC9;
     if (nops != 0) {
       asm_fail(h, line, "leave takes no operands");
       return -1;
     }
-    return helper_emit_bytes(h, &b, 1, line);
+    return emit_encoder_leave(h, line);
   }
   case MN_CQO:
   case MN_CDQ:

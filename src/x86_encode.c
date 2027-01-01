@@ -980,22 +980,27 @@ static bool encode_imul(X86Encoder *enc, const X86Inst *inst, Emit *e) {
   }
 }
 
-static bool encode_group3(X86Encoder *enc, const X86Inst *inst, Emit *e,
-                          unsigned ext, const char *name) {
-  const X86Op *dst = &inst->dst;
+static bool encode_group_ext(X86Encoder *enc, const X86Op *dst, unsigned ext,
+                             uint8_t op8, uint8_t opn, const char *name,
+                             Emit *e) {
   X86Width w = dst->width;
   RmPlan p;
   uint8_t op;
-  if (!require_no_extra(enc, inst, name)) return false;
   if (!((dst->kind == X86_OPK_REG && is_gpr(dst->u.reg)) ||
         is_memlike(dst)))
     return enc_fail(enc, "%s operand must be GPR or memory", name);
   if (!valid_width(w))
     return enc_fail(enc, "%s operand has invalid width", name);
   if (!plan_rm(enc, dst, ext, false, &p)) return false;
-  op = w == X86_WIDTH_8 ? 0xF6 : 0xF7;
+  op = w == X86_WIDTH_8 ? op8 : opn;
   emit_width_mrm(e, w, &p, &op, 1);
   return true;
+}
+
+static bool encode_group3(X86Encoder *enc, const X86Inst *inst, Emit *e,
+                          unsigned ext, const char *name) {
+  if (!require_no_extra(enc, inst, name)) return false;
+  return encode_group_ext(enc, &inst->dst, ext, 0xF6, 0xF7, name, e);
 }
 
 static bool encode_shift(X86Encoder *enc, const X86Inst *inst, Emit *e,
@@ -1741,76 +1746,129 @@ int x86_label_define(X86Encoder *enc, const char *name) {
   return 0;
 }
 
-int x86_emit(X86Encoder *enc, const X86Inst *inst) {
-  Emit e;
+static bool begin_emit(X86Encoder *enc) {
+  if (enc->failed) return false;
+  if (enc->finished) {
+    enc_fail(enc, "encoder is already finished");
+    return false;
+  }
+  return true;
+}
+
+/* Append the bytes produced by one encode_* call, copying reloc/fixup data. */
+static int append_emit(X86Encoder *enc, Emit *e) {
   char *reloc_name = NULL;
   char *fixup_name = NULL;
   size_t base;
 
-  if (enc == NULL) return -1;
-  if (inst == NULL) {
-    enc_fail(enc, "null instruction");
-    return -1;
-  }
-  if (enc->failed) return -1;
-  if (enc->finished) {
-    enc_fail(enc, "encoder is already finished");
-    return -1;
-  }
-
-  memset(&e, 0, sizeof e);
-  if (!encode_inst(enc, inst, &e)) {
-    enc->failed = true;
-    return -1;
-  }
-  if (e.overflow || e.b.len > sizeof e.b.bytes) {
+  if (e->overflow || e->b.len > sizeof e->b.bytes) {
     enc_fail(enc, "encoded instruction exceeds internal buffer");
     return -1;
   }
-  if (e.b.has_reloc && e.b.reloc_kind == X86_RELOC_PCREL32) {
-    size_t trailing = e.b.len - e.b.reloc_field_end;
-    e.b.reloc_addend -= (int64_t)(4 + trailing);
+  if (e->b.has_reloc && e->b.reloc_kind == X86_RELOC_PCREL32) {
+    size_t trailing = e->b.len - e->b.reloc_field_end;
+    e->b.reloc_addend -= (int64_t)(4 + trailing);
   }
 
-  if (e.b.has_reloc) {
-    reloc_name = dup_name(e.b.reloc_symbol);
+  if (e->b.has_reloc) {
+    reloc_name = dup_name(e->b.reloc_symbol);
     if (reloc_name == NULL) {
       enc_fail(enc, "out of memory");
       return -1;
     }
   }
-  if (e.b.has_fixup) {
-    fixup_name = dup_name(e.b.fixup_label);
+  if (e->b.has_fixup) {
+    fixup_name = dup_name(e->b.fixup_label);
     if (fixup_name == NULL) {
       free(reloc_name);
       enc_fail(enc, "out of memory");
       return -1;
     }
   }
-  if (!reserve_code(enc, e.b.len) ||
-      (e.b.has_reloc && !reserve_relocs(enc, 1)) ||
-      (e.b.has_fixup && !reserve_fixups(enc, 1))) {
+  if (!reserve_code(enc, e->b.len) ||
+      (e->b.has_reloc && !reserve_relocs(enc, 1)) ||
+      (e->b.has_fixup && !reserve_fixups(enc, 1))) {
     free(reloc_name);
     free(fixup_name);
     return -1;
   }
 
   base = enc->code_len;
-  memcpy(enc->code + base, e.b.bytes, e.b.len);
-  enc->code_len += e.b.len;
-  if (e.b.has_reloc) {
+  memcpy(enc->code + base, e->b.bytes, e->b.len);
+  enc->code_len += e->b.len;
+  if (e->b.has_reloc) {
     X86Reloc *r = &enc->relocs[enc->reloc_len++];
-    r->kind = e.b.reloc_kind;
+    r->kind = e->b.reloc_kind;
     r->symbol = reloc_name;
-    r->offset = base + e.b.reloc_offset;
-    r->addend = e.b.reloc_addend;
+    r->offset = base + e->b.reloc_offset;
+    r->addend = e->b.reloc_addend;
   }
-  if (e.b.has_fixup) {
+  if (e->b.has_fixup) {
     FixupEntry *f = &enc->fixups[enc->fixup_len++];
     f->label = fixup_name;
-    f->offset = base + e.b.fixup_offset;
+    f->offset = base + e->b.fixup_offset;
   }
   return 0;
+}
+
+int x86_emit(X86Encoder *enc, const X86Inst *inst) {
+  Emit e;
+
+  if (enc == NULL) return -1;
+  if (inst == NULL) {
+    enc_fail(enc, "null instruction");
+    return -1;
+  }
+  if (!begin_emit(enc)) return -1;
+
+  memset(&e, 0, sizeof e);
+  if (!encode_inst(enc, inst, &e)) {
+    enc->failed = true;
+    return -1;
+  }
+  return append_emit(enc, &e);
+}
+
+/*
+ * One-operand INC/DEC (group 4/5) for callers without an X86Opcode entry:
+ * ext 0 encodes INC, nonzero encodes DEC.  Byte layout matches the other
+ * one-operand group forms: [66][REX] FE/FF /modrm(reg=ext).
+ */
+int x86_emit_inc_dec(X86Encoder *enc, X86Op dst, int dec) {
+  Emit e;
+
+  if (enc == NULL) return -1;
+  if (!begin_emit(enc)) return -1;
+
+  memset(&e, 0, sizeof e);
+  if (!encode_group_ext(enc, &dst, dec ? 1u : 0u, 0xFE, 0xFF, dec ? "dec" : "inc",
+                        &e)) {
+    enc->failed = true;
+    return -1;
+  }
+  return append_emit(enc, &e);
+}
+
+int x86_emit_nop(X86Encoder *enc) {
+  Emit e;
+
+  if (enc == NULL) return -1;
+  if (!begin_emit(enc)) return -1;
+
+  memset(&e, 0, sizeof e);
+  emit_byte(&e, 0x90);
+  return append_emit(enc, &e);
+}
+
+int x86_emit_leave(X86Encoder *enc) {
+  Emit e;
+
+  if (enc == NULL) return -1;
+  if (!begin_emit(enc)) return -1;
+
+  memset(&e, 0, sizeof e);
+  emit_byte(&e, 0xC9);
+  return append_emit(enc, &e);
 }
 
 int x86_encoder_finish(X86Encoder *enc) {

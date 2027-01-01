@@ -1,4 +1,5 @@
 #include "qcc/x86.h"
+#include "qcc/x86_encode.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -495,6 +496,69 @@ static void test_imul_div_shift(void) {
               x86_inst2(X86_SHL, x86_reg(X86_REG_R9, X86_WIDTH_64),
                         x86_reg(X86_REG_RCX, X86_WIDTH_8)),
               0x49, 0xD3, 0xE1);
+}
+
+static void test_inc_dec_nop_leave(void) {
+  const uint8_t want[] = {
+      0x48, 0xFF, 0xC0,                       /* inc rax */
+      0x48, 0xFF, 0xC8,                       /* dec rax */
+      0x49, 0xFF, 0xC0,                       /* inc r8 */
+      0x66, 0x41, 0xFF, 0xCF,                 /* dec r15w */
+      0x40, 0xFE, 0xC6,                       /* inc sil */
+      0x66, 0xFF, 0x00,                       /* inc word [rax] */
+      0xFF, 0x43, 0x08,                       /* inc dword [rbx+8] */
+      0x90,                                   /* nop */
+      0xC9,                                   /* leave */
+      0x48, 0xFF, 0x0D, 0x00, 0x00, 0x00, 0x00, /* dec qword [rip+foo] */
+  };
+  X86Encoder *enc = x86_encoder_new();
+  const X86Reloc *r;
+  assert(enc != NULL);
+  assert(x86_emit_inc_dec(enc, x86_reg(X86_REG_RAX, X86_WIDTH_64), 0) == 0);
+  assert(x86_emit_inc_dec(enc, x86_reg(X86_REG_RAX, X86_WIDTH_64), 1) == 0);
+  assert(x86_emit_inc_dec(enc, x86_reg(X86_REG_R8, X86_WIDTH_64), 0) == 0);
+  assert(x86_emit_inc_dec(enc, x86_reg(X86_REG_R15, X86_WIDTH_16), 1) == 0);
+  assert(x86_emit_inc_dec(enc, x86_reg(X86_REG_RSI, X86_WIDTH_8), 0) == 0);
+  assert(x86_emit_inc_dec(enc, x86_mem_base(X86_WIDTH_16, X86_REG_RAX, 0),
+                          0) == 0);
+  assert(x86_emit_inc_dec(enc, x86_mem_base(X86_WIDTH_32, X86_REG_RBX, 8),
+                          0) == 0);
+  assert(x86_emit_nop(enc) == 0);
+  assert(x86_emit_leave(enc) == 0);
+  assert(x86_emit_inc_dec(enc, x86_rip_sym(X86_WIDTH_64, "foo", 0), 1) == 0);
+  assert(x86_encoder_finish(enc) == 0);
+  check_bytes("inc/dec/nop/leave bytes", x86_encoder_code(enc),
+              x86_encoder_code_size(enc), want, sizeof want);
+  assert(x86_encoder_reloc_count(enc) == 1);
+  r = x86_encoder_reloc(enc, 0);
+  assert(r != NULL && r->kind == X86_RELOC_PCREL32 && r->offset == 27 &&
+         r->addend == -4 && strcmp(r->symbol, "foo") == 0);
+  x86_encoder_free(enc);
+
+  /* XMM destination is rejected and the encoder stays failed afterwards. */
+  {
+    X86Encoder *e2 = x86_encoder_new();
+    assert(e2 != NULL);
+    assert(x86_emit_inc_dec(e2, x86_reg(X86_REG_XMM0, X86_WIDTH_64), 0) == -1);
+    assert(x86_encoder_error(e2)[0] != '\0');
+    assert(x86_emit_inc_dec(e2, x86_reg(X86_REG_RAX, X86_WIDTH_64), 0) == -1);
+    assert(x86_emit_nop(e2) == -1);
+    assert(x86_emit_leave(e2) == -1);
+    x86_encoder_free(e2);
+  }
+
+  assert(x86_emit_nop(NULL) == -1);
+  assert(x86_emit_leave(NULL) == -1);
+  assert(x86_emit_inc_dec(NULL, x86_reg(X86_REG_RAX, X86_WIDTH_64), 0) == -1);
+  /* An encoder's null-check failure path is not reachable here; verify the
+   * failure latch with an invalid operand instead. */
+  {
+    X86Encoder *e3 = x86_encoder_new();
+    assert(e3 != NULL);
+    assert(x86_emit_inc_dec(e3, x86_reg(X86_REG_XMM3, X86_WIDTH_64), 1) == -1);
+    assert(x86_encoder_error(e3)[0] != '\0');
+    x86_encoder_free(e3);
+  }
 }
 
 static void test_extend_lea_xchg_stack(void) {
@@ -1270,6 +1334,7 @@ int main(void) {
   test_addressing();
   test_alu();
   test_imul_div_shift();
+  test_inc_dec_nop_leave();
   test_extend_lea_xchg_stack();
   test_sse();
   test_fences_and_timestamps();
