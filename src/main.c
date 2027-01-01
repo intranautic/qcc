@@ -565,8 +565,6 @@ static char *find_program(const char *name, const char *paths) {
     if (!path)
       return NULL;
     snprintf(path, need, "%.*s/%s", len ? (int)len : 1, len ? dir : ".", name);
-    if (!access(path, X_OK))
-      return path;
 #ifdef _WIN32
     {
       char *exe = malloc(need + 4);
@@ -581,6 +579,8 @@ static char *find_program(const char *name, const char *paths) {
       }
     }
 #endif
+    if (!access(path, X_OK))
+      return path;
     free(path);
     if (!dir[len])
       return NULL;
@@ -603,10 +603,10 @@ static char *qbe_program(const Config *config) {
     if (n > 0 && (size_t)n < sizeof exe) {
       char *base = (char *)last_dir_sep(exe);
       if (base && sizeof exe - (size_t)(base - exe) >= sizeof "/qcc-qbe") {
-        strcpy(base, "/qcc-qbe");
+        strcpy(base, "/qcc-qbe.exe");
         if (access(exe, X_OK) == 0)
           return strdup(exe);
-        strcpy(base, "/qcc-qbe.exe");
+        strcpy(base, "/qcc-qbe");
         if (access(exe, X_OK) == 0)
           return strdup(exe);
       }

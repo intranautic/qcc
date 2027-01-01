@@ -10,6 +10,10 @@ WIN_COMMON      := /nologo /TC /std:c11 /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC
 WIN_SOURCES     := $(wildcard src/*.c)
 WIN_OBJDIR      := build/win/obj
 WIN_OBJECTS     := $(patsubst src/%.c,$(WIN_OBJDIR)/%.o,$(WIN_SOURCES))
+WIN_QBE         := qcc-qbe.exe
+WIN_QBE_SCRIPT  := scripts/qbe-win/compile.ps1
+WIN_QBE_INCLUDE := $(CURDIR)/scripts/qbe-win
+WIN_QBE_DEPS    := $(WIN_QBE_SCRIPT) $(wildcard scripts/qbe-win/*.c) $(wildcard scripts/qbe-win/*.h)
 
 WIN_HOME        := $(if $(USERPROFILE),$(USERPROFILE),$(HOMEDRIVE)$(HOMEPATH))
 PREFIX          ?= $(WIN_HOME)\.local
@@ -24,24 +28,30 @@ WIN_INSTALL_BINDIR_WIN := $(subst /,\,$(WIN_INSTALL_BINDIR))
 
 .PHONY: all debug release install uninstall clean
 
-all: qcc.exe
+all: qcc.exe $(WIN_QBE)
 
 debug: WIN_CFLAGS := /Od /Z7
-debug: qcc.exe
+debug: qcc.exe $(WIN_QBE)
 
 release: WIN_CFLAGS := /O2 /DNDEBUG
-release: qcc.exe
+release: qcc.exe $(WIN_QBE)
 
 qcc.exe: $(WIN_OBJECTS)
 	$(WIN_CC) $(WIN_CFLAGS) /Fe:"$@" $(WIN_OBJECTS)
 
+$(WIN_QBE): $(WIN_QBE_DEPS)
+	powershell -NoProfile -ExecutionPolicy Bypass -File "$(WIN_QBE_SCRIPT)" -Cc "$(WIN_CC)" -Out "$(WIN_QBE)" -Cflags "$(WIN_CFLAGS)" -IncludeDir "$(WIN_QBE_INCLUDE)"
+
 install: release
 	@if not exist "$(WIN_INSTALL_BINDIR_WIN)" mkdir "$(WIN_INSTALL_BINDIR_WIN)"
 	@copy /Y "qcc.exe" "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe" >NUL
+	@copy /Y "$(WIN_QBE)" "$(WIN_INSTALL_BINDIR_WIN)\$(WIN_QBE)" >NUL
 	@echo Installed "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe"
+	@echo Installed "$(WIN_INSTALL_BINDIR_WIN)\$(WIN_QBE)"
 
 uninstall:
 	@if exist "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe" del /Q "$(WIN_INSTALL_BINDIR_WIN)\qcc.exe"
+	@if exist "$(WIN_INSTALL_BINDIR_WIN)\$(WIN_QBE)" del /Q "$(WIN_INSTALL_BINDIR_WIN)\$(WIN_QBE)"
 
 $(WIN_OBJDIR)/%.o: src/%.c
 	@if not exist build\win\obj mkdir build\win\obj
@@ -50,3 +60,4 @@ $(WIN_OBJDIR)/%.o: src/%.c
 clean:
 	@if exist build\win rmdir /S /Q build\win
 	@if exist qcc.exe del /Q /F /A qcc.exe
+	@if exist $(WIN_QBE) del /Q /F /A $(WIN_QBE)
