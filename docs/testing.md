@@ -69,25 +69,35 @@ with status 2.
 
 `tools/run_sanitize.py` sets `detect_leaks=0`, so LeakSanitizer exit leaks are
 not gated by the sanitized suite. Running the compiler with leak detection on
-reports parser-owned `Type` allocations at `type_ptrto` (`src/type.c:213`),
-`type_array` (`src/type.c:243`) and `type_func` (`src/type.c:265`). These are
-real leaks, not program-lifetime singletons. One mechanism is a successful
-parse: `parse_parameter_list` (`src/parser.c:1568-1575`) rewrites an array
-parameter as a pointer to its element type (`ptype = type_ptrto(atype)`),
-discarding the array type just built by `parse_declarator`, so
-`adopt_decl_type` never sees it and `unit_destroy` never frees it. (A
-function parameter wraps the derived function type itself as the pointee, so
-the function type is retained and is not leaked there.) The other is parse
-errors: derived types (including `type_ptrto` and `type_func`) allocated
-before a syntax error are never adopted because semantics never runs, and
-the `sizeof` abstract-declarator path (`src/parser.c:2796`) leaks the same
-way on errors such as a missing `)`. Volume scales with declaration count
-(each array parameter leaks one 72-byte `Type`; 100 such declarations leak
-7200 bytes; `#include <stdio.h>` alone leaks 216 bytes), and a `sizeof`
-parse error leaks 144 bytes across `type_ptrto` and `type_array`.
-Disposition: report and fix in a future wave (release derived declarator
-types on the parser's replace/error paths); sanitizer runs that require a
-clean leak check will keep reporting these until then.
+previously reported parser-owned `Type` allocations at `type_ptrto`
+(`src/type.c:213`), `type_array` (`src/type.c:243`) and `type_func`
+(`src/type.c:265`). These were real leaks, not program-lifetime singletons:
+`parse_parameter_list` rewrites an array parameter as a pointer to its element
+type, discarding the array type built by `parse_declarator`; parse errors skip
+semantics so derived types allocated before the error are never adopted; and
+the `sizeof` abstract-declarator path leaked its derived chain on errors such
+as a missing `)`. Before the fix, 1/10/100 array-parameter declarations leaked
+72/720/7200 bytes, `#include <stdio.h>` leaked 216 bytes, a `sizeof` parse
+error leaked 144 bytes, and the `missing_semicolon.c` / `unclosed_block.c`
+negative fixtures each leaked 72 bytes.
+
+Disposition: fixed in Ownership Wave 4 Task 1. `src/parser.c` records the
+`Type` objects it allocates (pointer, array, function, aggregate and `_Atomic`
+copies) in a side registry keyed by `Parser *`, and `parser_destroy` frees
+those not adopted into `Unit.owned_types` after the node registry is torn
+down. Types adopted by semantics have `Type.owned` set and are released once
+by `unit_destroy`; parser-created scalar `_Atomic` copies are not adopted, so
+they stay parser-owned and are freed by `parser_destroy`; borrowed
+typedef/builtin types are never recorded. Tracked types are deliberately not
+released on a repeated `parser_run`: the shared symtab can still reference
+types from an earlier failed run until `parser_destroy`. With an ASan/LSan
+build, the array-parameter (1/10/100), `stdio.h`, `sizeof`-error and all
+`tests/negative` fixtures now report zero leaks from these paths. No known
+parser derived-type leaks remain; `detect_leaks=0` stays in the sanitized
+runner so other non-parser leaks, if any, are not gated there. The registry is
+process-global and unsynchronized (the compiler is single-threaded), and a
+registry-allocation failure under OOM leaves that type untracked (best
+effort).
 
 ## Layout
 

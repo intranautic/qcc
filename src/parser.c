@@ -128,6 +128,138 @@ static void parser_fail(Parser *parser, const Token *token, const char *fmt,
 }
 
 /* ------------------------------------------------------------------ */
+/* type ownership                                                      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The parser builds derived types (pointer, array, function, aggregate and
+ * _Atomic copies) while parsing a declarator.  A successfully parsed type
+ * that reaches semantics is adopted into Unit.owned_types, which sets
+ * type->owned.  Everything else -- types discarded by a declarator rewrite,
+ * types created before a parse error, and types referenced only by an
+ * expression the AST later drops (an array-dimension sizeof type) -- has no
+ * owner and would leak.  The parser therefore remembers the types it creates
+ * and releases the ones semantics never adopted once the node registry has
+ * been torn down.
+ *
+ * parser.h is public and unchanged, so the registry lives in a side table
+ * keyed by Parser *.  Only types allocated by parser.c are recorded, never a
+ * borrowed typedef or builtin singleton, and type_free does not recurse into
+ * pointee/element/parameter types, so releasing one recorded type cannot
+ * disturb another owner.
+ */
+typedef struct ParserTypeRegistry {
+  Parser *parser;
+  Type **types;
+  size_t count;
+  size_t capacity;
+  struct ParserTypeRegistry *next;
+} ParserTypeRegistry;
+
+static ParserTypeRegistry *parser_type_registries;
+
+static ParserTypeRegistry *parser_type_registry_find(Parser *parser) {
+  ParserTypeRegistry *registry;
+
+  for (registry = parser_type_registries; registry; registry = registry->next)
+    if (registry->parser == parser)
+      return registry;
+  return NULL;
+}
+
+static void parser_track_type(Parser *parser, Type *type) {
+  ParserTypeRegistry *registry;
+
+  if (!parser || !type || type->builtin)
+    return;
+  registry = parser_type_registry_find(parser);
+  if (!registry) {
+    registry = (ParserTypeRegistry *)calloc(1, sizeof(*registry));
+    if (!registry)
+      return;
+    registry->parser = parser;
+    registry->next = parser_type_registries;
+    parser_type_registries = registry;
+  }
+  if (registry->count == registry->capacity) {
+    size_t capacity = registry->capacity ? registry->capacity * 2 : 32;
+    Type **types =
+        (Type **)realloc(registry->types, capacity * sizeof(Type *));
+
+    if (!types)
+      return;
+    registry->types = types;
+    registry->capacity = capacity;
+  }
+  registry->types[registry->count++] = type;
+  return;
+}
+
+static void parser_release_types(Parser *parser) {
+  ParserTypeRegistry **link = &parser_type_registries;
+
+  while (*link) {
+    ParserTypeRegistry *registry = *link;
+    size_t i;
+
+    if (registry->parser != parser) {
+      link = &registry->next;
+      continue;
+    }
+    for (i = 0; i < registry->count; i++) {
+      Type *type = registry->types[i];
+      if (type && !type->builtin && !type->owned)
+        type_free(type);
+    }
+    *link = registry->next;
+    free(registry->types);
+    free(registry);
+  }
+  return;
+}
+
+static Type *parser_type_ptrto(Parser *parser, Type *base) {
+  Type *type = type_ptrto(base);
+
+  if (type)
+    parser_track_type(parser, type);
+  return type;
+}
+
+static Type *parser_type_array(Parser *parser, Type *base, int length) {
+  Type *type = type_array(base, length);
+
+  if (type)
+    parser_track_type(parser, type);
+  return type;
+}
+
+static Type *parser_type_func(Parser *parser, Type *return_type,
+                              Type **params, int param_count, int has_proto) {
+  Type *type = type_func(return_type, params, param_count, has_proto);
+
+  if (type)
+    parser_track_type(parser, type);
+  return type;
+}
+
+static Type *parser_type_struct(Parser *parser) {
+  Type *type = type_struct();
+
+  if (type)
+    parser_track_type(parser, type);
+  return type;
+}
+
+static Type *parser_type_atomic(Parser *parser, Type *base) {
+  Type *type = type_atomic(base);
+
+  if (type && type != base)
+    parser_track_type(parser, type);
+  return type;
+}
+
+/* ------------------------------------------------------------------ */
 /* token cursor                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -397,7 +529,7 @@ static const Token *parse_decl_spec(Parser *parser, Type **out_type,
           return NULL;
         while (tok_is_punct(parser_peek(parser), "*")) {
           parser_take(parser);
-          inner = type_ptrto(inner);
+          inner = parser_type_ptrto(parser, inner);
           if (!inner) {
             parser_fail(parser, token, "out of memory");
             return NULL;
@@ -416,7 +548,7 @@ static const Token *parse_decl_spec(Parser *parser, Type **out_type,
                       "two or more data types in declaration specifiers");
           return NULL;
         }
-        aggregate_type = type_atomic(inner);
+        aggregate_type = parser_type_atomic(parser, inner);
         if (!aggregate_type) {
           parser_fail(parser, token, "out of memory");
           return NULL;
@@ -599,7 +731,7 @@ static const Token *parse_decl_spec(Parser *parser, Type **out_type,
   else
     *out_type = (seen & (1u << SPEC_UNSIGNED)) ? pred_uint : pred_int;
   if (atomic && *out_type) {
-    Type *marked = type_atomic(*out_type);
+    Type *marked = parser_type_atomic(parser, *out_type);
     if (!marked) {
       parser_fail(parser, first, "out of memory");
       return NULL;
@@ -1040,14 +1172,14 @@ static int parse_declarator(Parser *parser, Type *base, int allow_abstract,
   for (size_t k = nops; k > 0; k--) {
     DeclOp *op = &ops[k - 1];
     if (op->kind == DOP_PTR) {
-      Type *next = type_ptrto(type);
+      Type *next = parser_type_ptrto(parser, type);
       if (!next) {
         parser_fail(parser, parser_last(parser), "out of memory");
         return -1;
       }
       type = next;
     } else if (op->kind == DOP_ARRAY) {
-      Type *next = type_array(type, op->length);
+      Type *next = parser_type_array(parser, type, op->length);
       if (!next) {
         parser_fail(parser, parser_last(parser), "out of memory");
         return -1;
@@ -1065,7 +1197,8 @@ static int parse_declarator(Parser *parser, Type *base, int allow_abstract,
       size_t idx = 0;
       for (Node *p = op->params; p; p = p->next)
         ptypes[idx++] = p->type;
-      Type *fn = type_func(type, ptypes, (int)count, op->has_proto);
+      Type *fn = parser_type_func(parser, type, ptypes, (int)count,
+                                  op->has_proto);
       free(ptypes);
       if (!fn) {
         parser_fail(parser, parser_last(parser), "out of memory");
@@ -1112,7 +1245,7 @@ static Type *parse_struct_specifier(Parser *parser, int is_union) {
   }
   if (!tok_is_punct(parser_peek(parser), "{")) {
     if (!type) {
-      type = type_struct();
+      type = parser_type_struct(parser);
       if (!type) {
         parser_fail(parser, keyword, "out of memory");
         return NULL;
@@ -1129,7 +1262,7 @@ static Type *parse_struct_specifier(Parser *parser, int is_union) {
     return type;
   }
   if (!type) {
-    type = type_struct();
+    type = parser_type_struct(parser);
     if (!type) {
       parser_fail(parser, keyword, "out of memory");
       return NULL;
@@ -1307,7 +1440,7 @@ static Type *parse_enum_specifier(Parser *parser) {
   }
   if (!tok_is_punct(parser_peek(parser), "{")) {
     if (!type) {
-      type = type_struct();
+      type = parser_type_struct(parser);
       if (!type) {
         parser_fail(parser, keyword, "out of memory");
         return NULL;
@@ -1325,7 +1458,7 @@ static Type *parse_enum_specifier(Parser *parser) {
     return type;
   }
   if (!type) {
-    type = type_struct();
+    type = parser_type_struct(parser);
     if (!type) {
       parser_fail(parser, keyword, "out of memory");
       return NULL;
@@ -1570,9 +1703,9 @@ static Node *parse_parameter_list(Parser *parser, int *out_has_proto,
     parser_skip_attributes(parser);
     Type *ptype = decl.type;
     if (ptype && (ptype->kind & TYPE_ARRAY))
-      ptype = type_ptrto(ptype->ty_array.atype);
+      ptype = parser_type_ptrto(parser, ptype->ty_array.atype);
     else if (ptype && (ptype->kind & TYPE_FUNCTION))
-      ptype = type_ptrto(ptype);
+      ptype = parser_type_ptrto(parser, ptype);
     if (!ptype || ptype == pred_void) {
       const Token *next = parser_peek(parser);
       /* A syntactically complete void parameter (`void,` / `void)`) is
@@ -2975,6 +3108,7 @@ void parser_destroy(Parser *parser) {
     return;
 
   parser_release_nodes(parser);
+  parser_release_types(parser);
   free(parser->nodes);
   parser->nodes = NULL;
   parser->node_capacity = 0;
@@ -2990,7 +3124,9 @@ Node *parser_run(Parser *parser) {
   if (!parser || !parser->lexer)
     return NULL;
 
-  /* a previous run's tree is released here, exactly once */
+  /* a previous run's tree is released here, exactly once; its types stay
+     tracked until parser_destroy because the shared symtab may still refer
+     to them during this run */
   parser_release_nodes(parser);
   parser->index = 0;
   parser->failed = 0;

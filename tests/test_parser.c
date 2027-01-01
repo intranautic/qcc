@@ -127,6 +127,84 @@ int main(void) {
   free(diagnostic);
   unit_destroy(unit);
 
+  /* Array parameters rewrite the parsed array type to a pointer; the
+     discarded top array type and nested element array must both remain
+     well-defined through semantics and destruction. */
+  unit = compile_text(
+    "void f1(char a1[4]);\n"
+    "void f2(char a2[2][3]);\n"
+    "void f3(char *a3[4]);\n"
+    "void f4(char a4[]);\n",
+    1, NULL);
+  first = unit->tree->decl.body;
+  assert(first != NULL && first->kind == NODE_PROTOTYPE);
+  assert(first->next != NULL && first->next->kind == NODE_PROTOTYPE);
+  assert(first->next->next != NULL && first->next->next->kind == NODE_PROTOTYPE);
+  assert(first->next->next->next != NULL &&
+         first->next->next->next->kind == NODE_PROTOTYPE);
+  assert(first->next->next->next->next == NULL);
+  unit_destroy(unit);
+
+  /* Aggregate and _Atomic declarators share/own derived types; a pointer
+     typedef used as the base of an abstract sizeof type-name must not be
+     released by the parser after semantics adopts it. */
+  unit = compile_text(
+    "typedef int *ip;\n"
+    "struct s { char m[4]; };\n"
+    "_Atomic(int *) p;\n"
+    "int x = sizeof(ip (*)[4]);\n",
+    1, NULL);
+  first = unit->tree->decl.body;
+  assert(first != NULL &&
+         (first->kind == NODE_OBJECT || first->kind == NODE_PROTOTYPE));
+  unit_destroy(unit);
+
+  /* Missing ')' after an abstract sizeof declarator must discard the
+     pointer/array chain without leaking it. */
+  unit = compile_text("int x = sizeof(int (*)[4];\n", 0, &diagnostic);
+  assert(diagnostic != NULL);
+  assert(strstr(diagnostic, "expected ')' before ';' token") != NULL);
+  free(diagnostic);
+  unit_destroy(unit);
+
+  /* A syntax error after a typedef skips semantics entirely; the parser
+     still has to release the pointer type it created for the typedef. */
+  unit = compile_text("typedef int *ip;\nint main(void) { return 0; }\n"
+                      "int broken = ;\n",
+                      0, &diagnostic);
+  assert(diagnostic != NULL);
+  assert(strstr(diagnostic, ": error: ") != NULL);
+  free(diagnostic);
+  unit_destroy(unit);
+
+  /* A repeated parser_run after a parse error must not free types the
+     shared symtab still references (struct tag lookup on the second run). */
+  unit = unit_create();
+  {
+    Config config;
+    int saved;
+    Node* first_run;
+    Node* second_run;
+    memset(&config, 0, sizeof(config));
+    unit_set_config(unit, &config);
+    write_text("struct s { int x; };\nint broken = ;\n");
+    assert(unit_register(unit, path) == 0);
+    assert(unit_preprocess(unit) == 0);
+    assert(lexer_classify(unit->lexer) == 0);
+    fflush(stderr);
+    saved = dup(fileno(stderr));
+    assert(saved >= 0);
+    assert(freopen(capture_path, "wb", stderr) == stderr);
+    first_run = parser_run(unit->parser);
+    second_run = parser_run(unit->parser);
+    fflush(stderr);
+    assert(dup2(saved, fileno(stderr)) == fileno(stderr));
+    close(saved);
+    assert(first_run == NULL);
+    assert(second_run == NULL);
+  }
+  unit_destroy(unit);
+
   unlink(path);
   unlink(capture_path);
   return 0;
